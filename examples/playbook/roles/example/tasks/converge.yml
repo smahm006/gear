@@ -1,0 +1,25 @@
+- !shell
+  name: create the example marker file, only on the local tier
+  cmd: 'touch -- "{{ .workfile }}"'
+  with:
+    condition: 'eq .tier "local"'
+    tags: ["converge", "marker"]
+
+- !shell
+  name: a flaky command that succeeds once retried
+  cmd: >-
+    test -f "{{ .retry_marker }}" || (touch -- "{{ .retry_marker }}" && exit 1)
+  with:
+    tags: ["converge", "retry"]
+  and:
+    retry: 1
+    delay: 1
+
+- !shell
+  name: run as root, tolerating hosts without passwordless sudo
+  cmd: whoami
+  with:
+    sudo: root
+    tags: ["converge", "sudo"]
+  and:
+    ignore_errors: true

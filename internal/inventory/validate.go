@@ -1,63 +1,62 @@
+// Inventory validation checks the shape of YAML entries as they are read.
+// Transport validation waits until inheritance has resolved gear_connection
+// for each host.
+
 package inventory
 
 import (
 	"errors"
 	"fmt"
-	"reflect"
-
-	"github.com/smahm006/gear/internal/utils"
+	"maps"
+	"slices"
 )
 
-type InventoryValidationError struct {
+type ValidationError struct {
 	Path string
 	Err  error
 }
 
-func (iv *InventoryValidationError) Error() string {
-	return fmt.Sprintf("validating %q:\n%v", iv.Path, iv.Err)
+func (e *ValidationError) Error() string {
+	return fmt.Sprintf("validating %q:\n%v", e.Path, e.Err)
 }
 
-func validateInventoryPath(path string) ([]byte, error) {
-	var yaml []byte
-	var err error
-	inventory_error := &InventoryValidationError{Path: path}
-	if len(path) == 0 {
-		yaml, err = utils.ReadFile("inventory.yml")
-		if err != nil {
-			inventory_error.Err = err
-			return nil, inventory_error
-		}
-		return yaml, nil
-	} else {
-		yaml, err = utils.ReadFile(path)
-		if err != nil {
-			inventory_error.Err = err
-			return nil, inventory_error
-		}
-		return yaml, nil
-	}
-}
+func (e *ValidationError) Unwrap() error { return e.Err }
 
 func validateInventoryData(path string, i *Inventory) error {
-	return_err := &InventoryValidationError{Path: path}
-	if len(i.Groups) == 0 {
-		return_err.Err = errors.New("no groups found")
-		return return_err
+	switch {
+	case len(i.Groups) == 0:
+		return &ValidationError{Path: path, Err: errors.New("no groups found")}
+	case len(i.Hosts) == 0:
+		return &ValidationError{Path: path, Err: errors.New("no hosts found")}
 	}
-	if len(i.Hosts) == 0 {
-		return_err.Err = errors.New("no hosts found")
-		return return_err
-	}
-
 	return nil
 }
 
-func validateInventoryValueType(path string, key string, value interface{}, expected_type reflect.Type) error {
-	if reflect.TypeOf(value) == expected_type {
-		return nil
+// validateTransport rejects a gear_connection value other than "ssh" or
+// "local", caught here rather than left to surface as a confusing dial
+// failure once the playbook is already running.
+func validateTransport(path string, i *Inventory) error {
+	for _, name := range slices.Sorted(maps.Keys(i.Hosts)) {
+		host := i.Hosts[name]
+		value, ok := host.Variables["gear_connection"]
+		if !ok {
+			continue
+		}
+		s, ok := value.(string)
+		if !ok || (s != "ssh" && s != "local") {
+			return &ValidationError{
+				Path: path,
+				Err:  fmt.Errorf("host %q: gear_connection must be \"ssh\" or \"local\", got %v", name, value),
+			}
+		}
 	}
-	return &InventoryValidationError{
-		Path: path,
-		Err:  fmt.Errorf("invalid yaml format for key %q", key),
+	return nil
+}
+
+func mapping(path, key string, value any) (map[string]any, error) {
+	m, ok := value.(map[string]any)
+	if !ok {
+		return nil, &ValidationError{Path: path, Err: fmt.Errorf("invalid yaml format for key %q", key)}
 	}
+	return m, nil
 }

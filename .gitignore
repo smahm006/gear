@@ -1,3 +1,4 @@
-/internal/cli/version.go
 /vagrant/*
 !/vagrant/Vagrantfile
+!/vagrant/README.md
+/bin/

@@ -1,3 +1,7 @@
+// Groups form the inheritance tree for inventory variables and environment
+// settings. Parent and subgroup links let the loader follow the hierarchy
+// in either direction.
+
 package inventory
 
 type Group struct {
@@ -18,14 +22,4 @@ func NewGroup(name string) *Group {
 		Variables:    make(map[string]interface{}),
 		Environment:  make(map[string]string),
 	}
-}
-
-func (g *Group) GetEnv(name string) string {
-	env := g.Environment[name]
-	return env
-}
-
-func (g *Group) GetHost(name string) (*Host, bool) {
-	host, ok := g.Hosts[name]
-	return host, ok
 }

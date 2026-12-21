@@ -1,7 +1,13 @@
+// Play validation runs in two stages. Loading checks group names and
+// expands the special group "all". Execution checks that host selection
+// still leaves at least one target after applying --limit.
+
 package playbook
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/smahm006/gear/internal/inventory"
 )
@@ -11,21 +17,19 @@ type PlayValidationError struct {
 	Err  error
 }
 
-func (pv *PlayValidationError) Error() string {
-	return fmt.Sprintf("validating play %q:\n%v", pv.Name, pv.Err)
+func (e *PlayValidationError) Unwrap() error { return e.Err }
+
+func (e *PlayValidationError) Error() string {
+	return fmt.Sprintf("validating play %q:\n%v", e.Name, e.Err)
 }
 
 func validateGroups(inventory *inventory.Inventory, play *Play) error {
 	for _, group_name := range play.Groups {
 		if group_name == "all" {
-			var groups []string
-			for group_name := range inventory.Groups {
-				groups = append(groups, group_name)
-			}
-			play.Groups = groups
+			play.Groups = slices.Sorted(maps.Keys(inventory.Groups))
 			break
 		} else {
-			_, ok := inventory.GetGroup(group_name)
+			_, ok := inventory.LookupGroup(group_name)
 			if !ok {
 				return &PlayValidationError{Name: play.Name, Err: fmt.Errorf("at least one referenced group (%s) is not found in inventory", group_name)}
 			}

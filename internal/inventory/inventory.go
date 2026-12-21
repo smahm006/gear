@@ -1,10 +1,15 @@
+// Package inventory loads the group tree and indexes membership by host
+// and by group. It resolves inherited variables and environment settings
+// before a play selects its hosts.
 package inventory
 
 import (
 	"fmt"
-	"reflect"
+	"maps"
+	"os"
+	"slices"
 
-	"gopkg.in/yaml.v3"
+	"github.com/smahm006/gear/internal/yamlx"
 )
 
 type GroupHostsMembership struct {
@@ -16,6 +21,9 @@ type Inventory struct {
 	Groups               map[string]*Group
 	Hosts                map[string]*Host
 	GroupHostsMembership *GroupHostsMembership
+	// Warnings collects duplicate-tier notices found while resolving each
+	// host's group/host variables at load time.
+	Warnings []DuplicateVarWarning
 }
 
 func NewInventory() *Inventory {
@@ -29,215 +37,228 @@ func NewInventory() *Inventory {
 	}
 }
 
-// LoadInventory attempts to unmarshal the inventory file provided.
-// The inventory file should be flexible to the point one can have hosts as
-// a single string or a list of strings, each with the option of having it's own
-// variables and environment.
-func (i *Inventory) LoadInventory(path string) error {
-	GroupToHosts := i.GroupHostsMembership.GroupToHosts
-	HostsToGrops := i.GroupHostsMembership.HostsToGroup
-	var processGroups func(gname string, gdata interface{}, parent *Group) (*Group, error)
-	processGroups = func(gname string, gdata interface{}, parent *Group) (*Group, error) {
-		group := NewGroup(gname)
-		group.ParentGroups[parent.Name] = parent
-		if err := validateInventoryValueType(path, gname, gdata, reflect.TypeOf(map[string]interface{}{})); err != nil {
-			return group, err
-		}
-		if gname == "local" {
-			localhost := NewHost("127.0.0.1")
-			group.Hosts["127.0.0.1"] = localhost
-			i.Hosts["127.0.0.1"] = localhost
-		}
-
-		for gkey, gvalue := range gdata.(map[string]interface{}) {
-			switch gkey {
-			case "vars":
-				if err := validateInventoryValueType(path, gkey, gvalue, reflect.TypeOf(map[string]interface{}{})); err != nil {
-					return group, err
-				}
-				group.Variables = gvalue.((map[string]interface{}))
-			case "env":
-				if err := validateInventoryValueType(path, gkey, gvalue, reflect.TypeOf(map[string]interface{}{})); err != nil {
-					return group, err
-				}
-				for genvkey, genvval := range gvalue.((map[string]interface{})) {
-					group.Environment[genvkey] = fmt.Sprint(genvval)
-				}
-			case "hosts":
-				switch v := gvalue.(type) {
-				// hosts: 10.10.10.1
-				case string:
-					host := NewHost(gvalue.(string))
-					group.Hosts[host.Name] = host
-					i.Hosts[host.Name] = host
-				// hosts:
-				//  10.10.10.1:
-				//    vars:
-				//      key: value
-				case map[string]interface{}:
-					for hname, hdata := range v {
-						host := NewHost(hname)
-						if err := validateInventoryValueType(path, hname, hdata, reflect.TypeOf(map[string]interface{}{})); err != nil {
-							return group, err
-						}
-						for hkey, hvalue := range hdata.(map[string]interface{}) {
-							switch hkey {
-							case "vars":
-								if err := validateInventoryValueType(path, hkey, hvalue, reflect.TypeOf(map[string]interface{}{})); err != nil {
-									return group, err
-								}
-								host.Variables = hvalue.((map[string]interface{}))
-							case "env":
-								if err := validateInventoryValueType(path, hkey, hvalue, reflect.TypeOf(map[string]interface{}{})); err != nil {
-									return group, err
-								}
-								for henvkey, henvval := range hvalue.((map[string]interface{})) {
-									host.Environment[henvkey] = fmt.Sprint(henvval)
-								}
-							}
-						}
-						group.Hosts[host.Name] = host
-						i.Hosts[host.Name] = host
-					}
-				// hosts:
-				//  - 10.10.10.1
-				//  - 10.10.10.2
-				//  - 10.10.10.3:
-				//      vars:
-				//        key: value
-				case []interface{}:
-					for _, hvalue := range v {
-						switch v := hvalue.(type) {
-						case string:
-							host := NewHost(hvalue.(string))
-							group.Hosts[host.Name] = host
-							i.Hosts[host.Name] = host
-						case map[string]interface{}:
-							for hname, hdata := range v {
-								host := NewHost(hname)
-								if err := validateInventoryValueType(path, hname, hdata, reflect.TypeOf(map[string]interface{}{})); err != nil {
-									return group, err
-								}
-								for hhkey, hhvalue := range hdata.(map[string]interface{}) {
-									switch hhkey {
-									case "vars":
-										if err := validateInventoryValueType(path, hhkey, hhvalue, reflect.TypeOf(map[string]interface{}{})); err != nil {
-											return group, err
-										}
-										host.Variables = hhvalue.((map[string]interface{}))
-									case "env":
-										if err := validateInventoryValueType(path, hhkey, hhvalue, reflect.TypeOf(map[string]interface{}{})); err != nil {
-											return group, err
-										}
-										for hhenvkey, hhenvval := range hhvalue.((map[string]interface{})) {
-											host.Environment[hhenvkey] = fmt.Sprint(hhenvval)
-										}
-									}
-								}
-								group.Hosts[host.Name] = host
-								i.Hosts[host.Name] = host
-							}
-						}
-					}
-				}
-			// if key is not hosts, vars or env we assume it is a subgroup
-			default:
-				subgroup, err := processGroups(gkey, gvalue, group)
-				if err != nil {
-					return nil, err
-				}
-				for host_name, host := range subgroup.Hosts {
-					group.Hosts[host_name] = host
-					GroupToHosts[subgroup.Name] = append(GroupToHosts[subgroup.Name], host_name)
-					HostsToGrops[host_name] = append(HostsToGrops[host_name], subgroup.Name)
-				}
-				group.SubGroups[gkey] = subgroup
-			}
-		}
-		return group, nil
+// Load parses the group tree and resolves each host's inherited settings.
+func (i *Inventory) Load(path string) error {
+	if path == "" {
+		path = "inventory.yml"
 	}
-	yaml_data, err := validateInventoryPath(path)
+	yaml_data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return &ValidationError{Path: path, Err: err}
 	}
 	var m map[string]interface{}
-	err = yaml.Unmarshal(yaml_data, &m)
-	if err != nil {
+	if err := yamlx.Unmarshal(path, yaml_data, &m); err != nil {
 		return err
 	}
-	for gname, gdata := range m {
-		group, err := processGroups(gname, gdata, &Group{})
+	// Membership is recorded children first and resolved in reverse.
+	// Lexical traversal breaks ties between sibling groups consistently.
+	for _, gname := range slices.Sorted(maps.Keys(m)) {
+		group, err := i.parseGroup(path, gname, m[gname], nil)
 		if err != nil {
 			return err
 		}
-		// Add top level groups
 		i.Groups[gname] = group
-		for host_name := range group.Hosts {
-			GroupToHosts[group.Name] = append(GroupToHosts[group.Name], host_name)
-			HostsToGrops[host_name] = append(HostsToGrops[host_name], group.Name)
-		}
 	}
 	if err = validateInventoryData(path, i); err != nil {
 		return err
 	}
-	// Update variable and environment of groups and hosts to include parent group
+	// Update environment of groups and hosts to include parent group
 	// environment variables. Need to do this after un-marshalling is complete as
-	// you cannot predict how go traverses a map
-	var updateEnvVars func(m map[string]*Group)
-	updateEnvVars = func(m map[string]*Group) {
-		for _, group := range m {
-			if group.SubGroups != nil {
-				updateEnvVars(group.SubGroups)
-			}
-			for key, value := range group.Environment {
-				for _, host := range group.Hosts {
-					host.Environment[key] = value
-				}
-			}
-			for key, value := range group.Variables {
-				for _, host := range group.Hosts {
-					host.Variables[key] = value
-				}
-			}
-			for _, parentgroup := range group.ParentGroups {
-				for key, value := range parentgroup.Environment {
-					group.Environment[key] = value
-					for _, host := range group.Hosts {
-						host.Environment[key] = value
-					}
-				}
-				for key, value := range parentgroup.Variables {
-					group.Variables[key] = value
-					for _, host := range group.Hosts {
-						host.Variables[key] = value
-					}
-				}
-			}
-		}
-	}
-	updateEnvVars(i.Groups)
-	return nil
+	// you cannot predict how go traverses a map. Variables are resolved
+	// separately below, with a documented precedence rather than map-order luck.
+	inheritEnvironment(i.Groups)
+	i.Warnings = i.resolveInventoryVariables()
+	return validateTransport(path, i)
 }
 
-func getGroupNested(m map[string]*Group, name string) (*Group, bool) {
+func (i *Inventory) parseGroup(path, name string, raw any, parent *Group) (*Group, error) {
+	body, err := mapping(path, name, raw)
+	if err != nil {
+		return nil, err
+	}
+	group := NewGroup(name)
+	if parent != nil {
+		group.ParentGroups[parent.Name] = parent
+	}
+	for _, key := range slices.Sorted(maps.Keys(body)) {
+		value := body[key]
+		switch key {
+		case "vars", "env":
+			values, err := mapping(path, key, value)
+			if err != nil {
+				return nil, err
+			}
+			if key == "vars" {
+				group.Variables = values
+			} else {
+				copyEnvironment(group.Environment, values)
+			}
+		case "hosts":
+			specs, err := parseHostsValue(path, value)
+			if err != nil {
+				return nil, err
+			}
+			for _, spec := range specs {
+				host := NewHost(spec.name)
+				if spec.vars != nil {
+					host.Variables = spec.vars
+				}
+				copyEnvironment(host.Environment, spec.env)
+				group.Hosts[host.Name] = host
+				i.Hosts[host.Name] = host
+			}
+		default:
+			child, err := i.parseGroup(path, key, value, group)
+			if err != nil {
+				return nil, err
+			}
+			group.SubGroups[key] = child
+			maps.Copy(group.Hosts, child.Hosts)
+		}
+	}
+	// Record children first so the variable resolver can apply parents first.
+	membership := i.GroupHostsMembership
+	for _, host := range slices.Sorted(maps.Keys(group.Hosts)) {
+		membership.GroupToHosts[name] = append(membership.GroupToHosts[name], host)
+		membership.HostsToGroup[host] = append(membership.HostsToGroup[host], name)
+	}
+	return group, nil
+}
+
+func copyEnvironment(dst map[string]string, src map[string]any) {
+	for key, value := range src {
+		dst[key] = fmt.Sprint(value)
+	}
+}
+
+func inheritEnvironment(groups map[string]*Group) {
+	for _, key := range slices.Sorted(maps.Keys(groups)) {
+		group := groups[key]
+		inheritEnvironment(group.SubGroups)
+		for _, parent := range group.ParentGroups {
+			maps.Copy(group.Environment, parent.Environment)
+		}
+		for _, host := range group.Hosts {
+			maps.Copy(host.Environment, group.Environment)
+		}
+	}
+}
+
+func lookupGroupNested(m map[string]*Group, name string) (*Group, bool) {
 	if group, exists := m[name]; exists {
 		return group, exists
 	}
-	for _, group := range m {
-		if group.ParentGroups != nil {
-			if group, exists := getGroupNested(group.ParentGroups, name); exists {
-				return group, exists
+	for _, key := range slices.Sorted(maps.Keys(m)) {
+		group := m[key]
+		if group.SubGroups != nil {
+			if found, exists := lookupGroupNested(group.SubGroups, name); exists {
+				return found, exists
 			}
 		}
 	}
 	return nil, false
 }
 
-func (i *Inventory) GetGroup(name string) (*Group, bool) {
-	return getGroupNested(i.Groups, name)
+func (i *Inventory) LookupGroup(name string) (*Group, bool) {
+	return lookupGroupNested(i.Groups, name)
 }
 
-func (i *Inventory) GetHost(name string) (*Host, bool) {
+func (i *Inventory) LookupHost(name string) (*Host, bool) {
 	host, ok := i.Hosts[name]
 	return host, ok
+}
+
+// hostSpec is one host entry parsed out of a "hosts:" block, in whichever of
+// the three accepted forms it was written.
+type hostSpec struct {
+	name string
+	vars map[string]interface{}
+	env  map[string]interface{}
+}
+
+// parseHostName coerces a host key/value to a string. YAML parses an
+// unquoted, dotted-but-not-IP-shaped scalar such as 10.1 as a float, so a
+// quoted "10.1" and a bare 10.1 must still produce the same host name.
+func parseHostName(raw interface{}) (string, error) {
+	switch raw.(type) {
+	case string, int, int64, float64, bool:
+		return fmt.Sprint(raw), nil
+	default:
+		return "", fmt.Errorf("invalid host name %v", raw)
+	}
+}
+
+// parseHostData reads one host's body - vars: and env: - under either the
+// map or list hosts: form. A bare entry (hosts: { 10.0.0.1: }) decodes as a
+// nil body and is accepted as a host with no vars or env.
+func parseHostData(path, name string, data interface{}) (hostSpec, error) {
+	spec := hostSpec{name: name}
+	if data == nil {
+		return spec, nil
+	}
+	body, ok := data.(map[string]interface{})
+	if !ok {
+		return spec, &ValidationError{Path: path, Err: fmt.Errorf("invalid yaml format for host %q", name)}
+	}
+	for _, key := range slices.Sorted(maps.Keys(body)) {
+		value := body[key]
+		switch key {
+		case "vars", "env":
+			values, err := mapping(path, key, value)
+			if err != nil {
+				return spec, err
+			}
+			if key == "vars" {
+				spec.vars = values
+			} else {
+				spec.env = values
+			}
+		}
+	}
+	return spec, nil
+}
+
+// parseHostsValue accepts all three documented hosts: forms: a single
+// scalar, a map of host to body, or a list mixing bare names and maps.
+func parseHostsValue(path string, value interface{}) ([]hostSpec, error) {
+	switch v := value.(type) {
+	case map[string]interface{}:
+		specs := make([]hostSpec, 0, len(v))
+		for _, name := range slices.Sorted(maps.Keys(v)) {
+			data := v[name]
+			spec, err := parseHostData(path, name, data)
+			if err != nil {
+				return nil, err
+			}
+			specs = append(specs, spec)
+		}
+		return specs, nil
+	case []interface{}:
+		var specs []hostSpec
+		for _, item := range v {
+			if body, ok := item.(map[string]interface{}); ok {
+				for _, name := range slices.Sorted(maps.Keys(body)) {
+					data := body[name]
+					spec, err := parseHostData(path, name, data)
+					if err != nil {
+						return nil, err
+					}
+					specs = append(specs, spec)
+				}
+				continue
+			}
+			name, err := parseHostName(item)
+			if err != nil {
+				return nil, &ValidationError{Path: path, Err: fmt.Errorf("invalid yaml format for key %q", "hosts")}
+			}
+			specs = append(specs, hostSpec{name: name})
+		}
+		return specs, nil
+	default:
+		name, err := parseHostName(v)
+		if err != nil {
+			return nil, &ValidationError{Path: path, Err: fmt.Errorf("invalid yaml format for key %q", "hosts")}
+		}
+		return []hostSpec{{name: name}}, nil
+	}
 }

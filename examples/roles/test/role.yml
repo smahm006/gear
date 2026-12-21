@@ -1,3 +1,0 @@
-name: role to set up deveploment environment
-tasks:
-  - test.yml

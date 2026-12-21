@@ -1,0 +1,397 @@
+package tasks
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/connection"
+	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/events/render"
+	"github.com/smahm006/gear/internal/inventory"
+	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/tasks/modules"
+	"github.com/smahm006/gear/internal/templar"
+)
+
+// collectSink records every event published to it, safe for the
+// concurrent delivery the bus itself already serializes through Run - a
+// mutex guards only the slice a test reads back afterward.
+type collectSink struct {
+	mu   sync.Mutex
+	logs []events.Event
+}
+
+func (s *collectSink) Handle(env events.Envelope) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.logs = append(s.logs, env.Event)
+}
+
+func (s *collectSink) events() []events.Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]events.Event, len(s.logs))
+	copy(out, s.logs)
+	return out
+}
+
+// newTestRunState builds a run-scoped state with the given hosts, all
+// local - IsLocal() is forced via gear_connection, not the name, so a test
+// can use more than one "localhost".
+func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state.RunState {
+	t.Helper()
+	rs := state.NewRunState(&cli.Flags{Forks: 10, Strategy: cli.StrategyLockstep}, &cli.Config{}, inventory.NewInventory(), sink)
+	t.Cleanup(rs.Stop)
+
+	hosts := make(map[string]*inventory.Host, len(hostNames))
+	for _, name := range hostNames {
+		h := inventory.NewHost(name)
+		h.Variables["gear_connection"] = "local"
+		hosts[name] = h
+	}
+	rs.Status = state.NewRunStatus(hosts, rs.Inventory, nil, nil)
+	return rs
+}
+
+// matchedModule always reports IsMatched - a no-op task, used where the
+// test only cares about the banner or the host fan-out, not the verdict.
+type matchedModule struct{}
+
+func (matchedModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
+}
+func (matchedModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (matchedModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (matchedModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (matchedModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+
+func TestRunTaskBannerIsEmittedVerbatim(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "localhost")
+
+	task := &Task{Name: "deploy {{ .version }}", Module: matchedModule{}}
+	if err := task.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Task.Run: %v", err)
+	}
+	rs.Stop() // drain the bus before reading the sink back
+
+	var banners []string
+	for _, e := range sink.events() {
+		if b, ok := e.(events.TaskBanner); ok {
+			banners = append(banners, b.Task)
+		}
+	}
+	if len(banners) != 1 || banners[0] != "deploy {{ .version }}" {
+		t.Fatalf("banners = %v, want exactly one unrendered %q", banners, "deploy {{ .version }}")
+	}
+}
+
+func TestRunTaskItemsFromInlineList(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "localhost")
+
+	task := &Task{
+		Name:   "fan out",
+		Module: matchedModule{},
+		With:   &modules.With{Items: &modules.ItemsSpec{Literal: []interface{}{"a", "b", "c"}}},
+	}
+	if err := task.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Task.Run: %v", err)
+	}
+	rs.Stop()
+
+	count := 0
+	for _, e := range sink.events() {
+		if _, ok := e.(events.TaskStatus); ok {
+			count++
+		}
+	}
+	if count != 3 {
+		t.Fatalf("got %d TaskStatus events, want 3 (one per item)", count)
+	}
+}
+
+func TestRunTaskItemsFromVariable(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "localhost")
+	rs.Status.PlayVariables = map[string]interface{}{"my_list": []interface{}{"x", "y"}}
+
+	task := &Task{
+		Name:   "fan out",
+		Module: matchedModule{},
+		With:   &modules.With{Items: &modules.ItemsSpec{VarName: "my_list"}},
+	}
+	if err := task.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Task.Run: %v", err)
+	}
+	rs.Stop()
+
+	count := 0
+	for _, e := range sink.events() {
+		if _, ok := e.(events.TaskStatus); ok {
+			count++
+		}
+	}
+	if count != 2 {
+		t.Fatalf("got %d TaskStatus events, want 2 (one per resolved item)", count)
+	}
+}
+
+func TestTasksRunPreTaskFailurePropagates(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "localhost")
+
+	failing := &alwaysFailModule{failErr: errors.New("boom")}
+	preTasks := Tasks{{Name: "boom", Module: failing}}
+
+	err := preTasks.Run(t.Context(), rs)
+	if err == nil {
+		t.Fatal("expected Tasks.Run to propagate the task's failure, not swallow it")
+	}
+}
+
+func TestRunTaskAbortsOnceAllHostsFailed(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "localhost")
+	rs.Status.FailedHosts["localhost"] = rs.Status.Hosts["localhost"]
+
+	task := &Task{Name: "unreachable", Module: matchedModule{}}
+	err := task.Run(t.Context(), rs)
+	if err == nil {
+		t.Fatal("expected an error: every host in the play has already failed")
+	}
+	var noHosts *NoLiveHostsError
+	if !errors.As(err, &noHosts) {
+		t.Fatalf("got %T: %v, want *NoLiveHostsError", err, err)
+	}
+}
+
+// recordingModule captures the vars it was queried with, so a test can
+// assert what Task.Run actually handed the module - gear_sudo, item, and so
+// on - without a real connection.
+type recordingModule struct {
+	mu      sync.Mutex
+	queried []map[string]interface{}
+}
+
+func (m *recordingModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	m.mu.Lock()
+	m.queried = append(m.queried, vars)
+	m.mu.Unlock()
+	return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
+}
+func (m *recordingModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *recordingModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *recordingModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *recordingModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+
+func TestRunTaskSudoResolvesIntoVars(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "localhost")
+	rs.ParsedFlags.Sudo = "alice"
+	rs.Status.PlaySudo = "bob"
+
+	recorder := &recordingModule{}
+	task := &Task{Name: "whoami", Module: recorder, With: &modules.With{Sudo: "carol"}}
+	if err := task.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Task.Run: %v", err)
+	}
+
+	if len(recorder.queried) != 1 {
+		t.Fatalf("module queried %d times, want 1", len(recorder.queried))
+	}
+	if got := recorder.queried[0]["gear_sudo"]; got != "carol" {
+		t.Fatalf("gear_sudo = %v, want task-level %q to win", got, "carol")
+	}
+}
+
+func TestRunTaskConditionFalseSkipsWithoutQueryingModule(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "localhost")
+
+	condition, err := templar.ParseCondition("false")
+	if err != nil {
+		t.Fatalf("ParseCondition: %v", err)
+	}
+	recorder := &recordingModule{}
+	task := &Task{Name: "never runs", Module: recorder, condition: condition}
+	if err := task.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Task.Run: %v", err)
+	}
+	rs.Stop()
+
+	if len(recorder.queried) != 0 {
+		t.Fatalf("module queried %d times, want 0 - condition was false", len(recorder.queried))
+	}
+	skipped := 0
+	for _, e := range sink.events() {
+		if ts, ok := e.(events.TaskStatus); ok && ts.Verdict == events.VerdictSkipped {
+			skipped++
+		}
+	}
+	if skipped != 1 {
+		t.Fatalf("got %d skipped TaskStatus events, want 1", skipped)
+	}
+}
+
+// A slow host waits for a different host to enter the following task.
+type barrierModule struct {
+	matchedModule
+	query func(context.Context, map[string]any) error
+}
+
+func (m barrierModule) Query(ctx context.Context, _ connection.Connection, vars map[string]any) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.IsMatched}, m.query(ctx, vars)
+}
+
+func TestIndependentCrossesRoleBoundary(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "slow", "fast")
+	rs.ParsedFlags.Strategy = cli.StrategyIndependent
+	rs.Status.HostVariables["slow"]["slow"] = true
+	advanced := make(chan struct{})
+	first := barrierModule{query: func(ctx context.Context, vars map[string]any) error {
+		if vars["section"] != "play" {
+			t.Errorf("first section = %v", vars["section"])
+		}
+		if vars["slow"] == true {
+			select {
+			case <-advanced:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}}
+	second := barrierModule{query: func(ctx context.Context, vars map[string]any) error {
+		if vars["section"] != "role" {
+			t.Errorf("second section = %v", vars["section"])
+		}
+		if vars["slow"] != true {
+			close(advanced)
+		}
+		return nil
+	}}
+	list := Tasks{{Name: "first", Module: first}}.Scoped("", map[string]any{"section": "play"}, nil)
+	list = append(list, Tasks{{Name: "second", Module: second}}.Scoped("db", map[string]any{"section": "role"}, nil)...)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if err := list.Run(ctx, rs); err != nil {
+		t.Fatal(err)
+	}
+	if len(rs.Status.FailedHosts) != 0 {
+		t.Errorf("failed hosts = %v", rs.Status.FailedHosts)
+	}
+	rs.Stop()
+	var banners int
+	for _, e := range sink.events() {
+		if _, ok := e.(events.TaskBanner); ok {
+			banners++
+		}
+	}
+	if banners != 2 {
+		t.Errorf("banners = %d, want 2", banners)
+	}
+}
+
+func TestAllConnectionsFail(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "missing")
+	host := rs.Status.Hosts["missing"]
+	host.Variables["gear_connection"] = "ssh"
+	host.Variables["gear_ssh_private_key"] = filepath.Join(t.TempDir(), "missing")
+	task := Task{Name: "connect", Module: matchedModule{}}
+	var noHosts *NoLiveHostsError
+	if err := task.Run(t.Context(), rs); !errors.As(err, &noHosts) {
+		t.Errorf("Task.Run = %v, want NoLiveHostsError", err)
+	}
+	rs.Stop()
+	var failures int
+	for _, e := range sink.events() {
+		switch e.(type) {
+		case events.HostConnectFailed:
+			failures++
+		case events.TaskFailed:
+			t.Error("connection failure counted twice")
+		}
+	}
+	if failures != 1 {
+		t.Errorf("connection failures = %d, want 1", failures)
+	}
+}
+
+// TestLockstepForksOneIsDeterministic is the ordering contract TICKET-016
+// states: --forks 1 --strategy lockstep has no concurrency at all, so the
+// rendered transcript of the same play against the same hosts must be
+// byte-identical across repeated runs, regardless of map iteration order
+// anywhere in the host or variable plumbing.
+func TestLockstepForksOneIsDeterministic(t *testing.T) {
+	var first string
+	for i := 0; i < 100; i++ {
+		var buf bytes.Buffer
+		plain := render.NewPlain(&buf, &buf, 0)
+		rs := newTestRunState(t, plain, "127.0.0.2", "localhost")
+		rs.ParsedFlags.Forks = 1
+		rs.ParsedFlags.Strategy = cli.StrategyLockstep
+
+		task := &Task{Name: "deploy", Module: matchedModule{}}
+		if err := task.Run(t.Context(), rs); err != nil {
+			t.Fatalf("run %d: Task.Run: %v", i, err)
+		}
+		rs.Stop()
+
+		got := buf.String()
+		if i == 0 {
+			first = got
+			a, b := strings.Index(got, "127.0.0.2"), strings.Index(got, "localhost")
+			if a < 0 || b <= a {
+				t.Fatalf("expected both hosts in lexical order, got %q", got)
+			}
+			continue
+		}
+		if got != first {
+			t.Fatalf("run %d: transcript =\n%s\nwant (same as run 0):\n%s", i, got, first)
+		}
+	}
+}
+
+func TestWrappedConnectFailure(t *testing.T) {
+	sink := &collectSink{}
+	bus := events.New()
+	bus.Subscribe(sink)
+	cause := errors.New("dial")
+	var failure error = &connectError{cause}
+	publishOutcome(bus, engine.TaskOutcome{Err: fmt.Errorf("prepare: %w", failure)}, false)
+	bus.Close()
+	bus.Run()
+	got := sink.events()
+	if len(got) != 1 || got[0] != (events.HostConnectFailed{Err: cause}) {
+		t.Errorf("events = %#v, want one HostConnectFailed with dial error", got)
+	}
+}

@@ -1,0 +1,121 @@
+// Package render holds the Sinks that turn an events.Bus stream into
+// output: Plain for the terminal, JSONL for --log/GEAR_LOG.
+package render
+
+import (
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/smahm006/gear/internal/events"
+)
+
+// Plain renders events as human-readable text, gated by verbosity:
+//
+//	0   banners, per-host status, failures
+//	-v  adds the command that ran
+//	-vv adds the query-time verdict and which fields differ
+//	-vvv adds full stdout and stderr
+//
+// Failures always render in full, at every level.
+type Plain struct {
+	w, warnings io.Writer
+	verbosity   int
+	task        string
+	role        string
+}
+
+// NewPlain returns a Plain writing to w at the given verbosity count (0-3).
+func NewPlain(w, warnings io.Writer, verbosity int) *Plain {
+	return &Plain{w: w, warnings: warnings, verbosity: verbosity}
+}
+
+// Handle implements events.Sink.
+func (p *Plain) Handle(env events.Envelope) {
+	switch e := env.Event.(type) {
+	case events.PlaybookStart:
+		fmt.Fprintf(p.w, "PLAYBOOK [%s]\n", e.Playbook)
+	case events.PlayStart:
+		fmt.Fprintf(p.w, "PLAY [%s]\n", e.Play)
+	case events.RoleStart:
+		fmt.Fprintf(p.w, "ROLE [%s]\n", e.Role)
+	case events.TaskBanner:
+		p.task, p.role = e.Task, e.Role
+		fmt.Fprintf(p.w, "TASK [%s]\n", e.Task)
+	case events.TaskCheckStatus:
+		p.handleCheckStatus(e)
+	case events.TaskStatus:
+		p.handleStatus(e)
+	case events.TaskFailed:
+		p.handleFailed(e)
+	case events.HostConnectFailed:
+		fmt.Fprintf(p.w, "  %s: connection failed: %v\n", p.label(e.Host, e.Role, e.Task), e.Err)
+	case events.Warning:
+		fmt.Fprintln(p.warnings, "warning:", e.Message)
+	case events.Summary:
+		p.handleSummary(e)
+	}
+}
+
+func (p *Plain) handleCheckStatus(e events.TaskCheckStatus) {
+	if p.verbosity < 2 {
+		return
+	}
+	fmt.Fprintf(p.w, "  %s: check %s%s\n", p.label(e.Host, e.Role, e.Task), e.Verdict, changesSuffix(e.Changes))
+}
+
+func (p *Plain) handleStatus(e events.TaskStatus) {
+	fmt.Fprintf(p.w, "  %s: %s%s\n", p.label(e.Host, e.Role, e.Task), e.Verdict, changesSuffix(e.Changes))
+	if p.verbosity >= 1 && e.Command != "" {
+		fmt.Fprintf(p.w, "    $ %s\n", e.Command)
+	}
+	if p.verbosity >= 3 {
+		writeOutput(p.w, e.Stdout, e.Stderr)
+	}
+}
+
+func (p *Plain) handleFailed(e events.TaskFailed) {
+	fmt.Fprintf(p.w, "  %s: FAILED: %s\n", p.label(e.Host, e.Role, e.Task), e.Message)
+	if e.Command != "" {
+		fmt.Fprintf(p.w, "    $ %s\n", e.Command)
+	}
+	writeOutput(p.w, e.Stdout, e.Stderr)
+}
+
+func (p *Plain) handleSummary(e events.Summary) {
+	fmt.Fprintln(p.w, "SUMMARY")
+	for _, host := range slices.Sorted(maps.Keys(e.Counts)) {
+		c := e.Counts[host]
+		fmt.Fprintf(p.w, "  %-20s ok=%d changed=%d failed=%d skipped=%d\n",
+			host, c.OK, c.Changed, c.Failed, c.Skipped)
+	}
+}
+
+func changesSuffix(changes []string) string {
+	if len(changes) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(changes, ", ") + ")"
+}
+
+func writeOutput(w io.Writer, stdout, stderr string) {
+	if stdout != "" {
+		fmt.Fprintf(w, "    stdout: %s\n", stdout)
+	}
+	if stderr != "" {
+		fmt.Fprintf(w, "    stderr: %s\n", stderr)
+	}
+}
+
+// Independent hosts may finish a task after a later banner was printed.
+func (p *Plain) label(host, role, task string) string {
+	if (role == "" && task == "") || (role == p.role && task == p.task) {
+		return host
+	}
+	if role != "" {
+		task = role + "/" + task
+	}
+	return host + " [" + task + "]"
+}

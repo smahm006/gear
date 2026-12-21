@@ -1,132 +1,65 @@
+// Local execution starts a fresh process for each command. It uses the
+// same environment and sudo quoting as SSH so tasks can switch transports
+// without changing their command strings.
+
 package connection
 
 import (
-	"fmt"
-	"os"
+	"context"
 	"os/exec"
-	"strings"
-	"syscall"
+	"os/user"
+	"time"
 
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/tasks/exchange"
-	"github.com/smahm006/gear/internal/utils"
 )
 
-type LocalConnection struct {
-	Host    *inventory.Host
-	Session *exec.Cmd
+// killGracePeriod bounds how long Execute waits for a killed command's
+// stdout/stderr pipes to close once its context is cancelled. Without it,
+// Wait blocks until a grandchild process that inherited the pipe (the
+// shell's own children, not the command gear started directly) closes it
+// itself - which a cancelled command has no reason to do promptly.
+const killGracePeriod = 2 * time.Second
+
+// Local runs commands on the machine gear itself runs on,
+// without touching any network.
+type Local struct {
+	Host *inventory.Host
 }
 
-func EnvMapToSlice(env_map map[string]string) []string {
-	var env []string
-	for k, v := range env_map {
-		env = append(env, fmt.Sprintf("%s=%s", k, v))
-	}
-	return env
+func NewLocal(host *inventory.Host) *Local {
+	return &Local{Host: host}
 }
 
-func NewLocalConnection(Host *inventory.Host) *LocalConnection {
-	return &LocalConnection{Host: Host}
-}
-
-func (l *LocalConnection) Connect() error {
-	var cmd *exec.Cmd
-	if l.Session != nil {
-		return nil
-	}
-	cmd = exec.Command("env", "sh", "-c", "uname")
-	out, err := cmd.Output()
-	if err != nil {
-		return err
-	} else {
-		l.Host.SetOs(string(out))
-	}
-	cmd = exec.Command("env", "sh", "-c", "cat /etc/*release")
-	out, err = cmd.Output()
-	if err != nil {
-		return err
-	} else {
-		l.Host.SetDistro(string(out))
-	}
-	cmd = exec.Command("")
-	cmd.Env = EnvMapToSlice(l.Host.Environment)
-	l.Session = cmd
+func (l *Local) Connect(ctx context.Context) error {
 	return nil
 }
 
-func (l *LocalConnection) Close() error {
-	err := l.Session.Run()
-	if err != nil {
-		return err
-	}
+func (l *Local) Close(ctx context.Context) error {
 	return nil
 }
 
-func (l *LocalConnection) WhoAmI() (string, error) {
-	user, exists := os.LookupEnv("USER")
-	if !exists {
-		return user, fmt.Errorf("could not read environment variable $USER")
+func (l *Local) WhoAmI(ctx context.Context) (string, error) {
+	u, err := user.Current()
+	if err != nil {
+		return "", err
 	}
-	return user, nil
+	return u.Username, nil
 }
 
-func (l *LocalConnection) Execute(command string) *exchange.TaskResponse {
-	var outbuf, errbuf strings.Builder
-	var exitcode int
-	response := exchange.NewTaskResponse()
-	l.Session.Stdout = &outbuf
-	l.Session.Stderr = &errbuf
-	l.Session.Path = "/usr/bin/env"
-	l.Session.Args = []string{"/usr/bin/env", "sh", "-c", fmt.Sprintf("LANG=C %s", command)}
-	err := l.Session.Run()
-	stdout := outbuf.String()
-	stderr := errbuf.String()
+func (l *Local) Execute(ctx context.Context, command, sudo string) *exchange.TaskResponse {
+	full, err := wrapCommand(command, l.Host.Environment, sudo)
 	if err != nil {
-		response.Type = exchange.Failed
-		if exit_error, ok := err.(*exec.ExitError); ok {
-			ws := exit_error.Sys().(syscall.WaitStatus)
-			exitcode = ws.ExitStatus()
-		} else {
-			exitcode = default_exit_code
-			if stderr == "" {
-				stderr = fmt.Sprintf(err.Error())
-			}
-		}
-	} else {
-		ws := l.Session.ProcessState.Sys().(syscall.WaitStatus)
-		exitcode = ws.ExitStatus()
+		return failedResponse(command, "", "", err)
 	}
-	response.CommandResult = &exchange.CommandResult{
-		Cmd: command,
-		Out: stdout,
-		Err: stderr,
-		Rc:  exitcode,
-	}
-	l.Session.Stdout = nil
-	l.Session.Stderr = nil
-	l.Session.Process = nil
-	l.Session.ProcessState = nil
-	return response
-}
 
-func (l *LocalConnection) CopyFile(src string, dst string) error {
-	err := utils.CopyFile(src, dst)
-	if err != nil {
-		return err
-	}
-	return nil
-}
+	process := exec.CommandContext(ctx, "/usr/bin/env", "sh", "-c", full)
+	process.WaitDelay = killGracePeriod
+	stdout := newBoundedBuffer(captureLimit)
+	stderr := newBoundedBuffer(captureLimit)
+	process.Stdout = stdout
+	process.Stderr = stderr
 
-func (l *LocalConnection) WriteData(data string, path string) error {
-	var file *os.File
-	var err error
-	file, err = utils.OpenFile(path)
-	if err != nil {
-		return err
-	}
-	_, err = file.WriteString(data)
-	if err != nil {
-		return err
-	}
-	return nil
+	runErr := process.Run()
+	return commandResponse(command, stdout.String(), stderr.String(), runErr)
 }

@@ -1,0 +1,123 @@
+package render
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/smahm006/gear/internal/events"
+)
+
+func TestJSONLRoundTrips(t *testing.T) {
+	start := time.Unix(1000, 0)
+	var buf bytes.Buffer
+	j := NewJSONL(&buf, "run-123", start)
+
+	j.Handle(events.Envelope{Time: start, Event: events.PlaybookStart{Playbook: "site.yml"}})
+	j.Handle(events.Envelope{Time: start, Event: events.PlayStart{Play: "web"}})
+	j.Handle(events.Envelope{Time: start.Add(5 * time.Second), Event: events.TaskBanner{Task: "install nginx"}})
+	j.Handle(events.Envelope{
+		Time: start.Add(6 * time.Second),
+		Event: events.TaskStatus{
+			Host: "h1", Task: "install nginx", Verdict: events.VerdictChanged,
+			Changes: []string{"mode"}, Command: "touch /tmp/x", RC: 0,
+		},
+	})
+	j.Handle(events.Envelope{
+		Time:  start.Add(7 * time.Second),
+		Event: events.Summary{Counts: map[string]events.HostCounts{"h1": {Changed: 1}}},
+	})
+
+	lines := parseLines(t, &buf)
+	if len(lines) != 5 {
+		t.Fatalf("got %d lines, want 5", len(lines))
+	}
+
+	for _, l := range lines {
+		if l.RunID != "run-123" {
+			t.Errorf("line %q: RunID = %q, want run-123", l.Kind, l.RunID)
+		}
+	}
+
+	status := lines[3]
+	if status.Kind != "task_status" {
+		t.Fatalf("lines[3].Kind = %q, want task_status", status.Kind)
+	}
+	if status.Playbook != "site.yml" || status.Play != "web" {
+		t.Errorf("task_status line missing stamped context: %+v", status)
+	}
+	if status.Host != "h1" || status.Task != "install nginx" || status.Verdict != "changed" {
+		t.Errorf("task_status line = %+v, want host h1, task install nginx, verdict changed", status)
+	}
+	if status.Elapsed != 6 {
+		t.Errorf("task_status Elapsed = %v, want 6", status.Elapsed)
+	}
+	if status.RC == nil || *status.RC != 0 {
+		t.Errorf("task_status RC = %v, want pointer to 0", status.RC)
+	}
+
+	summary := lines[4]
+	if summary.Kind != "summary" {
+		t.Fatalf("lines[4].Kind = %q, want summary", summary.Kind)
+	}
+	if summary.Counts["h1"].Changed != 1 {
+		t.Errorf("summary Counts[h1].Changed = %d, want 1", summary.Counts["h1"].Changed)
+	}
+}
+
+func TestJSONLHostConnectFailedCarriesError(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSONL(&buf, "run-1", time.Unix(0, 0))
+	j.Handle(events.Envelope{
+		Time:  time.Unix(0, 0),
+		Event: events.HostConnectFailed{Host: "h1", Err: errString("dial tcp: refused")},
+	})
+
+	lines := parseLines(t, &buf)
+	if len(lines) != 1 {
+		t.Fatalf("got %d lines, want 1", len(lines))
+	}
+	if lines[0].Error != "dial tcp: refused" {
+		t.Errorf("Error = %q, want %q", lines[0].Error, "dial tcp: refused")
+	}
+}
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
+
+func parseLines(t *testing.T, buf *bytes.Buffer) []line {
+	t.Helper()
+	var lines []line
+	scanner := bufio.NewScanner(buf)
+	for scanner.Scan() {
+		var l line
+		if err := json.Unmarshal(scanner.Bytes(), &l); err != nil {
+			t.Fatalf("Unmarshal(%q) error = %v", scanner.Text(), err)
+		}
+		lines = append(lines, l)
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatalf("scanner error = %v", err)
+	}
+	return lines
+}
+
+func TestJSONLInterleavedRoles(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSONL(&buf, "run", time.Time{})
+	for _, event := range []events.Event{
+		events.RoleStart{Role: "first"},
+		events.RoleStart{Role: "second"},
+		events.TaskStatus{Host: "slow", Role: "first", Task: "install"},
+		events.TaskStatus{Host: "fast", Task: "post"},
+	} {
+		j.Handle(events.Envelope{Event: event})
+	}
+	lines := parseLines(t, &buf)
+	if len(lines) != 4 || lines[2].Role != "first" || lines[3].Role != "" {
+		t.Errorf("interleaved roles = %+v", lines)
+	}
+}

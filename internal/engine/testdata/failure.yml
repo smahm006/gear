@@ -1,0 +1,11 @@
+- name: isolate failures
+  groups: [targets]
+  pre:
+    - !shell
+      name: probe
+      cmd: 'exit {{ .code }}'
+      changed_when: "false"
+    - !shell
+      name: survivors
+      cmd: "true"
+      changed_when: "false"

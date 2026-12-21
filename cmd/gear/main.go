@@ -1,48 +1,98 @@
+// Command gear runs a playbook against an inventory. It validates the inputs
+// before starting the run and drains the event bus before exiting.
 package main
 
 import (
+	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/events/render"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook"
-	"github.com/smahm006/gear/internal/utils"
+	"github.com/smahm006/gear/internal/playbook/state"
+)
+
+var (
+	version = "dev"
+	build   = "dev"
+	date    = "dev"
 )
 
 func main() {
-	utils.CheckErr(entrypoint())
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
 }
 
-func entrypoint() error {
-	cmd, err := cli.NewGearCommand()
+// run is main's body with its arguments passed in rather than read back
+// out of os.Args, so the startup sequence stays as reachable from a test
+// as cli.Parse itself.
+func run(args []string) error {
+	flags, err := cli.Parse(args)
 	if err != nil {
 		return err
 	}
-	if len(os.Args) == 1 || os.Args[1] == "help" || cmd.Help {
-		cli.ShowUsage()
-		return nil
+	// "help" and "version" as bare words predate D8's no-subcommands
+	// decision. They are honoured so existing invocations keep working;
+	// everything else is a flag.
+	switch {
+	case len(args) == 0, args[0] == "help", flags.Help:
+		return cli.ShowUsage()
+	case args[0] == "version", flags.Version:
+		return cli.ShowVersion(version, build, date)
 	}
-	if os.Args[1] == "version" || cmd.Version {
-		cli.ShowVersion()
-		return nil
+	if flags.InventoryPath == "" {
+		return errors.New("no inventory path provided")
 	}
-	if len(cmd.InventoryPath) == 0 {
-		return fmt.Errorf("no inventory path provided")
+	if flags.PlaybookPath == "" {
+		return errors.New("no playbook path provided")
 	}
-	if len(cmd.PlaybookPath) == 0 {
-		return fmt.Errorf("no playbook path provided")
-	}
-	i := inventory.NewInventory()
-	if err = i.LoadInventory(cmd.InventoryPath); err != nil {
+
+	inv := inventory.NewInventory()
+	if err := inv.Load(flags.InventoryPath); err != nil {
 		return err
 	}
-	p := playbook.NewPlaybook()
-	if err = p.LoadPlaybook(cmd, i); err != nil {
+	cfg := cli.NewConfig(flags)
+	book := playbook.NewPlaybook()
+	if err := book.Load(flags, cfg, inv); err != nil {
 		return err
 	}
-	if err = p.RunPlaybook(cmd, i); err != nil {
-		return err
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	sinks := []events.Sink{render.NewPlain(os.Stdout, os.Stderr, flags.Verbosity)}
+	if sink, file := logSink(cfg.LogPath); sink != nil {
+		defer file.Close()
+		sinks = append(sinks, sink)
 	}
-	return nil
+
+	rs := state.NewRunState(flags, cfg, inv, sinks...)
+	defer rs.Stop()
+	return book.Run(ctx, rs)
+}
+
+// logSink opens the JSON-lines sink for --log/GEAR_LOG, or returns nil if
+// no path was set. A path that cannot be opened is reported and skipped:
+// losing the log is not a reason to refuse to run the playbook.
+func logSink(path string) (events.Sink, io.Closer) {
+	if path == "" {
+		return nil, nil
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "warning:", err)
+		return nil, nil
+	}
+	return render.NewJSONL(file, rand.Text(), time.Now()), file
 }

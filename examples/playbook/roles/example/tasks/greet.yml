@@ -1,0 +1,16 @@
+- !shell
+  name: greet an inline item list
+  with:
+    items:
+      - alice
+      - bob
+    tags: ["greet", "inline-items"]
+  cmd: "echo hello {{ .item }}"
+
+- !shell
+  name: greet items named by a variable
+  with:
+    items: greetings
+    tags: ["greet", "items-from-variable"]
+  cmd: "echo good {{ .item }}, {{ .greeting }} - {{ .tier }} tier"
+  save: greeting_output

@@ -1,0 +1,124 @@
+package render
+
+import (
+	"encoding/json"
+	"io"
+	"time"
+
+	"github.com/smahm006/gear/internal/events"
+)
+
+// line is one JSON-lines record. Every event carries the run ID, a
+// timestamp and elapsed time; playbook and play are tracked statefully
+// from the events that announce them, since task-scoped events don't
+// repeat that context themselves.
+type line struct {
+	RunID    string                       `json:"run_id"`
+	Time     time.Time                    `json:"time"`
+	Elapsed  float64                      `json:"elapsed_seconds"`
+	Kind     string                       `json:"kind"`
+	Playbook string                       `json:"playbook,omitempty"`
+	Play     string                       `json:"play,omitempty"`
+	Role     string                       `json:"role,omitempty"`
+	Task     string                       `json:"task,omitempty"`
+	Host     string                       `json:"host,omitempty"`
+	Verdict  string                       `json:"verdict,omitempty"`
+	Changes  []string                     `json:"changes,omitempty"`
+	Command  string                       `json:"command,omitempty"`
+	Stdout   string                       `json:"stdout,omitempty"`
+	Stderr   string                       `json:"stderr,omitempty"`
+	RC       *int                         `json:"rc,omitempty"`
+	Message  string                       `json:"message,omitempty"`
+	Error    string                       `json:"error,omitempty"`
+	Counts   map[string]events.HostCounts `json:"counts,omitempty"`
+}
+
+// JSONL writes one JSON object per event, off unless the caller wires it
+// up - gear does so only when --log or GEAR_LOG is set.
+type JSONL struct {
+	enc   *json.Encoder
+	runID string
+	start time.Time
+
+	playbook, play string
+}
+
+// NewJSONL returns a JSONL writing to w, stamping every line with runID and
+// an elapsed time measured from start.
+func NewJSONL(w io.Writer, runID string, start time.Time) *JSONL {
+	return &JSONL{enc: json.NewEncoder(w), runID: runID, start: start}
+}
+
+// Handle implements events.Sink.
+func (j *JSONL) Handle(env events.Envelope) {
+	l := line{
+		RunID:   j.runID,
+		Time:    env.Time,
+		Elapsed: env.Time.Sub(j.start).Seconds(),
+	}
+
+	switch e := env.Event.(type) {
+	case events.PlaybookStart:
+		j.playbook = e.Playbook
+		l.Kind = "playbook_start"
+	case events.PlayStart:
+		j.play = e.Play
+		l.Kind = "play_start"
+	case events.RoleStart:
+		l.Role = e.Role
+		l.Kind = "role_start"
+	case events.TaskBanner:
+		l.Kind = "task_banner"
+		l.Role = e.Role
+		l.Task = e.Task
+	case events.TaskCheckStatus:
+		l.Kind = "task_check_status"
+		l.Host = e.Host
+		l.Role = e.Role
+		l.Task = e.Task
+		l.Verdict = e.Verdict.String()
+		l.Changes = e.Changes
+	case events.TaskStatus:
+		l.Kind = "task_status"
+		l.Host = e.Host
+		l.Role = e.Role
+		l.Task = e.Task
+		l.Verdict = e.Verdict.String()
+		l.Changes = e.Changes
+		l.Command = e.Command
+		l.Stdout = e.Stdout
+		l.Stderr = e.Stderr
+		l.RC = &e.RC
+	case events.TaskFailed:
+		l.Kind = "task_failed"
+		l.Host = e.Host
+		l.Role = e.Role
+		l.Task = e.Task
+		l.Message = e.Message
+		l.Command = e.Command
+		l.Stdout = e.Stdout
+		l.Stderr = e.Stderr
+		l.RC = &e.RC
+	case events.HostConnectFailed:
+		l.Kind = "host_connect_failed"
+		l.Role = e.Role
+		l.Task = e.Task
+		l.Host = e.Host
+		l.Error = e.Err.Error()
+	case events.Warning:
+		l.Kind = "warning"
+		l.Message = e.Message
+	case events.Summary:
+		j.play = ""
+		l.Kind = "summary"
+		l.Counts = e.Counts
+	}
+
+	l.Playbook = j.playbook
+	l.Play = j.play
+
+	// Encode errors are silently absorbed rather than bubbled, same as
+	// every other renderer: log output falling behind a run must not
+	// abort the run. Every field here is JSON-safe by construction.
+	_ = j.enc.Encode(l)
+}

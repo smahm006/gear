@@ -1,76 +1,39 @@
+// The inventory host supplies connection settings shared across plays.
+// Each play keeps its own working copy of the host's variables so saved
+// task results stay local to that play.
+
 package inventory
 
-import (
-	"regexp"
-	"strings"
-)
+import "fmt"
 
-type OS int64
-
-const (
-	Linux OS = iota
-)
-
-type PackageManager int64
-
-const (
-	Apt PackageManager = iota
-	Pacman
-	Rpm
-)
-
+// Host holds inventory data shared across plays.
 type Host struct {
-	Name           string
-	Variables      map[string]interface{}
-	Environment    map[string]string
-	Os             *OS
-	PackageManager *PackageManager
+	Name        string
+	Variables   map[string]interface{}
+	Environment map[string]string
 }
 
 func NewHost(name string) *Host {
 	return &Host{
-		Name:           name,
-		Variables:      make(map[string]interface{}),
-		Environment:    make(map[string]string),
-		Os:             nil,
-		PackageManager: nil,
+		Name:        name,
+		Variables:   make(map[string]interface{}),
+		Environment: make(map[string]string),
 	}
 }
 
-func (h *Host) SetOs(uname string) {
-	if strings.HasPrefix(uname, "Linux") {
-		h.Os = new(OS)
-		*h.Os = Linux
-	}
-}
-
-func (h *Host) SetDistro(osrelease string) {
-	apt_distros := regexp.MustCompile(`Debian|Ubuntu|LinuxMint`)
-	pacman_distros := regexp.MustCompile(`Arch Linux|Manjaro`)
-	rpm_distros := regexp.MustCompile(`CentOS|Fedora`)
-	switch {
-	case apt_distros.MatchString(osrelease):
-		h.PackageManager = new(PackageManager)
-		*h.PackageManager = Apt
-	case pacman_distros.MatchString(osrelease):
-		h.PackageManager = new(PackageManager)
-		*h.PackageManager = Pacman
-	case rpm_distros.MatchString(osrelease):
-		h.PackageManager = new(PackageManager)
-		*h.PackageManager = Rpm
-	}
-}
-
+// IsLocal reports whether h should be driven through the local connection
+// rather than ssh (D9). gear_connection, if set, decides it outright;
+// otherwise a host named "localhost" is local and everything else is ssh.
 func (h *Host) IsLocal() bool {
-	return h.Name == "127.0.0.1"
+	if connection, ok := h.Var("gear_connection"); ok {
+		return fmt.Sprint(connection) == "local"
+	}
+	return h.Name == "localhost"
 }
 
-func (h *Host) Getvar(name string) interface{} {
-	varr := h.Variables[name]
-	return varr
-}
-
-func (h *Host) Getenv(name string) string {
-	env := h.Environment[name]
-	return env
+// Var returns h's resolved value for name and whether it was set at all -
+// an unset variable is not the same as one set to nil.
+func (h *Host) Var(name string) (interface{}, bool) {
+	value, ok := h.Variables[name]
+	return value, ok
 }

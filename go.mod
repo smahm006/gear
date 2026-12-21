@@ -1,14 +1,10 @@
 module github.com/smahm006/gear
 
-go 1.22.3
+go 1.27
 
 require (
-	github.com/pkg/sftp v1.13.6
-	golang.org/x/crypto v0.24.0
-	gopkg.in/yaml.v3 v3.0.1
+	go.yaml.in/yaml/v4 v4.0.0
+	golang.org/x/crypto v0.62.0
 )
 
-require (
-	github.com/kr/fs v0.1.0 // indirect
-	golang.org/x/sys v0.21.0 // indirect
-)
+require golang.org/x/sys v0.51.0 // indirect

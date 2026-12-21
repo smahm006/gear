@@ -1,0 +1,208 @@
+// Both schedulers bound work from task preparation through result delivery.
+// Lockstep waits for a whole task round to finish. Independent hosts compete
+// for a free slot again before each task.
+
+package engine
+
+import (
+	"context"
+	"fmt"
+	"sync"
+
+	"github.com/smahm006/gear/internal/connection"
+	"github.com/smahm006/gear/internal/tasks/exchange"
+)
+
+// Task is one item in a play's task list: a name for reporting and the
+// module instance that already carries its own parameters.
+type Task struct {
+	Name   string
+	Role   string
+	Module Module
+	// Prepare binds task-local variables and a connection under the forks cap.
+	// It receives a copy of the host. Returning false skips the query.
+	Prepare func(context.Context, *Host) (bool, error)
+}
+
+// Host is one target of a play: its connection and the per-host variable
+// map passed to every module call.
+type Host struct {
+	Name string
+	Conn connection.Connection
+	Vars map[string]interface{}
+}
+
+// TaskOutcome is one host's result for one task. Results are delivered to
+// Run's onResult as they complete, from whichever goroutine produced
+// them - a caller that needs a stable order sorts by (Task, Host) itself.
+type TaskOutcome struct {
+	Host     string
+	Task     string
+	Role     string
+	Request  *exchange.TaskRequest
+	Response *exchange.TaskResponse
+	Err      error
+}
+
+// Options configures one play's run.
+type Options struct {
+	// Forks bounds the number of task executions in flight at once,
+	// across every host (D6).
+	Forks int
+	// Strategy selects the scheduler (D5).
+	Strategy Strategy
+	// CheckMode, when set, runs Query alone - no Create, Modify, Remove
+	// or Execute call ever happens (D8).
+	CheckMode bool
+}
+
+// taskFailedError reports a task whose response came back Failed without
+// itself producing a Go error - the module reported failure through the
+// response rather than returning one.
+type taskFailedError struct {
+	Task string
+	Host string
+}
+
+func (e *taskFailedError) Error() string {
+	return fmt.Sprintf("task %q failed on host %q", e.Task, e.Host)
+}
+
+// Run executes every task in tasks, in order, against every host in
+// hosts, under opts.Strategy and bounded to opts.Forks concurrent task
+// executions. onResult is called for every (host, task) outcome; it must
+// be safe to call concurrently. Run returns every host that failed,
+// keyed by name, mapped to the error that dropped it from the play (D7).
+// A task failure removes that host from the remaining play; zero live
+// hosts aborts the run. ctx cancellation stops dispatch of further tasks
+// and marks any host not yet finished as failed with ctx.Err().
+//
+// --forks 1 --strategy lockstep is the one configuration with no
+// concurrency at all: each task dispatches to hosts strictly in the order
+// hosts was given, so the same play against the same hosts produces a
+// byte-identical transcript every run. Every other combination of forks
+// and strategy makes no ordering promise.
+func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResult func(TaskOutcome)) map[string]error {
+	var mu sync.Mutex
+	failed := make(map[string]error)
+
+	runOne := func(h *Host, t Task) bool {
+		outcome := t.run(ctx, *h, opts.CheckMode)
+		onResult(outcome)
+		if !outcome.Failed() {
+			return true
+		}
+		err := outcome.Err
+		if err == nil {
+			err = &taskFailedError{Task: t.Name, Host: h.Name}
+		}
+		mu.Lock()
+		failed[h.Name] = err
+		mu.Unlock()
+		return false
+	}
+
+	forks := max(1, opts.Forks)
+	switch opts.Strategy {
+	case Independent:
+		runIndependent(ctx, hosts, tasks, forks, runOne)
+	default:
+		runLockstep(hosts, tasks, failed, forks, runOne)
+	}
+
+	return failed
+}
+
+// runLockstep runs every task across every still-live host before moving
+// to the next task, so task N+1 never starts anywhere until task N has
+// finished everywhere it is still running.
+// failed is read here without Run's mutex and written under it by the
+// workers. That is safe only because runBounded joins every worker before
+// returning, so each task's writes happen-before the next task's reads.
+func runLockstep(hosts []*Host, tasks []Task, failed map[string]error, forks int, runOne func(*Host, Task) bool) {
+	for _, t := range tasks {
+		live := make([]*Host, 0, len(hosts))
+		for _, h := range hosts {
+			if failed[h.Name] == nil {
+				live = append(live, h)
+			}
+		}
+		if len(live) == 0 {
+			return
+		}
+		runBounded(live, forks, func(h *Host) { runOne(h, t) })
+	}
+}
+
+// A single worker preserves host order. Multiple workers share the queue
+// but may finish in any order.
+func runBounded(hosts []*Host, forks int, fn func(*Host)) {
+	workers := min(forks, len(hosts))
+	queue := make(chan *Host)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for h := range queue {
+				fn(h)
+			}
+		})
+	}
+	for _, h := range hosts {
+		queue <- h
+	}
+	close(queue)
+	wg.Wait()
+}
+
+// runIndependent runs each host through its full task list on its own
+// schedule - one host can be on task 3 while another is still on task 1.
+func runIndependent(ctx context.Context, hosts []*Host, tasks []Task, forks int, runOne func(*Host, Task) bool) {
+	// Release the slot after each task so slower hosts can make progress.
+	slots := make(chan struct{}, forks)
+	var wg sync.WaitGroup
+	for _, h := range hosts {
+		wg.Go(func() {
+			for _, t := range tasks {
+				select {
+				case slots <- struct{}{}:
+				case <-ctx.Done():
+					runOne(h, t) // Record cancellation for this host.
+					return
+				}
+				live := runOne(h, t)
+				<-slots
+				if !live {
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// Failed reports whether this outcome drops its host from the play.
+func (o TaskOutcome) Failed() bool {
+	return o.Err != nil || (o.Response != nil && o.Response.Type == exchange.Failed)
+}
+
+func (t Task) run(ctx context.Context, h Host, check bool) TaskOutcome {
+	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role}
+	if err := ctx.Err(); err != nil {
+		out.Err = err
+		return out
+	}
+	if t.Prepare != nil {
+		ready, err := t.Prepare(ctx, &h)
+		if err != nil {
+			out.Err = err
+			return out
+		}
+		if !ready {
+			out.Response = exchange.NewTaskResponse()
+			out.Response.Type = exchange.Skipped
+			return out
+		}
+	}
+	out.Request, out.Response, out.Err = RunTask(ctx, h.Conn, t.Module, h.Vars, check)
+	return out
+}

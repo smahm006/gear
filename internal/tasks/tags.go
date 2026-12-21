@@ -1,219 +1,92 @@
+// Tag selection considers the whole playbook so an expression can match
+// tasks across plays and roles. The loader applies the resulting selection
+// to each play in declaration order.
+
 package tasks
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
-	"strings"
+	"strconv"
 
-	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/expression"
 )
 
+// TagsValidationError wraps a --tags expression error with the expression
+// that produced it.
 type TagsValidationError struct {
 	Tags string
 	Err  error
 }
 
-func (l *TagsValidationError) Error() string {
-	return fmt.Sprintf("invalid tags %q\n%v", l.Tags, l.Err)
+func (e *TagsValidationError) Error() string {
+	return fmt.Sprintf("invalid tags %q\n%v", e.Tags, e.Err)
 }
 
-type Token int
+func (e *TagsValidationError) Unwrap() error { return e.Err }
 
-const (
-	Not Token = iota
-	Or
-	And
-)
-
-func (t Token) Apply(slice1 []string, slice2 []string) []string {
-	hash := make(map[string]bool)
-	var inter []string
-	switch t {
-	case Not:
-		// Removal
-		for _, e := range slice2 {
-			hash[e] = true
-		}
-		for _, val := range slice1 {
-			if !hash[val] {
-				inter = append(inter, val)
-			}
-		}
-		return inter
-	case Or:
-		// Union
-		for _, e := range slice1 {
-			hash[e] = true
-		}
-		for _, e := range slice2 {
-			hash[e] = true
-		}
-		for k := range hash {
-			inter = append(inter, k)
-		}
-		return inter
-	case And:
-		// Intersection
-		for _, e := range slice1 {
-			hash[e] = true
-		}
-		for _, e := range slice2 {
-			if hash[e] {
-				inter = append(inter, e)
-			}
-		}
-		return inter
-	}
-	return nil
+// Task names are optional banners. Use positions for set operations so
+// tasks with identical names remain distinct.
+type taskResolver struct {
+	tasks []*Task
 }
 
-func getAllTasks(tasks []*Task) []string {
-	var tasks_list []string
-	for _, task := range tasks {
-		tasks_list = append(tasks_list, task.Name)
-	}
-	return tasks_list
+func (t *Task) hasTag(name string) bool {
+	return (t.With != nil && slices.Contains(t.With.Tags, name)) ||
+		(t.scope != nil && slices.Contains(t.scope.tags, name))
 }
 
-func getTasksByName(name string, tasks []*Task) ([]string, error) {
-	var tasks_list []string
-	for _, task := range tasks {
-		if task.With != nil {
-			if slices.Contains(task.With.Tags, name) {
-				tasks_list = append(tasks_list, task.Name)
-			}
+func (r *taskResolver) Resolve(name string) (expression.Set, error) {
+	var matched []string
+	for i, task := range r.tasks {
+		if task.hasTag(name) {
+			matched = append(matched, strconv.Itoa(i))
 		}
 	}
-	if len(tasks_list) != 0 {
-		return tasks_list, nil
+	if len(matched) == 0 {
+		return nil, &expression.UnknownNameError{Name: name}
 	}
-	return nil, fmt.Errorf("no tasks found for (%s) referenced in tags found", name)
+	return expression.NewSet(matched...), nil
 }
 
-func divideByToken(tags string, token Token) []string {
-	var r *regexp.Regexp
-	switch token {
-	case Not:
-		r = regexp.MustCompile(`NOT`)
-	case Or:
-		r = regexp.MustCompile(`OR`)
-	case And:
-		r = regexp.MustCompile(`AND`)
+func (r *taskResolver) All() (expression.Set, error) {
+	all := make([]string, len(r.tasks))
+	for i := range r.tasks {
+		all[i] = strconv.Itoa(i)
 	}
-	parts := r.Split(tags, 2)
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	return parts
+	return expression.NewSet(all...), nil
 }
 
-func expressionParse(tags string, tasks []*Task) ([]string, error) {
-	limit_err := &TagsValidationError{Tags: tags}
-	var tasks_limited []string
-	tokens := []Token{Not, Or, And}
-
-	var applyOperations func(string, bool) ([]string, error)
-	applyOperations = func(expression string, started_with_not bool) ([]string, error) {
-		var result []string
-		re := regexp.MustCompile(`NOT|OR|AND`)
-		if len(expression) == 0 && started_with_not {
-			all_tasks := getAllTasks(tasks)
-			return append(result, all_tasks...), nil
-		} else if len(expression) != 0 && !re.MatchString(expression) {
-			sole_result, err := getTasksByName(expression, tasks)
-			if err != nil {
-				return nil, err
-			}
-			return append(result, sole_result...), nil
-		}
-		for _, token := range tokens {
-			sub_exprs := divideByToken(expression, token)
-			switch token {
-			case Not:
-				if len(sub_exprs) > 1 {
-					sub_result_first, err := applyOperations(sub_exprs[0], started_with_not)
-					if err != nil {
-						return nil, err
-					}
-					sub_result_remainder, err := applyOperations(sub_exprs[1], started_with_not)
-					if err != nil {
-						return nil, err
-					}
-					result = Not.Apply(sub_result_first, sub_result_remainder)
-					return result, nil
-				}
-			case Or:
-				if len(sub_exprs) > 1 {
-					sub_result_first, err := applyOperations(sub_exprs[0], started_with_not)
-					if err != nil {
-						return nil, err
-					}
-					sub_result_remainder, err := applyOperations(sub_exprs[1], started_with_not)
-					if err != nil {
-						return nil, err
-					}
-					result = Or.Apply(sub_result_first, sub_result_remainder)
-					return result, nil
-				}
-			case And:
-				if len(sub_exprs) > 1 {
-					sub_result_first, err := applyOperations(sub_exprs[0], started_with_not)
-					if err != nil {
-						return nil, err
-					}
-					sub_result_remainder, err := applyOperations(sub_exprs[1], started_with_not)
-					if err != nil {
-						return nil, err
-					}
-					result = And.Apply(sub_result_first, sub_result_remainder)
-					return result, nil
-				}
-			}
-		}
-		return result, nil
+// task returns the task an evaluated id denotes, or nil if it denotes
+// none. Ids are the positions taskResolver itself emitted, so only a bug
+// in this file can produce one outside r.tasks.
+func (r *taskResolver) task(id string) *Task {
+	i, err := strconv.Atoi(id)
+	if err != nil || i < 0 || i >= len(r.tasks) {
+		return nil
 	}
+	return r.tasks[i]
+}
 
-	// Check if limit started with NOT
-	re_not := regexp.MustCompile(`^NOT.*`)
-
-	// Call the recursive function to apply operations
-	tasks_limited, err := applyOperations(tags, re_not.MatchString(tags))
+// Filter returns the tasks a playbook-wide tag expression selects. The
+// result is a set rather than a list because every caller filters its own
+// task lists in place - declaration order stays where it already is
+// instead of being rebuilt here and discarded again.
+func (ts Tasks) Filter(tags string) (map[*Task]bool, error) {
+	node, err := expression.Parse(tags)
 	if err != nil {
-		limit_err.Err = err
-		return nil, limit_err
+		return nil, &TagsValidationError{Tags: tags, Err: err}
 	}
-
-	return tasks_limited, nil
-}
-
-func getTasksGivenTags(tags string, tasks []*Task) ([]*Task, error) {
-	var tasks_limited []*Task
-	tasks_list, err := expressionParse(tags, tasks)
-	for _, task_name := range tasks_list {
-		for _, task := range tasks {
-			if task.Name == task_name {
-				tasks_limited = append(tasks_limited, task)
-			}
-		}
-	}
+	resolver := &taskResolver{tasks: ts}
+	resolved, err := expression.Eval(node, resolver)
 	if err != nil {
-		return nil, err
+		return nil, &TagsValidationError{Tags: tags, Err: err}
 	}
-	return tasks_limited, nil
-}
-
-func collectTasks(state *state.RunState, tasks []*Task) ([]*Task, error) {
-	var err error
-	var collective_tasks []*Task = tasks
-	limited := len(state.ParsedFlags.Tags) != 0
-	if !limited {
-		return collective_tasks, nil
-	} else {
-		collective_tasks, err = getTasksGivenTags(state.ParsedFlags.Tags, tasks)
-		if err != nil {
-			return nil, err
+	selected := make(map[*Task]bool, len(resolved))
+	for _, id := range resolved {
+		if task := resolver.task(id); task != nil {
+			selected[task] = true
 		}
 	}
-	return collective_tasks, nil
+	return selected, nil
 }

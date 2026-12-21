@@ -1,11 +1,34 @@
-VERSION := "0.0.1"
-BUILD := `git rev-parse --short HEAD`
-VERSIONFILE := internal/cli/version.go
+BINARY := gear
+VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+BUILD := $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
+DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS := -X main.version=$(VERSION) -X main.build=$(BUILD) -X main.date=$(DATE)
 
-gensrc:
-	rm -f $(VERSIONFILE)
-	@echo "package cli" > $(VERSIONFILE)
-	@echo "const (" >> $(VERSIONFILE)
-	@echo "  VERSION = \"$(VERSION)\"" >> $(VERSIONFILE)
-	@echo "  BUILD = \"$(BUILD)\"" >> $(VERSIONFILE)
-	@echo ")" >> $(VERSIONFILE)
+.PHONY: build test test-integration test-system lint fmt clean
+
+build:
+	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY) ./cmd/gear
+
+test:
+	go vet ./...
+	go test -race ./...
+
+test-integration:
+	go test -count=1 -tags=integration -race ./...
+
+test-system:
+	go test -count=1 -tags=system ./...
+
+lint:
+	go vet ./...
+	@test -z "$$(gofmt -l .)" || (echo "gofmt needed on:" && gofmt -l . && exit 1)
+	@offenders="$$(grep -rlE '"(gopkg\.in/yaml\.v[0-9]+|go\.yaml\.in/yaml/v[0-9]+)"' --include='*.go' . | grep -v '^\./internal/yamlx/')"; \
+	test -z "$$offenders" || (echo "YAML library imported outside internal/yamlx:" && echo "$$offenders" && exit 1)
+	@offenders="$$(grep -rl 'os\.Getenv' --include='*.go' . | grep -v '^\./internal/cli/')"; \
+	test -z "$$offenders" || (echo "os.Getenv called outside internal/cli:" && echo "$$offenders" && exit 1)
+
+fmt:
+	gofmt -w .
+
+clean:
+	rm -rf bin/

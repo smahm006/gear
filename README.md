@@ -1,107 +1,247 @@
-# gear
+# Gear
 
-An infrastructure automation tool inspired by JetPorch, using YAML-based playbooks for task definition and a compiled Go execution engine for running automation over SSH.
+Gear runs YAML playbooks on Linux machines locally or over SSH. Use one
+playbook to run commands across an inventory and report the outcome on
+each host.
 
-## Overview
+Gear is built on four ideas.
 
-`gear` is an experiment in replacing Ansible-style configuration management with a compiled Go CLI. Tasks are defined in YAML — similar to Ansible playbooks — and executed against remote hosts over SSH. The difference is that the execution engine itself is a single, dependency-free Go binary rather than a Python runtime.
+- **Agentless.** A single static binary runs on your machine and talks to the
+  rest over SSH. Nothing is installed on the hosts you manage.
+- **Simple.** Playbooks are YAML, and the hosts you already reach over SSH
+  need nothing more than a shell and the standard Linux utilities.
+- **Reusable.** Tasks group into roles that other playbooks call with
+  different variables, so one definition serves many machines.
+- **Previewable.** Use `--check` to inspect commands before running them.
+  Shell tasks run on every apply. Write the command to check the current
+  state and tell Gear which output means something changed.
 
-> **Heavily inspired by [JetPorch](https://github.com/jhawkesworth/jetporch_docs)** — a general-purpose IT automation platform designed by Michael DeHaan, the original creator of Ansible and Cobbler. Gear borrows many of JetPorch's ideas around language simplicity and agentless SSH-based execution, reimplementing them in Go.
+## Contents
 
-**Why gear over Ansible?**
+- [Build and install](#build-and-install)
+  - [Build from source](#build-from-source)
+  - [Install for your user](#install-for-your-user)
+- [Get started](#get-started)
+  - [1. Choose the hosts](#1-choose-the-hosts)
+  - [2. Write a playbook](#2-write-a-playbook)
+  - [3. Define the role](#3-define-the-role)
+  - [4. Preview the run](#4-preview-the-run)
+  - [5. Apply the playbook](#5-apply-the-playbook)
+- [Write an inventory](#write-an-inventory)
+  - [A single host](#a-single-host)
+  - [A list](#a-list)
+  - [A mapping](#a-mapping)
+- [Interfaces](#interfaces)
+  - [Command line](#command-line)
+  - [Terminal UI (coming soon)](#terminal-ui-coming-soon)
+- [Learn more](#learn-more)
+- [Uninstall](#uninstall)
+- [License](#license)
 
-- **No Python runtime dependency** on target hosts — all orchestration runs from the `gear` binary
-- **YAML for tasks, Go for execution** — familiar declarative task syntax backed by a compiled engine
-- **Type safety** — catch configuration errors at parse time, not halfway through a playbook run
-- **Single binary** — easy to distribute and version alongside your infrastructure code
+## Build and install
 
-## Project Status
+### Build from source
 
-Early-stage / experimental. Current version: `0.0.1`.
+Install Go 1.27 or later and GNU Make. From the repository root, run
 
-## Repository Structure
-
-```
-gear/
-├── cmd/
-│   └── gear/          # CLI entrypoint
-├── internal/
-│   └── cli/           # CLI commands and version metadata
-├── examples/          # Example configuration files
-├── vagrant/           # Vagrant environment for local testing
-├── Makefile           # Build tasks
-├── go.mod
-└── go.sum
-```
-
-## Prerequisites
-
-- Go 1.22.3 or later
-- SSH access to target hosts (key-based auth recommended)
-
-## Building
-
-Generate the version file and build:
-
-```bash
-make gensrc
-go build -o gear ./cmd/gear
-```
-
-Or install directly:
-
-```bash
-go install github.com/smahm006/gear/cmd/gear@latest
+```sh
+make build
+./bin/gear --version
 ```
 
-## Usage
+### Install for your user
 
-Define your tasks in a YAML file:
+Copy the binary to your local executable directory.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+install -m 755 bin/gear "$HOME/.local/bin/gear"
+```
+
+If that directory is missing from your `PATH`, add the following line to
+your shell profile and open a new terminal.
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+## Get started
+
+Follow this example in an empty directory. It creates a log file that only
+your user can read and write.
+
+### 1. Choose the hosts
+
+An inventory groups machines by name so you can target a whole group from a
+playbook. Save the following as `inventory.yml`. The playbook below targets
+the `local` group.
 
 ```yaml
-# example.yaml
-hosts:
-  - user: ubuntu
-    address: 192.168.0.10
+local:
+  hosts: localhost
+```
 
+Gear runs tasks directly on `localhost` and uses SSH for every other host.
+Remote hosts need a shell and standard Linux utilities.
+
+### 2. Write a playbook
+
+A playbook lists one or more plays. Each play selects inventory groups and
+runs up to three sections in order.
+
+1. `pre` runs setup tasks or checks prerequisites.
+2. `roles` runs reusable collections of tasks in the order you list them.
+3. `post` runs follow-up tasks on hosts that are still active.
+
+Save this play as `playbook.yml`. It checks that you can write to the
+current directory, asks the `private_log` role to manage `deploy.log`,
+then prints the file size in bytes.
+
+```yaml
+- name: Prepare the deployment log
+  groups: [local]
+  pre:
+    - !shell
+      name: Check that the directory is writable
+      cmd: test -w .
+      changed_when: "false"
+  roles:
+    - role: private_log
+      vars:
+        log_path: deploy.log
+  post:
+    - !shell
+      name: Check the log size
+      cmd: wc -c < deploy.log
+      changed_when: "false"
+```
+
+### 3. Define the role
+
+Gear looks for roles in a `roles/` directory beside the playbook. Create the
+directory for the role and its tasks.
+
+```sh
+mkdir -p roles/private_log/tasks
+```
+
+In `roles/private_log/role.yml`, list the files Gear should load from the
+role's `tasks/` directory.
+
+```yaml
 tasks:
-  - name: Ensure /tmp/hello exists
-    # ... task definition
+  - log.yml
 ```
 
-Then run:
+Save the following task as `roles/private_log/tasks/log.yml`. The command
+checks permissions before it makes a change. Another play can
+reuse this role by passing a different `log_path`.
 
-```bash
-gear apply -f example.yaml
+```yaml
+- !shell
+  name: Keep the log private
+  cmd: |
+    umask 077
+    log="{{ .log_path }}"
+    if [ "$(stat -c %a -- "$log" 2>/dev/null)" != 600 ]; then
+      touch -- "$log" && chmod 0600 -- "$log" && echo updated
+    fi
+  changed_when: eq .out "updated\n"
 ```
 
-See the [`examples/`](./examples) directory for working configuration samples.
+### 4. Preview the run
 
-## Local Development
+Preview the three commands without running them.
 
-A Vagrant environment is included for testing against a local VM:
-
-```bash
-cd vagrant
-vagrant up
+```sh
+gear -i inventory.yml -p playbook.yml --check -vv
 ```
 
-## Dependencies
+### 5. Apply the playbook
 
-| Package | Purpose |
-|---|---|
-| `github.com/pkg/sftp` | SFTP file transfer to remote hosts |
-| `golang.org/x/crypto` | SSH client authentication |
-| `gopkg.in/yaml.v3` | Parsing task configuration files |
+Run the playbook with `-vvv` to see the command output.
 
-## Roadmap
+```sh
+gear -i inventory.yml -p playbook.yml -vvv
+```
 
-- [ ] Core task primitives (file, command, template, package)
-- [ ] Idempotent execution (check mode)
-- [ ] Inventory file support
-- [ ] Parallel host execution
-- [ ] Role/module system analogous to Ansible roles
+Run the same command again. The summary should show `changed=0`. Gear leaves
+the file alone when its permissions match. Both shell checks run every time.
+Setting `changed_when: "false"` keeps them out of the change count.
+
+## Write an inventory
+
+The walkthrough used the shortest form of `hosts`. Gear accepts three, and
+each group may use whichever suits it.
+
+### A single host
+
+A bare name targets one machine.
+
+```yaml
+local:
+  hosts: localhost
+```
+
+### A list
+
+A list works well when several hosts share the same settings. You can mix
+plain names with entries that override a setting for one machine.
+
+```yaml
+web:
+  hosts:
+    - web01.example.com
+    - web02.example.com
+    - web03.example.com:
+        vars:
+          gear_ssh_port: 2222
+```
+
+### A mapping
+
+A mapping makes per-host settings easier to scan. Use `vars` for Gear
+variables and `env` for environment variables passed to commands. Leave a
+host's entry empty to use the defaults.
+
+```yaml
+web:
+  hosts:
+    web01.example.com:
+    web02.example.com:
+      vars:
+        gear_ssh_user: deploy
+      env:
+        APP_ENV: staging
+```
+
+## Interfaces
+
+### Command line
+
+`gear` is the command line interface, and today it is the only one. Pass an
+inventory with `-i`, a playbook with `-p`, add `--check` to preview and
+repeat `-v` to raise the detail. Run `gear --help` for the full list of
+options.
+
+### Terminal UI (coming soon)
+
+A terminal user interface for following playbook runs is planned.
+
+## Learn more
+
+See the [examples](examples/) for roles, variables and conditions.
+
+## Uninstall
+
+Remove the installed binary. Your inventories and playbooks stay in place.
+
+```sh
+rm "$HOME/.local/bin/gear"
+```
 
 ## License
 
-[Apache License 2.0](LICENSE)
+Gear is inspired by [JetPorch](https://github.com/jhawkesworth/jetporch_docs) and distributed under the [Apache License 2.0](LICENSE).
+
+Copyright (c) 2026 Sohaib Mahmood

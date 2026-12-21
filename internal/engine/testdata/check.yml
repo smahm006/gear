@@ -1,0 +1,6 @@
+- name: preview
+  groups: [targets]
+  pre:
+    - !shell
+      name: overwrite
+      cmd: 'echo changed > "$MARKER"'

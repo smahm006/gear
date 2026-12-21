@@ -1,0 +1,167 @@
+package engine_test
+
+import (
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/inventory"
+	"github.com/smahm006/gear/internal/playbook"
+	"github.com/smahm006/gear/internal/playbook/state"
+)
+
+type transcript struct {
+	results  []events.TaskStatus
+	checks   []events.TaskCheckStatus
+	summary  events.Summary
+	failures []events.Event
+}
+
+func (r *transcript) Handle(env events.Envelope) {
+	switch e := env.Event.(type) {
+	case events.TaskStatus:
+		r.results = append(r.results, e)
+	case events.TaskCheckStatus:
+		r.checks = append(r.checks, e)
+	case events.Summary:
+		r.summary = e
+	case events.TaskFailed, events.HostConnectFailed:
+		r.failures = append(r.failures, e)
+	}
+}
+
+func runPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) transcript {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "inventory.yml")
+	if err := os.WriteFile(path, []byte(hosts), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inv := inventory.NewInventory()
+	if err := inv.Load(path); err != nil {
+		t.Fatal(err)
+	}
+	flags, err := cli.Parse(append([]string{"-i", path, "-p", book}, args...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := playbook.NewPlaybook()
+	if err := p.Load(flags, cfg, inv); err != nil {
+		t.Fatal(err)
+	}
+	var got transcript
+	rs := state.NewRunState(flags, cfg, inv, &got)
+	err = p.Run(t.Context(), rs)
+	rs.Stop()
+	if err != nil {
+		t.Fatalf("Run: %v, failures: %+v", err, got.failures)
+	}
+	return got
+}
+
+func proveConvergence(t *testing.T, cfg *cli.Config, host, path, strategy string, drift func()) {
+	t.Helper()
+	hosts := fmt.Sprintf("targets:\n  env:\n    MARKER: %q\n  hosts: [%q]\n", path, host)
+	for i, changed := range []int{1, 0, 1} {
+		if i == 2 {
+			drift()
+		}
+		got := runPlay(t, cfg, hosts, "testdata/converge.yml", "--extra-vars", "marker="+path, "--strategy", strategy)
+		want := events.HostCounts{OK: 2 - changed, Changed: changed}
+		if len(got.results) != 2 || !maps.Equal(got.summary.Counts, map[string]events.HostCounts{host: want}) {
+			t.Fatalf("run %d = %+v, want two results and %+v", i+1, got, want)
+		}
+		marker, shell := got.results[0], got.results[1]
+		verdict := events.VerdictOK
+		if changed == 1 {
+			verdict = events.VerdictChanged
+		}
+		if marker.Task != "marker" || marker.Verdict != verdict {
+			t.Errorf("run %d marker = %+v, want %v", i+1, marker, verdict)
+		}
+		if shell.Task != "inspect" || shell.Verdict != events.VerdictOK || shell.Stdout != "640\n" {
+			t.Errorf("run %d inspect = %+v, want ok and mode 640", i+1, shell)
+		}
+	}
+}
+
+func TestLocalConvergence(t *testing.T) {
+	for _, strategy := range []string{cli.StrategyLockstep, cli.StrategyIndependent} {
+		t.Run(strategy, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "marker")
+			proveConvergence(t, &cli.Config{}, "localhost", path, strategy, func() {
+				if err := os.Chmod(path, 0600); err != nil {
+					t.Fatal(err)
+				}
+			})
+		})
+	}
+}
+
+type fileState struct {
+	mode     os.FileMode
+	modified time.Time
+	contents string
+}
+
+func snapshot(t *testing.T, dir string) map[string]fileState {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := make(map[string]fileState)
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[entry.Name()] = fileState{mode: info.Mode(), modified: info.ModTime(), contents: string(data)}
+	}
+	return files
+}
+
+func TestCheckLeavesDirectoryUntouched(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "marker")
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, dir)
+	hosts := fmt.Sprintf("targets:\n  env:\n    MARKER: %q\n  hosts: [localhost]\n", path)
+	got := runPlay(t, &cli.Config{}, hosts, "testdata/check.yml", "--check", "--extra-vars", "marker="+path)
+	if after := snapshot(t, dir); !maps.Equal(before, after) {
+		t.Errorf("after check = %v, want %v", after, before)
+	}
+	if len(got.results) != 0 || len(got.checks) != 1 ||
+		got.checks[0].Verdict != events.CheckWouldExecute || got.summary.Counts["localhost"].Changed != 1 {
+		t.Errorf("check = %+v, want would_execute", got)
+	}
+}
+
+func TestFailedHostDropsOut(t *testing.T) {
+	const hosts = `targets:
+  hosts:
+    bad:
+      vars: {gear_connection: local, code: 42}
+    good:
+      vars: {gear_connection: local, code: 0}
+`
+	got := runPlay(t, &cli.Config{}, hosts, "testdata/failure.yml", "--strategy", "independent")
+	want := map[string]events.HostCounts{"bad": {Failed: 1}, "good": {OK: 2}}
+	if len(got.failures) != 1 || !maps.Equal(got.summary.Counts, want) {
+		t.Fatalf("run = %+v, want counts %v and one failure", got, want)
+	}
+	failure, ok := got.failures[0].(events.TaskFailed)
+	if !ok || failure.Host != "bad" || failure.Task != "probe" || failure.RC != 42 {
+		t.Errorf("failure = %+v, want bad host failing probe with rc 42", got.failures[0])
+	}
+}

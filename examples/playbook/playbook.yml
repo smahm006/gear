@@ -1,19 +1,27 @@
 ---
-- name: setup laptop
+# gear --inventory examples/inventory/inventory.yml --playbook examples/playbook/playbook.yml
+# Add --check to preview changes without running the shell tasks.
+- name: gear example playbook
   groups:
     - local
-    - servers
+  defaults:
+    workfile: /tmp/gear-example-marker
+    retry_marker: /tmp/gear-example-retry-marker
   vars:
-    playbook_var_1: playbook_var_1
-    playbook_var_2: playbook_var_2
-    playbook_var_3: playbook_var_3
+    play_note: set from the play's vars
+    greetings:
+      - morning
+      - evening
   pre:
-   - !shell
-     name: pre task {{ .playbook_var_1 }}
-     cmd: "echo hi > /tmp/test"
+    - !shell
+      name: start with no leftover retry marker
+      cmd: 'rm -f -- "{{ .retry_marker }}"'
   roles:
-    - role: test
+    - role: example
+      vars:
+        role_assignment_var: set from the play's roles entry
+      tags: ["demo"]
   post:
-   - !shell
-     name: post tasks
-     cmd: "echo bye >> /tmp/test"
+    - !shell
+      name: remove the example marker file
+      cmd: 'rm -f -- "{{ .workfile }}"'

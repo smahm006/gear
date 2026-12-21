@@ -1,61 +1,93 @@
+// Package roles loads reusable task lists from role directories. Each
+// invocation binds its own variables and tags, so a play can use the same
+// role more than once with different settings.
 package roles
 
 import (
-	"fmt"
+	"maps"
+	"path/filepath"
+	"slices"
 
-	"github.com/smahm006/gear/internal/playbook/state"
 	"github.com/smahm006/gear/internal/tasks"
-	"gopkg.in/yaml.v3"
+	"github.com/smahm006/gear/internal/yamlx"
 )
 
+// Definition contains only the fields accepted in role.yml.
+type Definition struct {
+	Name     string         `yaml:"name"`
+	Defaults map[string]any `yaml:"defaults"`
+	Vars     map[string]any `yaml:"vars"`
+	Tags     []string       `yaml:"tags"`
+	Tasks    []string       `yaml:"tasks"`
+	Handlers []string       `yaml:"handlers"`
+}
+
+// Role represents one playbook invocation. Its directory name identifies
+// it in events even when role.yml supplies a descriptive name.
 type Role struct {
-	Name      string                 `yaml:"name"`
-	Variables map[string]interface{} `yaml:"vars"`
-	Tasks     []string               `yaml:"tasks"`
-	Tags      []string               `yaml:"tags"`
-	Handlers  []string               `yaml:"handlers"`
-	Path      string
+	Name       string
+	Path       string
+	definition Definition
+	vars       map[string]any
+	tags       []string
+	loaded     tasks.Tasks
 }
 
-func NewRole(name string, variables map[string]interface{}, tags []string) *Role {
-	return &Role{
-		Name:      name,
-		Variables: variables,
-		Tags:      tags,
-	}
+// NewRole records the variables and tags supplied by the play.
+func NewRole(name string, vars map[string]any, tags []string) *Role {
+	return &Role{Name: name, vars: vars, tags: tags}
 }
 
-func (r *Role) LoadRole() error {
-	// Some variables and tags might already exist from the playbook stage
-	var temp_role Role
-	yaml_data, err := validateRole(r)
+// ScopedTasks binds the role's four fallback tiers before host variables apply.
+func (r *Role) ScopedTasks(play_defaults map[string]any) tasks.Tasks {
+	defaults := make(map[string]any)
+	maps.Copy(defaults, play_defaults)
+	maps.Copy(defaults, r.definition.Defaults)
+	maps.Copy(defaults, r.definition.Vars)
+	maps.Copy(defaults, r.vars)
+	return r.loaded.Scoped(r.Name, defaults, r.Tags())
+}
+
+// Load finds r in searchPath and reads its role.yml. Every
+// handlers/ file named is loaded and validated now - a handler task
+// missing subscribe fails here, before any host in this role is touched -
+// even though the handler tasks themselves are not kept: notify always
+// errors (D11), so nothing ever triggers one.
+func (r *Role) Load(searchPath []string) error {
+	dir, data, err := findRole(r.Name, searchPath)
 	if err != nil {
 		return err
 	}
-	err = yaml.Unmarshal(yaml_data, &temp_role)
-	if err != nil {
+	r.Path = dir
+	var definition Definition
+	if err := yamlx.Unmarshal(filepath.Join(dir, "role.yml"), data, &definition); err != nil {
 		return err
 	}
-	for k, v := range temp_role.Variables {
-		r.Variables[k] = v
+	for _, handler := range definition.Handlers {
+		var handlerTasks tasks.Tasks
+		if err := handlerTasks.Load(filepath.Join(r.Path, "handlers", handler), true); err != nil {
+			return err
+		}
 	}
-	r.Tags = append(r.Tags, temp_role.Tasks...)
-	r.Handlers = temp_role.Handlers
-	r.Tasks = temp_role.Tasks
+	var loaded tasks.Tasks
+	for _, file := range definition.Tasks {
+		var list tasks.Tasks
+		if err := list.Load(filepath.Join(r.Path, "tasks", file), false); err != nil {
+			return err
+		}
+		loaded = append(loaded, list...)
+	}
+	r.definition, r.loaded = definition, loaded
 	return nil
 }
 
-func (r *Role) RunRole(run_state *state.RunState) error {
-	var err error
-	for _, r_task := range r.Tasks {
-		task_path := fmt.Sprintf("%s/tasks/%s", r.Path, r_task)
-		tasks := tasks.NewTasks()
-		if err = tasks.LoadTasks(task_path); err != nil {
-			return err
-		}
-		if err = tasks.RunTasks(run_state); err != nil {
-			return err
+// Tags returns the invocation and definition tags in declaration order.
+func (r *Role) Tags() []string {
+	var out []string
+	for _, tag := range slices.Concat(r.tags, r.definition.Tags) {
+		if !slices.Contains(out, tag) {
+			out = append(out, tag)
 		}
 	}
-	return nil
+	return out
 }

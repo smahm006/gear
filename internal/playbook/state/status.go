@@ -1,31 +1,56 @@
+// Each play starts with fresh host variables and an empty failure list.
+// Connections and event delivery belong to the enclosing run and survive
+// the transition to the next play.
+
 package state
 
 import (
-	"github.com/smahm006/gear/internal/connection"
+	"maps"
+	"slices"
+
 	"github.com/smahm006/gear/internal/inventory"
 )
 
-// Status - The situation at a particular time during a process. ‘an update on the status of the bill’
+// RunStatus holds the hosts and variables of one play.
 type RunStatus struct {
-	ConnectionCache *connection.ConnectionCache
-	Hosts           map[string]*inventory.Host
-	FailedHosts     map[string]*inventory.Host
-	Variables       map[string]interface{}
+	Hosts       map[string]*inventory.Host
+	FailedHosts map[string]*inventory.Host
+	// HostVariables holds each host's own effective variable map, resolved
+	// once per play: extra-vars > play vars > host vars > group vars.
+	HostVariables map[string]map[string]interface{}
+	// PlayVariables is extra-vars layered over play vars, with no
+	// per-host component - used for play-scoped templating that is not
+	// run against a particular host.
+	PlayVariables map[string]interface{}
+	// PlaySudo is the current play's sudo: value, the middle tier of the
+	// CLI/play/task sudo precedence (D27).
+	PlaySudo string
+	// Warnings collects duplicate-tier notices found while layering play
+	// vars and extra-vars onto each host's already-resolved variables.
+	Warnings []inventory.DuplicateVarWarning
 }
 
-func NewRunStatus(hosts map[string]*inventory.Host, vars map[string]interface{}) *RunStatus {
-	collected_vars := make(map[string]interface{})
-	for _, host := range hosts {
-		for key, value := range host.Variables {
-			collected_vars[key] = value
-		}
+// NewRunStatus resolves hosts' effective variables once for the play, using
+// inv's per-host group/host precedence as the base and layering playVars and
+// extraVars - both optional - on top with higher precedence.
+func NewRunStatus(hosts map[string]*inventory.Host, inv *inventory.Inventory, playVars, extraVars map[string]interface{}) *RunStatus {
+	play_vars := make(map[string]interface{}, len(playVars)+len(extraVars))
+	maps.Copy(play_vars, playVars)
+	maps.Copy(play_vars, extraVars)
+
+	host_vars := make(map[string]map[string]interface{}, len(hosts))
+	var warnings []inventory.DuplicateVarWarning
+	for _, name := range slices.Sorted(maps.Keys(hosts)) {
+		resolved := inv.ResolveHostVariables(hosts[name], playVars, extraVars, nil)
+		host_vars[name] = resolved.Values
+		warnings = append(warnings, resolved.Warnings...)
 	}
-	for key, value := range vars {
-		collected_vars[key] = value
-	}
+
 	return &RunStatus{
-		ConnectionCache: connection.NewConnectionCache(),
-		Hosts:           hosts,
-		Variables:       collected_vars,
+		Hosts:         hosts,
+		FailedHosts:   make(map[string]*inventory.Host),
+		HostVariables: host_vars,
+		PlayVariables: play_vars,
+		Warnings:      warnings,
 	}
 }

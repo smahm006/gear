@@ -1,21 +1,34 @@
+// Package playbook loads and runs plays in declaration order. Loading expands
+// roles between pre and post tasks and applies tag filters across the book.
+// Each play selects its hosts and builds fresh variable maps when it runs.
 package playbook
 
 import (
+	"context"
+	"os"
+	"slices"
+
 	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
 	"github.com/smahm006/gear/internal/roles"
 	"github.com/smahm006/gear/internal/tasks"
-	"github.com/smahm006/gear/internal/utils"
-	"gopkg.in/yaml.v3"
+	"github.com/smahm006/gear/internal/yamlx"
 )
 
 type Play struct {
+	sequence  tasks.Tasks
 	Name      string                 `yaml:"name"`
 	Groups    []string               `yaml:"groups"`
 	Variables map[string]interface{} `yaml:"vars"`
-	PreTasks  []tasks.Task           `yaml:"pre"`
-	PostTasks []tasks.Task           `yaml:"post"`
+	// Defaults is the weakest tier - a role run inside this play falls back
+	// to it only for keys the role's own defaults leave unset.
+	Defaults map[string]interface{} `yaml:"defaults"`
+	// Sudo is the play tier of the CLI/play/task sudo precedence (D27).
+	Sudo      string      `yaml:"sudo"`
+	PreTasks  tasks.Tasks `yaml:"pre"`
+	PostTasks tasks.Tasks `yaml:"post"`
 	Roles     []struct {
 		Name      string                 `yaml:"role"`
 		Variables map[string]interface{} `yaml:"vars"`
@@ -29,58 +42,96 @@ func NewPlaybook() *Playbook {
 	return &Playbook{}
 }
 
-func (p *Playbook) LoadPlaybook(cli *cli.CliParser, inventory *inventory.Inventory) error {
-	yaml_data, err := utils.ReadFile(cli.PlaybookPath)
+// Load validates all task lists and resolves tag selection before execution.
+func (p *Playbook) Load(flags *cli.Flags, cfg *cli.Config, inventory *inventory.Inventory) error {
+	yaml_data, err := os.ReadFile(flags.PlaybookPath)
 	if err != nil {
 		return err
 	}
-	err = yaml.Unmarshal(yaml_data, &p)
-	if err != nil {
+	if err := yamlx.Unmarshal(flags.PlaybookPath, yaml_data, p); err != nil {
 		return err
 	}
+	search_path := roles.SearchPath(cfg.RolesPath, flags.PlaybookPath)
+	var all tasks.Tasks
 	for i := range *p {
-		var err error
 		play := &(*p)[i]
-		if err = validateGroups(inventory, play); err != nil {
+		if err := play.prepare(inventory, search_path); err != nil {
 			return err
+		}
+		all = append(all, play.sequence...)
+	}
+	// Resolve names once across the whole playbook. A tag may occur only
+	// in a later role or play.
+	if flags.Tags != "" {
+		selected, err := all.Filter(flags.Tags)
+		if err != nil {
+			return err
+		}
+		for i := range *p {
+			play := &(*p)[i]
+			play.sequence = slices.DeleteFunc(play.sequence, func(t *tasks.Task) bool { return !selected[t] })
 		}
 	}
 	return nil
 }
 
-func (p *Playbook) RunPlaybook(cli *cli.CliParser, i *inventory.Inventory) error {
-	run_state := state.NewRunState(cli, i)
+// prepare binds role defaults to the corresponding tasks before any host
+// starts. No worker needs to mutate shared state when it enters a role.
+func (play *Play) prepare(inv *inventory.Inventory, search_path []string) error {
+	if err := validateGroups(inv, play); err != nil {
+		return err
+	}
+	if err := tasks.Validate(play.PreTasks, false); err != nil {
+		return err
+	}
+	if err := tasks.Validate(play.PostTasks, false); err != nil {
+		return err
+	}
+	play.sequence = play.PreTasks.Scoped("", play.Defaults, nil)
+	for _, spec := range play.Roles {
+		role := roles.NewRole(spec.Name, spec.Variables, spec.Tags)
+		if err := role.Load(search_path); err != nil {
+			return err
+		}
+		play.sequence = append(play.sequence, role.ScopedTasks(play.Defaults)...)
+	}
+	play.sequence = append(play.sequence, play.PostTasks.Scoped("", play.Defaults, nil)...)
+	return nil
+}
+
+// Run executes prepared plays in order and reuses connections across plays.
+func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
+	flags := run_state.ParsedFlags
+	run_state.Bus.Publish(events.PlaybookStart{Playbook: flags.PlaybookPath})
+
+	for _, warning := range run_state.Inventory.Warnings {
+		run_state.Bus.Publish(events.Warning{Message: warning.String()})
+	}
+	extra_vars, err := parseExtraVars(flags.ExtraVars)
+	if err != nil {
+		return err
+	}
+
 	for index := range *p {
 		play := &(*p)[index]
+		run_state.Bus.Publish(events.PlayStart{Play: play.Name})
+
 		collected_hosts, err := collectHosts(run_state, play)
 		if err != nil {
 			return err
 		}
-		if err = validateHosts(collected_hosts, play); err != nil {
+		if err := validateHosts(collected_hosts, play); err != nil {
 			return err
 		}
-		run_status := state.NewRunStatus(collected_hosts, play.Variables)
-		run_state.Status = run_status
-		for _, pre_task := range play.PreTasks {
-			for _, item := range pre_task.With.Items {
-				pre_task.RunTask(run_state, item)
-			}
+		run_state.Status = state.NewRunStatus(collected_hosts, run_state.Inventory, play.Variables, extra_vars)
+		run_state.Status.PlaySudo = play.Sudo
+		for _, warning := range run_state.Status.Warnings {
+			run_state.Bus.Publish(events.Warning{Message: warning.String()})
 		}
-		for _, p_role := range play.Roles {
-			role := roles.NewRole(p_role.Name, p_role.Variables, p_role.Tags)
-			if err = role.LoadRole(); err != nil {
-				return err
-			}
-			if err = role.RunRole(run_state); err != nil {
-				return err
-			}
+
+		if err := play.sequence.Run(ctx, run_state); err != nil {
+			return err
 		}
-		for _, post_task := range play.PostTasks {
-			for _, item := range post_task.With.Items {
-				post_task.RunTask(run_state, item)
-			}
-		}
-		CleanUpPlay(run_state.Status)
 	}
 	return nil
 }

@@ -1,15 +1,23 @@
+// Package cli parses Gear's command line and resolves configuration defaults.
+// Parse reads only its arguments. NewConfig fills in missing settings from
+// the environment and the current user's account.
 package cli
 
 import (
 	"flag"
-	"os"
-	"strings"
-	"text/template"
-
-	"github.com/smahm006/gear/internal/utils"
+	"fmt"
+	"io"
 )
 
-type CliParser struct {
+const (
+	StrategyLockstep    = "lockstep"
+	StrategyIndependent = "independent"
+
+	defaultForks = 20
+)
+
+// Flags holds the parsed command-line options.
+type Flags struct {
 	Help          bool
 	Version       bool
 	PlaybookPath  string
@@ -19,55 +27,76 @@ type CliParser struct {
 	ExtraVars     []string
 	Tags          string
 	Limit         string
-}
 
-func NewCliParser() *CliParser {
-	return &CliParser{
-		Help:      false,
-		Version:   false,
-		Verbosity: 0,
-	}
+	SSHUser          string
+	SSHKeyPath       string
+	SSHAgentSocket   string
+	KnownHostsPath   string
+	SSHPort          string
+	CheckMode        bool
+	Forks            int
+	Strategy         string
+	Sudo             string
+	InsecureHostKeys bool
+	LogPath          string
 }
 
 func ShowUsage() error {
 	const usage = `Usage:
-    gear [--inventory] [--playbook] [--user]
+    gear [options] --inventory PATH --playbook PATH
 Options:
-    -i, --inventory             Path to the inventory file.
-    -p, --playbook              Path to the playbook file.
-    -u, --user USER             Username used for ssh connection.
+    -i, --inventory PATH        Path to the inventory file.
+    -p, --playbook PATH         Path to the playbook file.
+    -l, --limit EXPR            Limit the run to a subset of hosts.
+    -t, --tags EXPR             Limit the run to tasks matching tags.
+    -u, --user USER             Username used for ssh connections.
+        --ssh-key PATH          Path to an ssh private key.
+        --ssh-agent-socket PATH Path to the ssh-agent socket.
+        --known-hosts PATH      Path to the known_hosts file.
+        --ssh-port PORT         Default ssh port for hosts that don't set one.
+        --sudo USER             Run tasks as USER via sudo.
+        --check                 Report what would change, without changing it.
+        --forks N               Maximum number of hosts to act on concurrently (default 20).
+        --strategy NAME         Execution strategy: lockstep or independent (default lockstep).
+        --insecure-host-keys    Skip known_hosts verification.
+        --log PATH              Write JSON-lines events to PATH.
+        --roles PATH            Role search path. Repeatable.
+        --extra-vars KEY=VALUE  Extra variable. Repeatable.
+    -v, -vv, -vvv               Increase output verbosity.
+    -h, --help                  Show this help.
+        --version               Show version.
 `
-	t := template.New("usage")
-	template.Must(t.Parse(usage))
-	if err := t.Execute(os.Stdout, nil); err != nil {
-		return err
-	}
-	return nil
+	_, err := fmt.Print(usage)
+	return err
 }
 
-func ShowVersion() error {
-	v := struct {
-		Version string
-		Build   string
-	}{
-		Version: VERSION,
-		Build:   BUILD,
+// ShowVersion prints the build metadata supplied by the linker.
+func ShowVersion(version, build, date string) error {
+	_, err := fmt.Printf("Gear version %s, build %s, date %s\n", version, build, date)
+	return err
+}
+
+// isVerbosityFlag reports whether arg is a short verbosity flag such as -v,
+// -vv or -vvv, and how many levels it represents. It rejects long flags like
+// -verbose, which must not be mistaken for six levels of -v.
+func isVerbosityFlag(arg string) (int, bool) {
+	if len(arg) < 2 || arg[0] != '-' || arg[1] == '-' {
+		return 0, false
 	}
-	version_template := "Gear version {{.Version}}, build {{.Build}}\n"
-	t := template.New("version")
-	template.Must(t.Parse(version_template))
-	if err := t.Execute(os.Stdout, v); err != nil {
-		return err
+	for _, c := range arg[1:] {
+		if c != 'v' {
+			return 0, false
+		}
 	}
-	return nil
+	return len(arg) - 1, true
 }
 
 func parseVerbosity(args []string) (int, []string) {
 	verbosity_count := 0
-	remaining_args := []string{}
+	remaining_args := make([]string, 0, len(args))
 	for _, arg := range args {
-		if strings.HasPrefix(arg, "-v") {
-			verbosity_count += len(arg) - 1
+		if levels, ok := isVerbosityFlag(arg); ok {
+			verbosity_count += levels
 		} else {
 			remaining_args = append(remaining_args, arg)
 		}
@@ -75,28 +104,58 @@ func parseVerbosity(args []string) (int, []string) {
 	return verbosity_count, remaining_args
 }
 
-func (p *CliParser) Parse() error {
-	flag.Usage = func() {
-		utils.CheckErr(ShowUsage())
+func appendFlag(values *[]string) func(string) error {
+	return func(value string) error {
+		*values = append(*values, value)
+		return nil
 	}
-	// Need to parse verbosity first
-	verbosity, remaining_args := parseVerbosity(os.Args[1:])
-	os.Args = append([]string{os.Args[0]}, remaining_args...)
+}
+
+// Parse parses args (typically os.Args[1:]) into a new Flags. It never
+// reads or mutates os.Args, so it is deterministic and testable.
+func Parse(args []string) (*Flags, error) {
+	p := &Flags{}
+
+	verbosity, remaining_args := parseVerbosity(args)
 	p.Verbosity = verbosity
-	// Parse the remaining flags
-	flag.BoolVar(&p.Help, "h", false, "show help")
-	flag.BoolVar(&p.Help, "help", false, "show help")
-	flag.BoolVar(&p.Version, "version", false, "show version")
-	flag.StringVar(&p.InventoryPath, "i", "", "path to inventory")
-	flag.StringVar(&p.InventoryPath, "inventory", "", "path to inventory")
-	flag.StringVar(&p.PlaybookPath, "p", "", "paths to playbooks")
-	flag.StringVar(&p.PlaybookPath, "playbook", "", "paths to playbooks")
-	// flag.StringVar(&p., "u", "", "username for ssh connections")
-	// flag.StringVar(&p., "user", "", "username for ssh connection")
-	flag.StringVar(&p.Limit, "limit", "", "group/hosts limit")
-	flag.StringVar(&p.Limit, "l", "", "group/hosts limit")
-	flag.StringVar(&p.Tags, "tags", "", "tasks limit")
-	flag.StringVar(&p.Tags, "t", "", "tasks limit")
-	flag.Parse()
-	return nil
+
+	fs := flag.NewFlagSet("gear", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
+
+	fs.BoolVar(&p.Help, "h", false, "show help")
+	fs.BoolVar(&p.Help, "help", false, "show help")
+	fs.BoolVar(&p.Version, "version", false, "show version")
+	fs.StringVar(&p.InventoryPath, "i", "", "path to inventory")
+	fs.StringVar(&p.InventoryPath, "inventory", "", "path to inventory")
+	fs.StringVar(&p.PlaybookPath, "p", "", "path to playbook")
+	fs.StringVar(&p.PlaybookPath, "playbook", "", "path to playbook")
+	fs.StringVar(&p.Limit, "l", "", "group/host limit")
+	fs.StringVar(&p.Limit, "limit", "", "group/host limit")
+	fs.StringVar(&p.Tags, "t", "", "task tag filter")
+	fs.StringVar(&p.Tags, "tags", "", "task tag filter")
+	fs.StringVar(&p.SSHUser, "u", "", "username for ssh connections")
+	fs.StringVar(&p.SSHUser, "user", "", "username for ssh connections")
+	fs.StringVar(&p.SSHKeyPath, "ssh-key", "", "path to ssh private key")
+	fs.StringVar(&p.SSHAgentSocket, "ssh-agent-socket", "", "ssh-agent socket path")
+	fs.StringVar(&p.KnownHostsPath, "known-hosts", "", "path to known_hosts file")
+	fs.StringVar(&p.SSHPort, "ssh-port", "", "default ssh port")
+	fs.BoolVar(&p.CheckMode, "check", false, "report what would change, without changing it")
+	fs.IntVar(&p.Forks, "forks", defaultForks, "maximum number of hosts to act on concurrently")
+	fs.StringVar(&p.Strategy, "strategy", StrategyLockstep, "execution strategy: lockstep or independent")
+	fs.StringVar(&p.Sudo, "sudo", "", "run tasks as this user via sudo")
+	fs.BoolVar(&p.InsecureHostKeys, "insecure-host-keys", false, "skip known_hosts verification")
+	fs.StringVar(&p.LogPath, "log", "", "write JSON-lines events to this path")
+	fs.Func("roles", "role search path (repeatable)", appendFlag(&p.RolePaths))
+	fs.Func("extra-vars", "key=value extra variable (repeatable)", appendFlag(&p.ExtraVars))
+
+	if err := fs.Parse(remaining_args); err != nil {
+		return nil, err
+	}
+
+	if p.Strategy != StrategyLockstep && p.Strategy != StrategyIndependent {
+		return nil, fmt.Errorf("invalid --strategy %q: must be one of %q, %q", p.Strategy, StrategyLockstep, StrategyIndependent)
+	}
+
+	return p, nil
 }

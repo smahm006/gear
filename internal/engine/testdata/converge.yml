@@ -1,0 +1,17 @@
+- name: converge
+  groups: [targets]
+  pre:
+    - !shell
+      name: marker
+      cmd: |
+        if [ "$(stat -c %a -- "$MARKER" 2>/dev/null)" = 640 ]; then
+          echo unchanged
+        else
+          touch -- "$MARKER" && chmod 0640 -- "$MARKER" && echo updated
+        fi
+      changed_when: eq .out "updated\n"
+  post:
+    - !shell
+      name: inspect
+      cmd: 'stat -c %a -- "$MARKER"'
+      changed_when: "false"
