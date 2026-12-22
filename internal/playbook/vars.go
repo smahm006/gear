@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/smahm006/gear/internal/merge"
+	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -54,17 +54,16 @@ func (e *VarsFileError) Error() string {
 
 func (e *VarsFileError) Unwrap() error { return e.Err }
 
-// loadVarsFiles reads play's vars_files entries in order, each an explicit,
-// untemplated path relative to the playbook file's own directory regardless
-// of the process's current working directory, and recursively merges them
-// so a later file overrides an earlier one (D17-D18). Every file must
-// exist, parse as valid YAML and decode to a mapping root; loadVarsFiles
-// fails on the first problem, before anything in the play runs.
-func loadVarsFiles(playbookPath string, files []string) (map[string]interface{}, error) {
-	dir := filepath.Dir(playbookPath)
-	vars := make(map[string]interface{})
+// loadVarsFiles validates imports before execution and keeps each layer
+// separate so null and scalar replacements take effect in file order.
+func loadVarsFiles(playbook_path string, files []string) ([]inventory.VarsFile, error) {
+	dir := filepath.Dir(playbook_path)
+	var vars []inventory.VarsFile
 	for _, file := range files {
 		path := filepath.Join(dir, file)
+		if filepath.IsAbs(file) || strings.Contains(file, "{{") {
+			return nil, &VarsFileError{Path: file, Err: errors.New("expected a literal playbook-relative path")}
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return nil, &VarsFileError{Path: path, Err: err}
@@ -76,7 +75,7 @@ func loadVarsFiles(playbookPath string, files []string) (map[string]interface{},
 		if m == nil {
 			return nil, &VarsFileError{Path: path, Err: errors.New("must contain a mapping")}
 		}
-		vars = merge.Layer(vars, m)
+		vars = append(vars, inventory.VarsFile{Path: path, Values: m})
 	}
 	return vars, nil
 }

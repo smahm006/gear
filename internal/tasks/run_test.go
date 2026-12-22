@@ -60,7 +60,7 @@ func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state
 		hosts[name] = h
 		rs.Runtime[name] = make(map[string]interface{})
 	}
-	rs.Status = state.NewRunStatus(hosts, rs.Inventory, nil, nil, nil, rs.Runtime)
+	rs.Status = state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
 	return rs
 }
 

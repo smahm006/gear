@@ -57,7 +57,7 @@ servers:
 
 	var first []inventory.DuplicateVarWarning
 	for i := 0; i < 100; i++ {
-		status := NewRunStatus(inv.Hosts, inv, nil, playVars, extraVars, nil)
+		status := NewRunStatus(inv.Hosts, inventory.PlayVars{Inline: playVars, Extra: extraVars}, nil)
 		if i == 0 {
 			first = status.Warnings
 			if len(first) == 0 {

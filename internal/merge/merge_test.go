@@ -3,6 +3,8 @@ package merge
 import (
 	"reflect"
 	"testing"
+
+	"github.com/smahm006/gear/internal/yamlx"
 )
 
 func TestLayerNestedMerge(t *testing.T) {
@@ -97,11 +99,9 @@ func TestLayerDoesNotAliasInputs(t *testing.T) {
 		t.Fatal("Layer() aliased base's nested map into the result")
 	}
 
-	gotList := Layer(map[string]any{}, map[string]any{"items": []any{"a", "b"}})
-	gotList["items"].([]any)[0] = "mutated"
 	original := []any{"a", "b"}
-	overlayList := map[string]any{"items": original}
-	Layer(map[string]any{}, overlayList)
+	got_list := Layer(map[string]any{"items": original})
+	got_list["items"].([]any)[0] = "mutated"
 	if original[0] != "a" {
 		t.Fatal("Layer() aliased overlay's list into the result")
 	}
@@ -116,5 +116,21 @@ func TestLayerNilInputs(t *testing.T) {
 	}
 	if got := Layer(map[string]any{"a": 1}, nil); got["a"] != 1 {
 		t.Fatalf("Layer(base, nil) = %#v, want base's values", got)
+	}
+}
+
+func TestLayerCopiesNestedYAMLMapsWithNumericKeys(t *testing.T) {
+	var vars map[string]any
+	if err := yamlx.Unmarshal("vars.yml", []byte("ports: {80: [http]}"), &vars); err != nil {
+		t.Fatal(err)
+	}
+	got := Layer(vars)
+	ports, ok := got["ports"].(map[any]any)
+	if !ok {
+		t.Fatalf("ports type = %T", got["ports"])
+	}
+	ports[80].([]any)[0] = "changed"
+	if original := vars["ports"].(map[any]any)[80].([]any)[0]; original != "http" {
+		t.Errorf("original = %v, want http", original)
 	}
 }

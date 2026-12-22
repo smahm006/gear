@@ -51,10 +51,7 @@ func (r *Role) ScopedTasks(play_defaults map[string]any) tasks.Tasks {
 // invocation's own vars, weakest to strongest (D17 ranks 10-7), returning a
 // fresh map that aliases none of its inputs.
 func (r *Role) scopedDefaults(play_defaults map[string]any) map[string]any {
-	defaults := merge.Layer(play_defaults, r.definition.Defaults)
-	defaults = merge.Layer(defaults, r.definition.Vars)
-	defaults = merge.Layer(defaults, r.vars)
-	return defaults
+	return merge.Layer(play_defaults, r.definition.Defaults, r.definition.Vars, r.vars)
 }
 
 // Load finds r in searchPath and reads its role.yml. Every

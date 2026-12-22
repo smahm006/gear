@@ -1,6 +1,5 @@
 // The inventory host supplies connection settings shared across plays.
-// Each play keeps its own working copy of the host's variables so saved
-// task results stay local to that play.
+// Runtime assignments belong to the run.
 
 package inventory
 
@@ -8,9 +7,10 @@ import "fmt"
 
 // Host holds inventory data shared across plays.
 type Host struct {
-	Name        string
-	Variables   map[string]interface{}
-	Environment map[string]string
+	Name           string
+	variableLayers []map[string]any
+	Variables      map[string]interface{}
+	Environment    map[string]string
 }
 
 func NewHost(name string) *Host {

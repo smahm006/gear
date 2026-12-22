@@ -17,10 +17,9 @@ import (
 type RunStatus struct {
 	Hosts       map[string]*inventory.Host
 	FailedHosts map[string]*inventory.Host
-	// HostVariables holds each host's own effective variable map, resolved
-	// once per play: extra-vars > play vars > vars_files > host vars >
-	// group vars (D17).
+	// HostVariables holds the effective values at play entry and after saves.
 	HostVariables map[string]map[string]interface{}
+	sources       inventory.PlayVars
 	// PlayVariables is extra-vars layered over play vars layered over
 	// vars_files, with no per-host component - used for play-scoped
 	// templating that is not run against a particular host.
@@ -36,28 +35,44 @@ type RunStatus struct {
 	Warnings []inventory.DuplicateVarWarning
 }
 
-// NewRunStatus resolves hosts' effective variables once for the play, using
-// inv's per-host group/host precedence as the base and layering varsFiles,
-// playVars, each host's persisted runtime values and extraVars - all
-// optional - on top with increasing precedence (D17, D19). runtime is
-// RunState.Runtime; a host missing from it (never seen before in this run)
-// resolves as if it had none.
-func NewRunStatus(hosts map[string]*inventory.Host, inv *inventory.Inventory, varsFiles, playVars, extraVars map[string]interface{}, runtime map[string]map[string]interface{}) *RunStatus {
-	play_vars := merge.Layer(merge.Layer(varsFiles, playVars), extraVars)
-
+// NewRunStatus resolves the selected hosts and starts a fresh failure list.
+func NewRunStatus(hosts map[string]*inventory.Host, sources inventory.PlayVars, runtime map[string]map[string]any) *RunStatus {
 	host_vars := make(map[string]map[string]interface{}, len(hosts))
 	var warnings []inventory.DuplicateVarWarning
 	for _, name := range slices.Sorted(maps.Keys(hosts)) {
-		resolved := inv.ResolveHostVariables(hosts[name], varsFiles, playVars, runtime[name], extraVars, nil)
+		resolved := sources.ResolveHostVariables(hosts[name], runtime[name])
 		host_vars[name] = resolved.Values
 		warnings = append(warnings, resolved.Warnings...)
 	}
 
 	return &RunStatus{
 		Hosts:         hosts,
+		sources:       sources,
 		FailedHosts:   make(map[string]*inventory.Host),
 		HostVariables: host_vars,
-		PlayVariables: play_vars,
+		PlayVariables: sources.Values(),
 		Warnings:      warnings,
 	}
+}
+
+// Save replaces whole runtime values. The effective view and persisted
+// result own independent snapshots, even when a CLI value masks the save.
+func (rs *RunState) Save(host string, values map[string]any) {
+	for key, value := range values {
+		rs.Runtime[host][key] = merge.Copy(value)
+		if _, masked := rs.Status.sources.Extra[key]; !masked {
+			rs.Status.HostVariables[host][key] = merge.Copy(value)
+		}
+	}
+}
+
+// TaskVariables gives a worker a private view. A saved dictionary must
+// never inherit fields from a play or role default of the same name.
+func (rs *RunState) TaskVariables(host string, defaults map[string]any) map[string]any {
+	vars := rs.Status.sources.ScopedDefaults(rs.Status.Hosts[host], defaults)
+	for key := range rs.Runtime[host] {
+		delete(vars, key)
+	}
+	merge.Overlay(vars, rs.Status.HostVariables[host])
+	return vars
 }

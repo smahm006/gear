@@ -154,9 +154,9 @@ vars: {server: {port: 9090}}
 	if err := role.Load([]string{base}); err != nil {
 		t.Fatalf("Role.Load: %v", err)
 	}
-	playDefaults := map[string]any{"server": map[string]any{"name": "web"}}
+	play_defaults := map[string]any{"server": map[string]any{"name": "web"}}
 
-	got := role.scopedDefaults(playDefaults)
+	got := role.scopedDefaults(play_defaults)
 
 	server, ok := got["server"].(map[string]any)
 	if !ok {
@@ -195,14 +195,14 @@ defaults: {server: {port: 8080}}
 		t.Fatalf("Role.Load(second): %v", err)
 	}
 
-	firstDefaults := first.scopedDefaults(nil)
-	secondDefaults := second.scopedDefaults(nil)
+	first_defaults := first.scopedDefaults(nil)
+	second_defaults := second.scopedDefaults(nil)
 
-	if firstDefaults["server"].(map[string]any)["site"] != "a" {
-		t.Fatalf("first invocation's scopedDefaults = %v, want site %q", firstDefaults, "a")
+	if first_defaults["server"].(map[string]any)["site"] != "a" {
+		t.Fatalf("first invocation's scopedDefaults = %v, want site %q", first_defaults, "a")
 	}
-	if secondDefaults["server"].(map[string]any)["site"] != "b" {
-		t.Fatalf("second invocation's scopedDefaults = %v, want site %q", secondDefaults, "b")
+	if second_defaults["server"].(map[string]any)["site"] != "b" {
+		t.Fatalf("second invocation's scopedDefaults = %v, want site %q", second_defaults, "b")
 	}
 	if role := first.definition.Defaults["server"].(map[string]any); role["port"] != 8080 {
 		t.Fatal("an invocation's scopedDefaults mutated the shared role definition")

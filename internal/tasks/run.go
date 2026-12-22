@@ -48,7 +48,7 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 		}
 		host := status.Hosts[name]
 		targets[name] = rs.ConnectionCache.For(host)
-		hosts = append(hosts, &engine.Host{Name: name, Vars: status.HostVariables[name]})
+		hosts = append(hosts, &engine.Host{Name: name})
 	}
 	if len(hosts) == 0 {
 		return &NoLiveHostsError{Task: ts[0].Name}
@@ -63,13 +63,7 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	var lastFailure string
 	failed := engine.Run(ctx, hosts, steps, opts, func(out engine.TaskOutcome) {
 		if out.Response != nil {
-			maps.Copy(status.HostVariables[out.Host], out.Response.Save)
-			// Persist alongside the play-local view so a later play sees
-			// this host's saved values too (D19). Each host's runtime map
-			// is only ever touched by that host's own worker.
-			if runtime, ok := rs.Runtime[out.Host]; ok {
-				maps.Copy(runtime, out.Response.Save)
-			}
+			rs.Save(out.Host, out.Response.Save)
 		}
 		if out.Failed() {
 			mu.Lock()
@@ -120,7 +114,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 		for _, item := range items {
 			prepare := func(ctx context.Context, h *engine.Host) (bool, error) {
 				banner()
-				return t.prepare(ctx, h, targets[h.Name], item, sudo)
+				return t.prepare(ctx, rs, h, targets[h.Name], item, sudo)
 			}
 			steps = append(steps, engine.Task{Name: t.Name, Role: role, Module: module, Prepare: prepare})
 		}
@@ -130,13 +124,15 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 
 // prepare runs after the previous result has been saved on this host.
 // Skip before dialing when the host does not meet the condition.
-func (t *Task) prepare(ctx context.Context, h *engine.Host, target *connection.Target, item any, sudo string) (bool, error) {
+func (t *Task) prepare(ctx context.Context, rs *state.RunState, h *engine.Host, target *connection.Target, item any, sudo string) (bool, error) {
 	var defaults map[string]any
 	if t.scope != nil {
 		defaults = t.scope.defaults
 	}
-	vars := merge.Layer(defaults, h.Vars)
-	vars["item"] = item
+	vars := rs.TaskVariables(h.Name, defaults)
+	if t.items() != nil {
+		vars["item"] = merge.Copy(item)
+	}
 	vars["gear_sudo"] = sudo
 	if t.condition != nil {
 		ok, err := t.condition.Eval(vars)

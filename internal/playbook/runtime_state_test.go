@@ -37,17 +37,17 @@ gc:
         tag: gamma
 `
 
-func buildThreeHostRunState(t *testing.T, playbookPath string, extraVars []string) *state.RunState {
+func buildThreeHostRunState(t *testing.T, playbook_path string, extra_vars []string) *state.RunState {
 	t.Helper()
-	inventoryPath := filepath.Join(t.TempDir(), "inventory.yml")
-	if err := os.WriteFile(inventoryPath, []byte(threeHostInventoryYAML), 0o600); err != nil {
+	inventory_path := filepath.Join(t.TempDir(), "inventory.yml")
+	if err := os.WriteFile(inventory_path, []byte(threeHostInventoryYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	inv := inventory.NewInventory()
-	if err := inv.Load(inventoryPath); err != nil {
+	if err := inv.Load(inventory_path); err != nil {
 		t.Fatalf("Inventory.Load: %v", err)
 	}
-	flags := &cli.Flags{PlaybookPath: playbookPath, Forks: 4, ExtraVars: extraVars}
+	flags := &cli.Flags{PlaybookPath: playbook_path, Forks: 4, ExtraVars: extra_vars}
 	rs := state.NewRunState(flags, &cli.Config{}, inv)
 	t.Cleanup(rs.Stop)
 	return rs
@@ -62,7 +62,7 @@ func buildThreeHostRunState(t *testing.T, playbookPath string, extraVars []strin
 func TestRuntimePersistsAcrossPlaysWithAbsentHost(t *testing.T) {
 	base := t.TempDir()
 	path := filepath.Join(base, "site.yml")
-	playbookYAML := `
+	playbook_yaml := `
 - groups: [ga, gb, gc]
   pre:
     - !shell {name: p1-trail, cmd: "printf %s {{.tag}}-p1", save: trail}
@@ -75,7 +75,7 @@ func TestRuntimePersistsAcrossPlaysWithAbsentHost(t *testing.T) {
   pre:
     - !shell {name: p3-trail, cmd: "printf %s {{.trail.out}}-p3", save: trail}
 `
-	if err := os.WriteFile(path, []byte(playbookYAML), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(playbook_yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,12 +106,6 @@ func TestRuntimePersistsAcrossPlaysWithAbsentHost(t *testing.T) {
 		t.Errorf("b.trail.out = %q, want %q (play 1's save must survive play 2's absence, and play 2 must not contribute)", got, want)
 	}
 
-	// CLI dominance: play 1 wrote the literal shared=cli-wins into both
-	// HostVariables and RunState.Runtime (maps.Copy replaces the whole
-	// value), masking the extra-vars string behind a shell result map.
-	// Despite that, play 2's rebuild must re-apply extra-vars on top of the
-	// carried-over runtime value, so .shared at play 2 start is still the
-	// bare CLI string, not the map play 1 saved under the same name.
 	probe, ok := rs.Status.HostVariables["a"]["probe_shared"].(map[string]any)
 	if !ok {
 		t.Fatal("host a has no probe_shared result")
@@ -129,10 +123,10 @@ func TestRunStatusResetsSelectionAndFailureStatePerPlay(t *testing.T) {
 	rs.Runtime["a"]["trail"] = "from-play-one"
 
 	hosts := map[string]*inventory.Host{"a": rs.Inventory.Hosts["a"]}
-	status1 := state.NewRunStatus(hosts, rs.Inventory, nil, nil, nil, rs.Runtime)
+	status1 := state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
 	status1.FailedHosts["a"] = hosts["a"]
 
-	status2 := state.NewRunStatus(hosts, rs.Inventory, nil, nil, nil, rs.Runtime)
+	status2 := state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
 	if len(status2.FailedHosts) != 0 {
 		t.Errorf("new play's FailedHosts = %v, want empty - failure state must not leak across plays", status2.FailedHosts)
 	}
@@ -166,14 +160,12 @@ func TestRuntimeWritesIsolatedAcrossHostsUnderRace(t *testing.T) {
 	names := []string{"a", "b", "c"}
 
 	var wg sync.WaitGroup
-	for i, name := range names {
-		wg.Add(1)
-		go func(name string, n int) {
-			defer wg.Done()
+	for _, name := range names {
+		wg.Go(func() {
 			for iter := 0; iter < 50; iter++ {
 				rs.Runtime[name]["nested"] = map[string]any{"owner": name, "iter": iter}
 				hosts := map[string]*inventory.Host{name: rs.Inventory.Hosts[name]}
-				status := state.NewRunStatus(hosts, rs.Inventory, nil, nil, nil, rs.Runtime)
+				status := state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
 				nested, ok := status.HostVariables[name]["nested"].(map[string]any)
 				if !ok || nested["owner"] != name {
 					t.Errorf("host %q resolved nested.owner = %v, want %q (no cross-host leakage)", name, nested["owner"], name)
@@ -182,16 +174,49 @@ func TestRuntimeWritesIsolatedAcrossHostsUnderRace(t *testing.T) {
 				// another host's runtime store or a later resolution.
 				nested["owner"] = "corrupted"
 			}
-		}(name, i)
+		})
 	}
 	wg.Wait()
 
 	for _, name := range names {
 		hosts := map[string]*inventory.Host{name: rs.Inventory.Hosts[name]}
-		status := state.NewRunStatus(hosts, rs.Inventory, nil, nil, nil, rs.Runtime)
+		status := state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
 		nested := status.HostVariables[name]["nested"].(map[string]any)
 		if nested["owner"] != name {
 			t.Errorf("after all writes, host %q final nested.owner = %v, want %q (prior mutated snapshot must not have aliased the store)", name, nested["owner"], name)
 		}
+	}
+}
+
+func TestRuntimeReplacesDefaultsAndRespectsExtraVars(t *testing.T) {
+	dir := t.TempDir()
+	writePlaybookFile(t, dir, "site.yml", `
+- groups: [ga]
+  defaults: {trail: {old: true}}
+  pre:
+    - !shell {name: masked, cmd: "printf saved", save: shared}
+    - !shell {name: save, cmd: "printf saved", save: trail}
+    - !shell {name: same, cmd: 'printf "%s" "{{ .shared }}/{{ defined "trail.old" }}/{{ defined "item" }}"', save: same}
+- groups: [ga]
+  vars: {trail: {old: true}}
+  pre:
+    - !shell {name: later, cmd: 'printf "%s" "{{ .trail.out }}/{{ defined "trail.old" }}"', save: later}
+`)
+	rs := buildThreeHostRunState(t, filepath.Join(dir, "site.yml"), []string{"shared=first", "shared=cli"})
+	var p Playbook
+	if err := p.Load(rs.ParsedFlags, &cli.Config{}, rs.Inventory); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Run(t.Context(), rs); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"same": "cli/false/false", "later": "saved/false", "shared": "saved"} {
+		if got := rs.Runtime["a"][key].(map[string]any)["out"]; got != want {
+			t.Errorf("runtime %s.out = %v, want %q", key, got, want)
+		}
+	}
+	rs.Status.HostVariables["a"]["later"].(map[string]any)["out"] = "changed"
+	if got := rs.Runtime["a"]["later"].(map[string]any)["out"]; got != "saved/false" {
+		t.Errorf("runtime later.out after mutating view = %v", got)
 	}
 }

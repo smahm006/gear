@@ -20,8 +20,7 @@ import (
 type VarTier int
 
 const (
-	TierDefaults VarTier = iota
-	TierGroupVars
+	TierGroupVars VarTier = iota
 	TierHostVars
 	TierVarsFiles
 	TierPlayVars
@@ -31,8 +30,6 @@ const (
 
 func (t VarTier) String() string {
 	switch t {
-	case TierDefaults:
-		return "defaults"
 	case TierGroupVars:
 		return "group vars"
 	case TierHostVars:
@@ -88,7 +85,13 @@ func (l *varLayers) apply(vars map[string]any, tier VarTier, location string) {
 		}
 		l.origins[key] = varOrigin{tier: tier, location: location}
 	}
-	l.Values = merge.Layer(l.Values, vars)
+	if tier == TierRuntime {
+		for key, value := range vars {
+			l.Values[key] = merge.Copy(value)
+		}
+		return
+	}
+	merge.Overlay(l.Values, vars)
 }
 
 // resolveInventoryVariables resolves each host's group-vars and host-vars
@@ -112,8 +115,10 @@ func (i *Inventory) resolveInventoryVariables() []DuplicateVarWarning {
 			if !ok {
 				continue
 			}
+			host.variableLayers = append(host.variableLayers, group.Variables)
 			layers.apply(group.Variables, TierGroupVars, fmt.Sprintf("group %q", groupName))
 		}
+		host.variableLayers = append(host.variableLayers, host.Variables)
 		layers.apply(host.Variables, TierHostVars, fmt.Sprintf("host %q", name))
 		host.Variables = layers.Values
 		warnings = append(warnings, layers.Warnings...)
@@ -121,26 +126,78 @@ func (i *Inventory) resolveInventoryVariables() []DuplicateVarWarning {
 	return warnings
 }
 
-// ResolvedVariables is a host's effective variables for one play, plus any
-// duplicate-tier warnings found while layering varsFiles, playVars and
-// extraVars on top of its already-resolved group/host variables.
+// VarsFile preserves load order and source context for conflict warnings.
+type VarsFile struct {
+	Path   string
+	Values map[string]any
+}
+
+// PlayVars groups the per-play inputs in increasing precedence.
+type PlayVars struct {
+	Files         []VarsFile
+	Inline, Extra map[string]any
+}
+
+// Values resolves the play-wide view used by item expansion.
+func (p PlayVars) Values() map[string]any {
+	out := make(map[string]any)
+	for _, file := range p.Files {
+		merge.Overlay(out, file.Values)
+	}
+	merge.Overlay(out, p.Inline)
+	merge.Overlay(out, p.Extra)
+	return out
+}
+
+// ResolvedVariables holds a host's effective variables and conflict warnings.
 type ResolvedVariables struct {
-	Values   map[string]interface{}
+	Values   map[string]any
 	Warnings []DuplicateVarWarning
 }
 
-// ResolveHostVariables layers defaults, host (already resolved against
-// groups), play vars_files, play vars, this host's runtime values and
-// extra-vars onto host, in that order of increasing precedence (D17). Any
-// of defaults, varsFiles, playVars, runtime or extraVars may be nil.
-func (i *Inventory) ResolveHostVariables(host *Host, varsFiles, playVars, runtime, extraVars, defaults map[string]interface{}) *ResolvedVariables {
+// ResolveHostVariables applies each file separately. Pre-merging files can
+// resurrect a weaker mapping when an intervening value cleared it.
+func (p PlayVars) ResolveHostVariables(host *Host, runtime map[string]any) *ResolvedVariables {
 	layers := newVarLayers()
-	layers.apply(defaults, TierDefaults, "defaults")
 	layers.apply(host.Variables, TierHostVars, fmt.Sprintf("host %q", host.Name))
-	layers.apply(varsFiles, TierVarsFiles, "vars_files")
-	layers.apply(playVars, TierPlayVars, "play vars")
+	for _, file := range p.Files {
+		layers.apply(file.Values, TierVarsFiles, fmt.Sprintf("vars_files %q", file.Path))
+	}
+	layers.apply(p.Inline, TierPlayVars, "play vars")
 	layers.apply(runtime, TierRuntime, "runtime")
-	layers.apply(extraVars, TierExtraVars, "extra-vars")
-
+	layers.apply(p.Extra, TierExtraVars, "extra-vars")
 	return &layers.ResolvedVariables
+}
+
+// ScopedDefaults drops defaults masked by a scalar, list or null in any
+// intermediate layer. The final host view alone cannot reveal these resets.
+func (p PlayVars) ScopedDefaults(host *Host, defaults map[string]any) map[string]any {
+	out := merge.Layer(defaults)
+	if len(out) == 0 {
+		return out
+	}
+	for _, layer := range host.variableLayers {
+		pruneDefaults(out, layer)
+	}
+	pruneDefaults(out, host.Variables)
+	for _, file := range p.Files {
+		pruneDefaults(out, file.Values)
+	}
+	return out
+}
+
+func pruneDefaults(defaults, layer map[string]any) {
+	for key, value := range defaults {
+		override, found := layer[key]
+		if !found {
+			continue
+		}
+		base, base_ok := value.(map[string]any)
+		overlay, overlay_ok := override.(map[string]any)
+		if base_ok && overlay_ok {
+			pruneDefaults(base, overlay)
+		} else {
+			delete(defaults, key)
+		}
+	}
 }

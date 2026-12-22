@@ -23,12 +23,11 @@ type Play struct {
 	// executionOrder is play.ExecutionOrder resolved against a CLI
 	// override and defaulted to task, computed once at Load time (D32-D33).
 	executionOrder engine.Strategy
-	// varsFiles holds VarsFiles already loaded and recursively merged in
-	// file order, computed once at Load time (D17-D18).
-	varsFiles map[string]interface{}
-	Name      string                 `yaml:"name"`
-	Groups    []string               `yaml:"groups"`
-	Variables map[string]interface{} `yaml:"vars"`
+	// variableFiles preserves the declaration order of loaded files.
+	variableFiles []inventory.VarsFile
+	Name          string                 `yaml:"name"`
+	Groups        []string               `yaml:"groups"`
+	Variables     map[string]interface{} `yaml:"vars"`
 	// Defaults is the weakest tier - a role run inside this play falls back
 	// to it only for keys the role's own defaults leave unset.
 	Defaults map[string]interface{} `yaml:"defaults"`
@@ -98,11 +97,11 @@ func (play *Play) prepare(flags *cli.Flags, inv *inventory.Inventory, search_pat
 		return err
 	}
 	play.executionOrder = order
-	varsFiles, err := loadVarsFiles(flags.PlaybookPath, play.VarsFiles)
+	files, err := loadVarsFiles(flags.PlaybookPath, play.VarsFiles)
 	if err != nil {
 		return err
 	}
-	play.varsFiles = varsFiles
+	play.variableFiles = files
 	if err := tasks.Validate(play.PreTasks, false); err != nil {
 		return err
 	}
@@ -145,7 +144,8 @@ func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
 		if err := validateHosts(collected_hosts, play); err != nil {
 			return err
 		}
-		run_state.Status = state.NewRunStatus(collected_hosts, run_state.Inventory, play.varsFiles, play.Variables, extra_vars, run_state.Runtime)
+		sources := inventory.PlayVars{Files: play.variableFiles, Inline: play.Variables, Extra: extra_vars}
+		run_state.Status = state.NewRunStatus(collected_hosts, sources, run_state.Runtime)
 		run_state.Status.PlaySudo = play.Sudo
 		run_state.Status.PlayExecutionOrder = play.executionOrder
 		for _, warning := range run_state.Status.Warnings {

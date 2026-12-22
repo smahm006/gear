@@ -18,13 +18,8 @@ type RunState struct {
 	Inventory       *inventory.Inventory
 	ConnectionCache *connection.Cache
 	Bus             *events.Bus
-	// Runtime holds each host's !set and save values by original inventory
-	// hostname, surviving the transition between plays for the life of one
-	// run (D19). Pre-populated with every inventory host at construction so
-	// a host absent from an intervening play keeps its slot, and so no
-	// worker ever adds a key to this outer map while another is reading it -
-	// only the per-host inner map, owned by that host's own worker, is
-	// written to.
+	// Runtime persists assignments by original host across plays. Its keys
+	// are fixed before workers start. Each worker owns one inner map.
 	Runtime map[string]map[string]interface{}
 	done    chan struct{}
 	stop    sync.Once
