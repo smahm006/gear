@@ -16,6 +16,8 @@ func decodeModule(value *yamlx.Node) (engine.Module, error) {
 	switch tag := yamlx.NodeTag(value); tag {
 	case "shell":
 		m = &modules.Shell{}
+	case "set":
+		m = &modules.Set{}
 	default:
 		return nil, fmt.Errorf("unknown module %q", tag)
 	}

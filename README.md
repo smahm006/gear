@@ -276,6 +276,15 @@ The effective `gear_sudo` comes from task `with.sudo`, play `sudo`, the
 target's inventory `gear_sudo`, then `--sudo USER`, in that order.
 Use YAML `false` to disable inherited escalation for that scope.
 
+`!set` assigns one or more runtime variables from `vars`, a non-empty
+mapping. Every assignment evaluates against the same pre-task values,
+regardless of mapping order, and none of them commit unless all of them
+succeed. A quoted single expression such as `"{{ int .cpu.out }}"` keeps
+its native type; surrounding text always renders to a string. Nested
+lists and mappings resolve the same way. `!set` never dials a target,
+runs under `--check`, reports unchanged by default and rejects any
+`gear_*` variable name.
+
 ## Interfaces
 
 ### Command line

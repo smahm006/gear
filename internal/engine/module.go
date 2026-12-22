@@ -40,3 +40,21 @@ func Passive(m Module) bool {
 	pm, ok := m.(PassiveModule)
 	return ok && pm.Passive()
 }
+
+// RuntimeAssigner is optionally implemented by a module whose response
+// Fields are the actual runtime variable names and values to commit
+// directly against a host - today, only set (D25) - rather than data
+// meant only for a single task's save: name.
+type RuntimeAssigner interface {
+	Module
+	AssignsRuntime() bool
+}
+
+// AssignsRuntime reports whether m is a RuntimeAssigner that opts in.
+// False for any module that does not implement the interface at all, the
+// safe default: an ordinary module's Fields must never be mistaken for
+// top-level variable assignments.
+func AssignsRuntime(m Module) bool {
+	ra, ok := m.(RuntimeAssigner)
+	return ok && ra.AssignsRuntime()
+}

@@ -30,6 +30,10 @@ type Task struct {
 	// copied onto every TaskOutcome purely for the caller to key its own
 	// variable write, same as Role.
 	Save string
+	// RuntimeAssign reports whether Module is a RuntimeAssigner (D25),
+	// copied onto every TaskOutcome purely for the caller to decide
+	// whether the response's Fields commit as top-level variables.
+	RuntimeAssign bool
 	// Prepare binds task-local variables and a connection under the forks cap.
 	// It receives a copy of the host. Returning false skips the query.
 	Prepare func(context.Context, *Host) (bool, error)
@@ -67,12 +71,15 @@ type Host struct {
 // Run's onResult as they complete, from whichever goroutine produced
 // them - a caller that needs a stable order sorts by (Task, Host) itself.
 type TaskOutcome struct {
-	Host     string
-	Task     string
-	Role     string
-	Save     string
-	Request  *exchange.TaskRequest
-	Response *exchange.TaskResponse
+	Host string
+	Task string
+	Role string
+	Save string
+	// RuntimeAssign mirrors Task.RuntimeAssign for the task this outcome
+	// belongs to.
+	RuntimeAssign bool
+	Request       *exchange.TaskRequest
+	Response      *exchange.TaskResponse
 	// Result is the D1 envelope built from Request and Response - nil
 	// when Err is set, since there is nothing to bind on a Go error.
 	Result exchange.Result
@@ -255,7 +262,7 @@ func (o TaskOutcome) Failed() bool {
 // every attempt still Failed stamps t.OnFailure; nothing about an
 // intermediate attempt is ever reported to the caller.
 func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOutcome {
-	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save}
+	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, RuntimeAssign: t.RuntimeAssign}
 	for attempt := 1; ; attempt++ {
 		out.Request, out.Response, out.Result = nil, nil, nil
 		if err := ctx.Err(); err != nil {

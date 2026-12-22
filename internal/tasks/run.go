@@ -67,6 +67,9 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 		if out.Save != "" && out.Result != nil {
 			rs.Save(out.Host, map[string]interface{}{out.Save: out.Result})
 		}
+		if out.RuntimeAssign && !out.Failed() && out.Response != nil {
+			rs.Save(out.Host, out.Response.Fields)
+		}
 		if out.Failed() {
 			mu.Lock()
 			lastFailure = out.Task
@@ -119,16 +122,17 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 				return t.admit(ctx, rs, h, targets[h.Name], item)
 			}
 			steps = append(steps, engine.Task{
-				Name:      t.Name,
-				Role:      role,
-				Module:    t.Module,
-				Report:    t.Report.apply,
-				Save:      t.Save,
-				Prepare:   prepare,
-				Admit:     admit,
-				Retries:   retries,
-				Delay:     delay,
-				OnFailure: onFailure,
+				Name:          t.Name,
+				Role:          role,
+				Module:        t.Module,
+				Report:        t.Report.apply,
+				Save:          t.Save,
+				RuntimeAssign: engine.AssignsRuntime(t.Module),
+				Prepare:       prepare,
+				Admit:         admit,
+				Retries:       retries,
+				Delay:         delay,
+				OnFailure:     onFailure,
 			})
 		}
 	}
