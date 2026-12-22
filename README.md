@@ -31,6 +31,7 @@ Gear is built on four ideas.
   - [A single host](#a-single-host)
   - [A list](#a-list)
   - [A mapping](#a-mapping)
+- [Variables and expressions](#variables-and-expressions)
 - [Interfaces](#interfaces)
   - [Command line](#command-line)
   - [Terminal UI (coming soon)](#terminal-ui-coming-soon)
@@ -215,6 +216,34 @@ web:
       env:
         APP_ENV: staging
 ```
+
+## Variables and expressions
+
+Play `vars_files` paths are literal and relative to the playbook. Later files
+override earlier ones. Inline `vars` win over files. Mappings merge recursively,
+while lists, scalars and explicit null replace weaker values. A shell `save`
+replaces the entire named value for that host and persists across plays.
+Repeated `--extra-vars key=value` arguments supply strings and the last value
+for a key wins, even over a save.
+
+Use `defined "cpu.out"` to test whether a path exists, including when its value
+is null. Conditions require a boolean. For example, `and (defined "enabled")
+(bool .enabled)` guards the lookup and converts a CLI string. A template in a
+variable definition stays literal. Gear evaluates expressions in module
+parameters and conditions.
+
+| Helper | Conversion and limits |
+| --- | --- |
+| `int` | Accepts integers, finite floats truncated toward zero, or decimal strings with optional surrounding whitespace. The result must fit a signed 64-bit integer. |
+| `float` | Accepts numbers or numeric strings with optional surrounding whitespace. The result must be finite and fit a 64-bit float. |
+| `bool` | Accepts booleans and the exact strings `true` and `false`. |
+| `string` | Accepts strings, booleans and finite numbers within the supported ranges. |
+
+Arithmetic requires numbers. Integer division truncates toward zero and
+`mod` takes integers only. A float operand promotes arithmetic to floating
+point. Overflow, non-finite results and zero divisors are errors. `ceil`,
+`floor` and `round` return signed 64-bit integers. Halfway values round away
+from zero, so `round -2.5` gives `-3`.
 
 ## Interfaces
 

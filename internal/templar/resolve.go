@@ -3,7 +3,6 @@ package templar
 import (
 	"fmt"
 	"strings"
-	"text/template"
 	"text/template/parse"
 )
 
@@ -25,51 +24,32 @@ func (e *UndefinedPathError) Error() string {
 // result and reparses it. Any other shape, including plain text with no
 // actions at all, renders through Render and returns a string.
 func Resolve(text string, vars map[string]interface{}) (interface{}, error) {
-	action, err := singleAction(text, vars)
+	trees, err := parseText("template", text)
 	if err != nil {
 		return nil, err
 	}
-	if action == nil {
-		return Render(text, vars)
+	nodes := trees["template"].Root.Nodes
+	if len(trees) == 1 && len(nodes) == 1 {
+		if action, ok := nodes[0].(*parse.ActionNode); ok {
+			if hasAssignment(action.Pipe) {
+				return nil, &DisallowedConstructError{Construct: "variable assignment"}
+			}
+			return evalPipe(action.Pipe, vars)
+		}
 	}
-	if len(action.Pipe.Decl) > 0 {
-		return nil, &DisallowedConstructError{Construct: "variable assignment"}
-	}
-	return evalPipe(action.Pipe, vars, resolveFuncs(vars))
-}
-
-// singleAction parses text with the full template engine - so genuine
-// text/template builtins and the shared whitelist parse exactly as they
-// would for Render - and returns its sole action node when text is exactly
-// one action spanning the whole string. It returns a nil action, not an
-// error, for plain text or an action mixed with surrounding text, telling
-// Resolve to fall back to Render for those shapes.
-func singleAction(text string, vars map[string]interface{}) (*parse.ActionNode, error) {
-	tmpl, err := template.New("resolve").Option("missingkey=error").Funcs(templateFuncs(vars)).Parse(text)
-	if err != nil {
-		return nil, err
-	}
-	nodes := tmpl.Root.Nodes
-	if len(nodes) != 1 {
-		return nil, nil
-	}
-	action, ok := nodes[0].(*parse.ActionNode)
-	if !ok {
-		return nil, nil
-	}
-	return action, nil
+	return render(text, trees, vars)
 }
 
 // evalPipe evaluates a single action's pipeline natively, chaining each
 // command's result into the next as text/template's "|" does, without ever
 // converting an intermediate value to text.
-func evalPipe(pipe *parse.PipeNode, vars map[string]interface{}, fns map[string]any) (any, error) {
+func evalPipe(pipe *parse.PipeNode, vars map[string]interface{}) (any, error) {
 	var (
 		current any
 		piped   bool
 	)
 	for _, cmd := range pipe.Cmds {
-		v, err := evalCommand(cmd, vars, fns, current, piped)
+		v, err := evalCommand(cmd, vars, current, piped)
 		if err != nil {
 			return nil, err
 		}
@@ -78,75 +58,69 @@ func evalPipe(pipe *parse.PipeNode, vars map[string]interface{}, fns map[string]
 	return current, nil
 }
 
-func evalCommand(cmd *parse.CommandNode, vars map[string]interface{}, fns map[string]any, piped any, hasPiped bool) (any, error) {
+func evalCommand(cmd *parse.CommandNode, vars map[string]interface{}, piped any, has_piped bool) (any, error) {
 	if len(cmd.Args) == 0 {
 		return nil, fmt.Errorf("empty command in typed expression")
 	}
 
-	ident, isCall := cmd.Args[0].(*parse.IdentifierNode)
-	if !isCall {
+	ident, is_call := cmd.Args[0].(*parse.IdentifierNode)
+	if !is_call {
 		if len(cmd.Args) != 1 {
 			return nil, fmt.Errorf("unexpected arguments in typed expression")
 		}
-		if hasPiped {
+		if has_piped {
 			return nil, fmt.Errorf("cannot pipe a value into %s", describeNode(cmd.Args[0]))
 		}
-		return evalNode(cmd.Args[0], vars, fns)
+		return evalNode(cmd.Args[0], vars)
 	}
 
-	fn, ok := fns[ident.Ident].(Func)
-	if !ok {
-		return nil, &DisallowedFunctionError{Name: ident.Ident}
-	}
-
-	// and/or short-circuit: a guard such as `and (defined "cpu") (eq
-	// .cpu.changed true)` must never evaluate .cpu.changed once the guard
-	// has already failed, so these two bypass the eager, evaluate-every-
-	// argument path below rather than relying on andFunc/orFunc, which
-	// only see already-evaluated values.
-	if !hasPiped && len(cmd.Args) == 3 && (ident.Ident == "and" || ident.Ident == "or") {
-		return evalShortCircuit(ident.Ident, cmd.Args[1], cmd.Args[2], vars, fns)
-	}
-
+	name := ident.Ident
+	lazy := name == "and" || name == "or"
 	args := make([]any, 0, len(cmd.Args))
-	for _, a := range cmd.Args[1:] {
-		v, err := evalNode(a, vars, fns)
+	for _, arg := range cmd.Args[1:] {
+		v, err := evalNode(arg, vars)
 		if err != nil {
 			return nil, err
 		}
+		if lazy {
+			b, err := boolArg(name, v)
+			if err != nil || b == (name == "or") {
+				return b, err
+			}
+		}
 		args = append(args, v)
 	}
-	if hasPiped {
+	if has_piped {
 		args = append(args, piped)
+	}
+	if lazy {
+		if len(args) == 0 {
+			return nil, fmt.Errorf("%s requires at least one argument", name)
+		}
+		return boolArg(name, args[len(args)-1])
+	}
+	if name == "defined" {
+		return definedFunc(vars)(args...)
+	}
+	fn, ok := helpers[name].(Func)
+	if !ok {
+		return nil, &DisallowedFunctionError{Name: name}
 	}
 	return fn(args...)
 }
 
-func evalShortCircuit(op string, left, right parse.Node, vars map[string]interface{}, fns map[string]any) (any, error) {
-	a, err := evalNode(left, vars, fns)
-	if err != nil {
-		return nil, err
-	}
-	ab, err := boolArg(op, a)
-	if err != nil {
-		return nil, err
-	}
-	if (op == "and" && !ab) || (op == "or" && ab) {
-		return ab, nil
-	}
-	b, err := evalNode(right, vars, fns)
-	if err != nil {
-		return nil, err
-	}
-	return boolArg(op, b)
-}
-
-func evalNode(n parse.Node, vars map[string]interface{}, fns map[string]any) (any, error) {
+func evalNode(n parse.Node, vars map[string]interface{}) (any, error) {
 	switch t := n.(type) {
 	case *parse.PipeNode:
-		return evalPipe(t, vars, fns)
+		return evalPipe(t, vars)
 	case *parse.DotNode:
 		return vars, nil
+	case *parse.ChainNode:
+		value, err := evalNode(t.Node, vars)
+		if err != nil {
+			return nil, err
+		}
+		return lookupField(value, t.Field)
 	case *parse.FieldNode:
 		return lookupField(vars, t.Ident)
 	case *parse.StringNode:
@@ -188,12 +162,11 @@ func numberValue(n *parse.NumberNode) (any, error) {
 // lookupField walks vars by path, erroring on the first missing segment -
 // text/template's own missingkey=error behaviour for dot access, as
 // opposed to defined's tolerant probe.
-func lookupField(vars map[string]interface{}, path []string) (any, error) {
-	var current any = vars
+func lookupField(current any, path []string) (any, error) {
 	for i, seg := range path {
 		m, ok := current.(map[string]interface{})
 		if !ok {
-			return nil, fmt.Errorf("%s is unavailable: %s is not a mapping", strings.Join(path, "."), strings.Join(path[:i], "."))
+			return nil, fmt.Errorf("cannot resolve %q on %T while looking up %q", seg, current, strings.Join(path, "."))
 		}
 		v, ok := m[seg]
 		if !ok {
@@ -210,8 +183,6 @@ func describeNode(n parse.Node) string {
 		return "a bare function reference"
 	case *parse.VariableNode:
 		return "a template variable"
-	case *parse.ChainNode:
-		return "chained field access"
 	default:
 		return constructName(n.Type())
 	}

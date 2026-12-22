@@ -1,9 +1,7 @@
 package templar
 
 import (
-	"bytes"
 	"fmt"
-	"text/template"
 	"text/template/parse"
 )
 
@@ -40,8 +38,7 @@ func (e *SyntaxError) Error() string {
 
 func (e *SyntaxError) Unwrap() error { return e.Err }
 
-// NonBooleanResultError reports a condition whose rendered result was
-// neither "true" nor "false".
+// NonBooleanResultError reports a condition whose result was not a boolean.
 type NonBooleanResultError struct {
 	Result string
 }
@@ -53,7 +50,7 @@ func (e *NonBooleanResultError) Error() string {
 // Condition is a parsed, whitelist-validated condition ready to evaluate
 // against per-host variables.
 type Condition struct {
-	tmpl *template.Template
+	pipe *parse.PipeNode
 }
 
 // ParseCondition parses and validates expr, rejecting anything that is not a
@@ -64,7 +61,7 @@ func ParseCondition(expr string) (*Condition, error) {
 		return nil, &DisallowedConstructError{Construct: m[1]}
 	}
 
-	trees, err := parse.Parse(conditionName, "{{"+expr+"}}", "{{", "}}", functionNames)
+	trees, err := parseText(conditionName, "{{"+expr+"}}")
 	if err != nil {
 		if m := notDefined.FindStringSubmatch(err.Error()); m != nil {
 			return nil, &DisallowedFunctionError{Name: m[1]}
@@ -82,38 +79,40 @@ func ParseCondition(expr string) (*Condition, error) {
 	if !ok {
 		return nil, &DisallowedConstructError{Construct: constructName(tree.Root.Nodes[0].Type())}
 	}
-	if len(action.Pipe.Decl) > 0 {
+	if hasAssignment(action.Pipe) {
 		return nil, &DisallowedConstructError{Construct: "variable assignment"}
 	}
 
-	tmpl, err := template.New(conditionName).Option("missingkey=error").AddParseTree(conditionName, tree)
-	if err != nil {
-		return nil, &SyntaxError{Expr: expr, Err: err}
-	}
-	return &Condition{tmpl: tmpl}, nil
+	return &Condition{pipe: action.Pipe}, nil
 }
 
-// Eval renders the condition against vars and reports its boolean result.
-// Safe to call concurrently on the same *Condition: it clones the template
-// before binding defined to this call's vars, so concurrent per-host
-// evaluation never races on a shared func map.
-func (c *Condition) Eval(vars map[string]interface{}) (bool, error) {
-	tmpl, err := c.tmpl.Clone()
+// Eval evaluates the immutable pipeline against one host's variables.
+func (c *Condition) Eval(vars map[string]any) (bool, error) {
+	result, err := evalPipe(c.pipe, vars)
 	if err != nil {
 		return false, err
 	}
-	tmpl = tmpl.Funcs(templateFuncs(vars))
+	b, ok := result.(bool)
+	if !ok {
+		return false, &NonBooleanResultError{Result: fmt.Sprint(result)}
+	}
+	return b, nil
+}
 
-	var buf bytes.Buffer
-	if err := tmpl.Execute(&buf, vars); err != nil {
-		return false, err
+// Validate every branch, including those a guard might skip at runtime.
+func hasAssignment(pipe *parse.PipeNode) bool {
+	if len(pipe.Decl) > 0 {
+		return true
 	}
-	switch result := buf.String(); result {
-	case "true":
-		return true, nil
-	case "false":
-		return false, nil
-	default:
-		return false, &NonBooleanResultError{Result: result}
+	for _, cmd := range pipe.Cmds {
+		for _, arg := range cmd.Args {
+			if chain, ok := arg.(*parse.ChainNode); ok {
+				arg = chain.Node
+			}
+			if nested, ok := arg.(*parse.PipeNode); ok && hasAssignment(nested) {
+				return true
+			}
+		}
 	}
+	return false
 }

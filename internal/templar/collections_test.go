@@ -17,30 +17,30 @@ func TestCollectionHelpersTyped(t *testing.T) {
 		expr string
 		want any
 	}{
-		{"lower", `{{ lower "HELLO" }}`, "hello"},
-		{"upper", `{{ upper "hello" }}`, "HELLO"},
-		{"trim", `{{ trim "  hi  " }}`, "hi"},
-		{"trim_start", `{{ trim_start "  hi  " }}`, "hi  "},
-		{"trim_end", `{{ trim_end "  hi  " }}`, "  hi"},
-		{"whitespace pipeline", `{{ .hostname | trim | lower }}`, "web-01"},
-		{"contains substring", `{{ contains "hello" "ell" }}`, true},
-		{"contains list membership", `{{ contains .services "db" }}`, true},
-		{"contains list miss", `{{ contains .services "nope" }}`, false},
-		{"starts_with true", `{{ starts_with "web-01" "web" }}`, true},
-		{"starts_with false", `{{ starts_with "web-01" "db" }}`, false},
-		{"ends_with true", `{{ ends_with "web-01" "01" }}`, true},
-		{"ends_with false", `{{ ends_with "web-01" "02" }}`, false},
-		{"replace", `{{ replace "web-01" "-" "_" }}`, "web_01"},
-		{"split", `{{ split "a,b,c" "," }}`, []interface{}{"a", "b", "c"}},
-		{"join", `{{ join .services "," }}`, "web,db,cache"},
-		{"len string", `{{ len "hello" }}`, int64(5)},
-		{"len empty string", `{{ len .empty }}`, int64(0)},
-		{"len list", `{{ len .services }}`, int64(3)},
-		{"len map", `{{ len .data }}`, int64(2)},
-		{"index list zero-based", `{{ index .services 0 }}`, "web"},
-		{"index list last", `{{ index .services 2 }}`, "cache"},
-		{"index map punctuation key", `{{ index .data "my-key" }}`, "value"},
-		{"index chained field traversal", `{{ index .data "nested" "inner" }}`, int64(7)},
+		{name: "lower", expr: `{{ lower "HELLO" }}`, want: "hello"},
+		{name: "upper", expr: `{{ upper "hello" }}`, want: "HELLO"},
+		{name: "trim", expr: `{{ trim "  hi  " }}`, want: "hi"},
+		{name: "trim_start", expr: `{{ trim_start "  hi  " }}`, want: "hi  "},
+		{name: "trim_end", expr: `{{ trim_end "  hi  " }}`, want: "  hi"},
+		{name: "whitespace pipeline", expr: `{{ .hostname | trim | lower }}`, want: "web-01"},
+		{name: "contains substring", expr: `{{ contains "hello" "ell" }}`, want: true},
+		{name: "contains list membership", expr: `{{ contains .services "db" }}`, want: true},
+		{name: "contains list miss", expr: `{{ contains .services "nope" }}`, want: false},
+		{name: "starts_with true", expr: `{{ starts_with "web-01" "web" }}`, want: true},
+		{name: "starts_with false", expr: `{{ starts_with "web-01" "db" }}`, want: false},
+		{name: "ends_with true", expr: `{{ ends_with "web-01" "01" }}`, want: true},
+		{name: "ends_with false", expr: `{{ ends_with "web-01" "02" }}`, want: false},
+		{name: "replace", expr: `{{ replace "web-01" "-" "_" }}`, want: "web_01"},
+		{name: "split", expr: `{{ split "a,b,c" "," }}`, want: []interface{}{"a", "b", "c"}},
+		{name: "join", expr: `{{ join .services "," }}`, want: "web,db,cache"},
+		{name: "len string", expr: `{{ len "hello" }}`, want: int64(5)},
+		{name: "len empty string", expr: `{{ len .empty }}`, want: int64(0)},
+		{name: "len list", expr: `{{ len .services }}`, want: int64(3)},
+		{name: "len map", expr: `{{ len .data }}`, want: int64(2)},
+		{name: "index list zero-based", expr: `{{ index .services 0 }}`, want: "web"},
+		{name: "index list last", expr: `{{ index .services 2 }}`, want: "cache"},
+		{name: "index map punctuation key", expr: `{{ index .data "my-key" }}`, want: "value"},
+		{name: "index chained field traversal", expr: `{{ index .data "nested" "inner" }}`, want: int64(7)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -65,10 +65,10 @@ func TestCollectionHelpersRendered(t *testing.T) {
 		expr string
 		want string
 	}{
-		{"pipeline in text", `host={{ .hostname | trim | lower }}`, "host=web-01"},
-		{"join in text", `services={{ join .services "," }}`, "services=web,db,cache"},
-		{"len in text", `count={{ len .services }}`, "count=3"},
-		{"index in text", `first={{ index .services 0 }}`, "first=web"},
+		{name: "pipeline in text", expr: `host={{ .hostname | trim | lower }}`, want: "host=web-01"},
+		{name: "join in text", expr: `services={{ join .services "," }}`, want: "services=web,db,cache"},
+		{name: "len in text", expr: `count={{ len .services }}`, want: "count=3"},
+		{name: "index in text", expr: `first={{ index .services 0 }}`, want: "first=web"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -93,22 +93,22 @@ func TestCollectionHelpersRejected(t *testing.T) {
 		name string
 		expr string
 	}{
-		{"lower rejects non-string", `{{ lower 1 }}`},
-		{"upper rejects bool", `{{ upper true }}`},
-		{"starts_with rejects non-string prefix", `{{ starts_with "x" 1 }}`},
-		{"replace rejects non-string", `{{ replace "x" 1 "y" }}`},
-		{"split rejects non-string sep", `{{ split "a,b" 1 }}`},
-		{"join rejects non-list", `{{ join "x" "," }}`},
-		{"join rejects mixed-type list", `{{ join .mixed "," }}`},
-		{"len rejects number", `{{ len 1 }}`},
-		{"len rejects bool", `{{ len true }}`},
-		{"index rejects missing key", `{{ index .data "missing" }}`},
-		{"index rejects out-of-range", `{{ index .services 5 }}`},
-		{"index rejects negative", `{{ index .services -1 }}`},
-		{"index rejects string key on list", `{{ index .services "x" }}`},
-		{"index rejects int key on map", `{{ index .data 1 }}`},
-		{"index rejects indexing a scalar", `{{ index 1 0 }}`},
-		{"index rejects too few arguments", `{{ index .services }}`},
+		{name: "lower rejects non-string", expr: `{{ lower 1 }}`},
+		{name: "upper rejects bool", expr: `{{ upper true }}`},
+		{name: "starts_with rejects non-string prefix", expr: `{{ starts_with "x" 1 }}`},
+		{name: "replace rejects non-string", expr: `{{ replace "x" 1 "y" }}`},
+		{name: "split rejects non-string sep", expr: `{{ split "a,b" 1 }}`},
+		{name: "join rejects non-list", expr: `{{ join "x" "," }}`},
+		{name: "join rejects mixed-type list", expr: `{{ join .mixed "," }}`},
+		{name: "len rejects number", expr: `{{ len 1 }}`},
+		{name: "len rejects bool", expr: `{{ len true }}`},
+		{name: "index rejects missing key", expr: `{{ index .data "missing" }}`},
+		{name: "index rejects out-of-range", expr: `{{ index .services 5 }}`},
+		{name: "index rejects negative", expr: `{{ index .services -1 }}`},
+		{name: "index rejects string key on list", expr: `{{ index .services "x" }}`},
+		{name: "index rejects int key on map", expr: `{{ index .data 1 }}`},
+		{name: "index rejects indexing a scalar", expr: `{{ index 1 0 }}`},
+		{name: "index rejects too few arguments", expr: `{{ index .services }}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -165,5 +165,12 @@ func TestCollectionHelpersRejectedInCondition(t *testing.T) {
 				t.Fatalf("Eval(%q): expected an error, got none", tc.expr)
 			}
 		})
+	}
+}
+
+func TestIndexRejectsIncompatibleMapKey(t *testing.T) {
+	vars := map[string]any{"ports": map[int]string{80: "http"}}
+	if _, err := Resolve(`{{ index .ports "80" }}`, vars); err == nil {
+		t.Error("Resolve accepted a string index on an integer-keyed map")
 	}
 }

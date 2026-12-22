@@ -19,14 +19,14 @@ func TestResolvePreservesNativeTypesForSingleExpressions(t *testing.T) {
 		expr string
 		want any
 	}{
-		{"native bool literal", "{{ true }}", true},
-		{"native int literal", "{{ 8 }}", int64(8)},
-		{"bool field reference", "{{ .flag }}", true},
-		{"int field reference", "{{ .count }}", int64(8)},
-		{"list field reference, nested container preserved", "{{ .list }}", []interface{}{"x", "y"}},
-		{"map field reference, nested container preserved", "{{ .mapped }}", map[string]interface{}{"a": int64(1)}},
-		{"explicit null field reference", "{{ .n }}", nil},
-		{"whole-context dot", "{{ . }}", vars},
+		{name: "native bool literal", expr: "{{ true }}", want: true},
+		{name: "native int literal", expr: "{{ 8 }}", want: int64(8)},
+		{name: "bool field reference", expr: "{{ .flag }}", want: true},
+		{name: "int field reference", expr: "{{ .count }}", want: int64(8)},
+		{name: "list field reference, nested container preserved", expr: "{{ .list }}", want: []interface{}{"x", "y"}},
+		{name: "map field reference, nested container preserved", expr: "{{ .mapped }}", want: map[string]interface{}{"a": int64(1)}},
+		{name: "explicit null field reference", expr: "{{ .n }}", want: nil},
+		{name: "whole-context dot", expr: "{{ . }}", want: vars},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -43,36 +43,36 @@ func TestResolvePreservesNativeTypesForSingleExpressions(t *testing.T) {
 
 func TestResolveQuotedVersusNativeTrueAndEight(t *testing.T) {
 	vars := map[string]interface{}{}
-	nativeTrue, err := Resolve("{{ true }}", vars)
+	native_true, err := Resolve("{{ true }}", vars)
 	if err != nil {
 		t.Fatalf("Resolve(native true): %v", err)
 	}
-	if nativeTrue != true {
-		t.Errorf("native true = %#v, want bool true", nativeTrue)
+	if native_true != true {
+		t.Errorf("native true = %#v, want bool true", native_true)
 	}
 
-	quotedTrue, err := Resolve("true", vars)
+	quoted_true, err := Resolve("true", vars)
 	if err != nil {
 		t.Fatalf("Resolve(quoted true): %v", err)
 	}
-	if quotedTrue != "true" {
-		t.Errorf("quoted true = %#v, want string \"true\"", quotedTrue)
+	if quoted_true != "true" {
+		t.Errorf("quoted true = %#v, want string \"true\"", quoted_true)
 	}
 
-	nativeEight, err := Resolve("{{ 8 }}", vars)
+	native_eight, err := Resolve("{{ 8 }}", vars)
 	if err != nil {
 		t.Fatalf("Resolve(native 8): %v", err)
 	}
-	if nativeEight != int64(8) {
-		t.Errorf("native 8 = %#v, want int64 8", nativeEight)
+	if native_eight != int64(8) {
+		t.Errorf("native 8 = %#v, want int64 8", native_eight)
 	}
 
-	quotedEight, err := Resolve("8", vars)
+	quoted_eight, err := Resolve("8", vars)
 	if err != nil {
 		t.Fatalf("Resolve(quoted 8): %v", err)
 	}
-	if quotedEight != "8" {
-		t.Errorf("quoted 8 = %#v, want string \"8\"", quotedEight)
+	if quoted_eight != "8" {
+		t.Errorf("quoted 8 = %#v, want string \"8\"", quoted_eight)
 	}
 }
 
@@ -132,7 +132,7 @@ func TestResolveMixedTextRendersAsString(t *testing.T) {
 	if got != "Workers: 5" {
 		t.Errorf("Resolve = %#v, want %q", got, "Workers: 5")
 	}
-	if _, isString := got.(string); !isString {
+	if _, is_string := got.(string); !is_string {
 		t.Errorf("Resolve of mixed text returned %T, want string", got)
 	}
 }
@@ -227,12 +227,12 @@ func TestResolveDefinedDistinguishesMissingFromFalsyPresent(t *testing.T) {
 		expr string
 		want bool
 	}{
-		{`{{ defined "gear_facts.os_release_minor" }}`, true}, // present, null
-		{`{{ defined "gear_facts.missing" }}`, false},         // missing dotted path
-		{`{{ defined "disabled" }}`, true},                    // present, false
-		{`{{ defined "zero" }}`, true},                        // present, zero
-		{`{{ defined "empty" }}`, true},                       // present, empty string
-		{`{{ defined "nope" }}`, false},                       // missing top-level
+		{expr: `{{ defined "gear_facts.os_release_minor" }}`, want: true}, // present, null
+		{expr: `{{ defined "gear_facts.missing" }}`, want: false},         // missing dotted path
+		{expr: `{{ defined "disabled" }}`, want: true},                    // present, false
+		{expr: `{{ defined "zero" }}`, want: true},                        // present, zero
+		{expr: `{{ defined "empty" }}`, want: true},                       // present, empty string
+		{expr: `{{ defined "nope" }}`, want: false},                       // missing top-level
 	}
 	for _, tc := range tests {
 		t.Run(tc.expr, func(t *testing.T) {
@@ -308,5 +308,69 @@ func TestResolvePipelineThroughWhitelistedFunctions(t *testing.T) {
 	}
 	if got != true {
 		t.Errorf("Resolve = %#v, want true", got)
+	}
+}
+
+func TestExpressionAgreement(t *testing.T) {
+	vars := map[string]any{"results": []any{map[string]any{"out": "ok"}}, "ports": []any{80}, "password": nil}
+	for _, expr := range []string{
+		`eq (index .results 0).out "ok"`,
+		`contains .ports 80`,
+		`lt 9007199254740992 9007199254740993`,
+		`ne 9007199254740992 9007199254740993`,
+		`or false true .missing`,
+		`eq 2 1 2`,
+		`and (defined "password") (eq .password nil)`,
+		`eq (int "008") (add 6 2)`,
+		`eq (div (float 7) 2) 3.5`,
+		`eq (string (bool "true")) "true"`,
+		`eq (sub (mul 3 4) 2) (max 10 (min 11 9))`,
+		`eq (mod 7 3) 1`,
+		`eq (ceil 1.5) (floor 2.5)`,
+		`eq (round -2.5) -3`,
+		`eq (" a " | trim_start | upper | trim_end) "A"`,
+		`eq (" A " | trim | lower) "a"`,
+		`eq (join (split "web-db" "-") ",") "web,db"`,
+		`eq (replace "web-db" "-" ".") "web.db"`,
+		`and (starts_with "web-db" "web") (ends_with "web-db" "db")`,
+		`eq (len .ports) 1`,
+	} {
+		t.Run(expr, func(t *testing.T) {
+			text := "{{ " + expr + " }}"
+			if got, err := Resolve(text, vars); err != nil || got != true {
+				t.Errorf("Resolve(%q) = %v, %v, want true", expr, got, err)
+			}
+			if got, err := Render(text, vars); err != nil || got != "true" {
+				t.Errorf("Render(%q) = %v, %v, want true", expr, got, err)
+			}
+			if !evalCondition(t, expr, vars) {
+				t.Errorf("Eval(%q) = false, want true", expr)
+			}
+		})
+	}
+}
+
+func TestRejectUnapprovedFunctionsBeforeEvaluation(t *testing.T) {
+	for _, text := range []string{`prefix {{ printf "%d" 1 }}`, `{{ or true (call .f) }}`, `{{ isdefined "x" }}`} {
+		if _, err := Resolve(text, nil); err == nil {
+			t.Errorf("Resolve(%q) succeeded", text)
+		}
+		if _, err := Render(text, nil); err == nil {
+			t.Errorf("Render(%q) succeeded", text)
+		}
+	}
+}
+
+func TestConditionRequiresNativeBoolean(t *testing.T) {
+	cond, err := ParseCondition(".value")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"true", "false"} {
+		_, err := cond.Eval(map[string]any{"value": value})
+		var non_bool *NonBooleanResultError
+		if !errors.As(err, &non_bool) {
+			t.Errorf("Eval(%q) error = %v, want NonBooleanResultError", value, err)
+		}
 	}
 }

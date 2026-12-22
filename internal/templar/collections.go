@@ -22,11 +22,12 @@ func (e *CollectionError) Error() string {
 
 func collectionFuncs() map[string]any {
 	return map[string]any{
-		"lower":       Func(lowerFunc),
-		"upper":       Func(upperFunc),
-		"trim":        Func(trimFunc),
-		"trim_start":  Func(trimStartFunc),
-		"trim_end":    Func(trimEndFunc),
+		"contains":    Func(containsFunc),
+		"lower":       transform("lower", strings.ToLower),
+		"upper":       transform("upper", strings.ToUpper),
+		"trim":        transform("trim", strings.TrimSpace),
+		"trim_start":  transform("trim_start", func(s string) string { return strings.TrimLeftFunc(s, unicode.IsSpace) }),
+		"trim_end":    transform("trim_end", func(s string) string { return strings.TrimRightFunc(s, unicode.IsSpace) }),
 		"starts_with": Func(startsWithFunc),
 		"ends_with":   Func(endsWithFunc),
 		"replace":     Func(replaceFunc),
@@ -60,52 +61,18 @@ func twoStringArgs(op string, args []any) (string, string, error) {
 	return a, b, nil
 }
 
-func oneStringArg(op string, args []any) (string, error) {
-	v, err := oneArg(op, args)
-	if err != nil {
-		return "", err
+func transform(op string, fn func(string) string) Func {
+	return func(args ...any) (any, error) {
+		v, err := oneArg(op, args)
+		if err != nil {
+			return nil, err
+		}
+		s, err := stringArg(op, v)
+		if err != nil {
+			return nil, err
+		}
+		return fn(s), nil
 	}
-	return stringArg(op, v)
-}
-
-func lowerFunc(args ...any) (any, error) {
-	s, err := oneStringArg("lower", args)
-	if err != nil {
-		return nil, err
-	}
-	return strings.ToLower(s), nil
-}
-
-func upperFunc(args ...any) (any, error) {
-	s, err := oneStringArg("upper", args)
-	if err != nil {
-		return nil, err
-	}
-	return strings.ToUpper(s), nil
-}
-
-func trimFunc(args ...any) (any, error) {
-	s, err := oneStringArg("trim", args)
-	if err != nil {
-		return nil, err
-	}
-	return strings.TrimSpace(s), nil
-}
-
-func trimStartFunc(args ...any) (any, error) {
-	s, err := oneStringArg("trim_start", args)
-	if err != nil {
-		return nil, err
-	}
-	return strings.TrimLeftFunc(s, unicode.IsSpace), nil
-}
-
-func trimEndFunc(args ...any) (any, error) {
-	s, err := oneStringArg("trim_end", args)
-	if err != nil {
-		return nil, err
-	}
-	return strings.TrimRightFunc(s, unicode.IsSpace), nil
 }
 
 func startsWithFunc(args ...any) (any, error) {
@@ -159,9 +126,6 @@ func splitFunc(args ...any) (any, error) {
 	return out, nil
 }
 
-// joinFunc takes the list first and the separator second, matching D27's
-// `join .services ","` - the opposite order from replace and split, whose
-// subject string leads.
 func joinFunc(args ...any) (any, error) {
 	const op = "join"
 	if len(args) != 2 {
@@ -180,7 +144,7 @@ func joinFunc(args ...any) (any, error) {
 
 func stringSlice(op string, v any) ([]string, error) {
 	rv := reflect.ValueOf(v)
-	if !rv.IsValid() || (rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array) {
+	if rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array {
 		return nil, &CollectionError{Op: op, Reason: fmt.Sprintf("requires a list, got %T", v)}
 	}
 	out := make([]string, rv.Len())
@@ -203,16 +167,10 @@ func lenFunc(args ...any) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch c := v.(type) {
-	case string:
-		return int64(len(c)), nil
-	}
 	rv := reflect.ValueOf(v)
-	if rv.IsValid() {
-		switch rv.Kind() {
-		case reflect.Slice, reflect.Array, reflect.Map:
-			return int64(rv.Len()), nil
-		}
+	switch rv.Kind() {
+	case reflect.String, reflect.Slice, reflect.Array, reflect.Map:
+		return int64(rv.Len()), nil
 	}
 	return nil, &CollectionError{Op: op, Reason: fmt.Sprintf("cannot measure length of %T", v)}
 }
@@ -242,14 +200,14 @@ func indexFunc(args ...any) (any, error) {
 func indexOnce(collection, key any) (any, error) {
 	const op = "index"
 	rv := reflect.ValueOf(collection)
-	if !rv.IsValid() {
-		return nil, &CollectionError{Op: op, Reason: fmt.Sprintf("cannot index into %T", collection)}
-	}
 	switch rv.Kind() {
 	case reflect.Map:
 		k, ok := key.(string)
 		if !ok {
 			return nil, &CollectionError{Op: op, Reason: fmt.Sprintf("map key must be a string, got %T", key)}
+		}
+		if !reflect.TypeOf(k).AssignableTo(rv.Type().Key()) {
+			return nil, &CollectionError{Op: op, Reason: fmt.Sprintf("string key cannot index %T", collection)}
 		}
 		v := rv.MapIndex(reflect.ValueOf(k))
 		if !v.IsValid() {
@@ -257,11 +215,11 @@ func indexOnce(collection, key any) (any, error) {
 		}
 		return v.Interface(), nil
 	case reflect.Slice, reflect.Array:
-		op2, ok := toOperand(key)
-		if !ok || !op2.isInt {
+		index, ok := toOperand(key)
+		if !ok || !index.isInt {
 			return nil, &CollectionError{Op: op, Reason: fmt.Sprintf("list index must be an integer, got %T", key)}
 		}
-		i := op2.i
+		i := index.i
 		if i < 0 || i >= int64(rv.Len()) {
 			return nil, &CollectionError{Op: op, Reason: fmt.Sprintf("index %d out of range for list of length %d", i, rv.Len())}
 		}
@@ -269,4 +227,37 @@ func indexOnce(collection, key any) (any, error) {
 	default:
 		return nil, &CollectionError{Op: op, Reason: fmt.Sprintf("cannot index into %T", collection)}
 	}
+}
+
+func containsFunc(args ...any) (any, error) {
+	if len(args) != 2 {
+		return nil, &CollectionError{Op: "contains", Reason: fmt.Sprintf("requires two arguments, got %d", len(args))}
+	}
+	haystack, needle := args[0], args[1]
+	if s, ok := haystack.(string); ok {
+		n, err := stringArg("contains", needle)
+		if err != nil {
+			return nil, err
+		}
+		return strings.Contains(s, n), nil
+	}
+	v := reflect.ValueOf(haystack)
+	switch v.Kind() {
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			// Heterogeneous lists can contain unrelated types.
+			if equal, _ := equalValues(v.Index(i).Interface(), needle); equal {
+				return true, nil
+			}
+		}
+	case reflect.Map:
+		for _, key := range v.MapKeys() {
+			if reflect.DeepEqual(key.Interface(), needle) {
+				return true, nil
+			}
+		}
+	default:
+		return nil, &CollectionError{Op: "contains", Reason: fmt.Sprintf("cannot search %T", haystack)}
+	}
+	return false, nil
 }

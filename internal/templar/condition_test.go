@@ -133,10 +133,6 @@ func TestConditionUndefinedVariableErrors(t *testing.T) {
 }
 
 func TestConditionShortCircuitGuardAvoidsAbsentField(t *testing.T) {
-	// and/or must stay genuine text/template builtins so their short-circuit
-	// evaluation survives Eval binding defined/contains - overriding them
-	// with a FuncMap entry of the same name would evaluate both operands
-	// unconditionally and break this guard.
 	cond, err := ParseCondition(`and (defined "cpu") (eq .cpu.changed true)`)
 	if err != nil {
 		t.Fatalf("ParseCondition: %v", err)
@@ -165,5 +161,11 @@ func TestConditionNonBooleanResultErrors(t *testing.T) {
 	}
 	if nonBool.Result != "hello" {
 		t.Errorf("Result = %q, want %q", nonBool.Result, "hello")
+	}
+}
+
+func TestConditionRejectsNestedAssignmentAtLoad(t *testing.T) {
+	if _, err := ParseCondition(`or true ($x := false)`); err == nil {
+		t.Error("ParseCondition accepted a nested variable assignment")
 	}
 }

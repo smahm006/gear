@@ -2,6 +2,7 @@ package templar
 
 import (
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -18,19 +19,19 @@ func TestNumericConversionsTyped(t *testing.T) {
 		expr string
 		want any
 	}{
-		{"int from decimal string", `{{ int .workers }}`, int64(8)},
-		{"int truncates float toward zero, positive", `{{ int 3.9 }}`, int64(3)},
-		{"int truncates float toward zero, negative", `{{ int -3.9 }}`, int64(-3)},
-		{"int passes through an int", `{{ int .cpu }}`, int64(4)},
-		{"float from string", `{{ float .ratio }}`, 3.5},
-		{"float from int", `{{ float .cpu }}`, 4.0},
-		{"bool from true text", `{{ bool .flag }}`, true},
-		{"bool from false text", `{{ bool "false" }}`, false},
-		{"bool passes through a bool", `{{ bool true }}`, true},
-		{"string from int", `{{ string .cpu }}`, "4"},
-		{"string from float", `{{ string .load }}`, "2.5"},
-		{"string from bool", `{{ string true }}`, "true"},
-		{"string passes through a string", `{{ string "x" }}`, "x"},
+		{name: "int from decimal string", expr: `{{ int .workers }}`, want: int64(8)},
+		{name: "int truncates float toward zero, positive", expr: `{{ int 3.9 }}`, want: int64(3)},
+		{name: "int truncates float toward zero, negative", expr: `{{ int -3.9 }}`, want: int64(-3)},
+		{name: "int passes through an int", expr: `{{ int .cpu }}`, want: int64(4)},
+		{name: "float from string", expr: `{{ float .ratio }}`, want: 3.5},
+		{name: "float from int", expr: `{{ float .cpu }}`, want: 4.0},
+		{name: "bool from true text", expr: `{{ bool .flag }}`, want: true},
+		{name: "bool from false text", expr: `{{ bool "false" }}`, want: false},
+		{name: "bool passes through a bool", expr: `{{ bool true }}`, want: true},
+		{name: "string from int", expr: `{{ string .cpu }}`, want: "4"},
+		{name: "string from float", expr: `{{ string .load }}`, want: "2.5"},
+		{name: "string from bool", expr: `{{ string true }}`, want: "true"},
+		{name: "string passes through a string", expr: `{{ string "x" }}`, want: "x"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -50,15 +51,15 @@ func TestNumericConversionsRejected(t *testing.T) {
 		name string
 		expr string
 	}{
-		{"int rejects malformed text", `{{ int "not-a-number" }}`},
-		{"int rejects bool", `{{ int true }}`},
-		{"float rejects malformed text", `{{ float "nope" }}`},
-		{"float rejects NaN text", `{{ float "NaN" }}`},
-		{"float rejects Inf text", `{{ float "Inf" }}`},
-		{"bool rejects numeric text", `{{ bool "1" }}`},
-		{"bool rejects capitalized text", `{{ bool "True" }}`},
-		{"bool rejects a number", `{{ bool 1 }}`},
-		{"string rejects nil", `{{ string .missing }}`},
+		{name: "int rejects malformed text", expr: `{{ int "not-a-number" }}`},
+		{name: "int rejects bool", expr: `{{ int true }}`},
+		{name: "float rejects malformed text", expr: `{{ float "nope" }}`},
+		{name: "float rejects NaN text", expr: `{{ float "NaN" }}`},
+		{name: "float rejects Inf text", expr: `{{ float "Inf" }}`},
+		{name: "bool rejects numeric text", expr: `{{ bool "1" }}`},
+		{name: "bool rejects capitalized text", expr: `{{ bool "True" }}`},
+		{name: "bool rejects a number", expr: `{{ bool 1 }}`},
+		{name: "string rejects nil", expr: `{{ string .missing }}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -81,26 +82,26 @@ func TestArithmeticTyped(t *testing.T) {
 		expr string
 		want any
 	}{
-		{"int add stays int", `{{ add 2 3 }}`, int64(5)},
-		{"mixed add promotes to float", `{{ add 2 2.5 }}`, 4.5},
-		{"int sub stays int", `{{ sub 5 3 }}`, int64(2)},
-		{"int mul stays int", `{{ mul 4 3 }}`, int64(12)},
-		{"int div truncates toward zero, positive", `{{ div 7 2 }}`, int64(3)},
-		{"int div truncates toward zero, negative", `{{ div -7 2 }}`, int64(-3)},
-		{"explicit float div keeps the fraction", `{{ div (float 7) 2 }}`, 3.5},
-		{"int mod is the integer remainder", `{{ mod 7 2 }}`, int64(1)},
-		{"negative int mod", `{{ mod -7 2 }}`, int64(-1)},
-		{"min of two ints", `{{ min 5 2 }}`, int64(2)},
-		{"max of two ints", `{{ max 5 2 }}`, int64(5)},
-		{"min mixed promotes to float", `{{ min 5 .half }}`, 0.5},
-		{"ceil of a float", `{{ ceil 2.1 }}`, int64(3)},
-		{"ceil of a negative float", `{{ ceil -2.9 }}`, int64(-2)},
-		{"floor of a float", `{{ floor 2.9 }}`, int64(2)},
-		{"floor of a negative float", `{{ floor -2.1 }}`, int64(-3)},
-		{"round ties away from zero, positive", `{{ round 2.5 }}`, int64(3)},
-		{"round ties away from zero, negative", `{{ round -2.5 }}`, int64(-3)},
-		{"ceil of an int passes through", `{{ ceil 5 }}`, int64(5)},
-		{"nested worker count, typed", `{{ max 2 (min .cpu_count 16) }}`, int64(8)},
+		{name: "int add stays int", expr: `{{ add 2 3 }}`, want: int64(5)},
+		{name: "mixed add promotes to float", expr: `{{ add 2 2.5 }}`, want: 4.5},
+		{name: "int sub stays int", expr: `{{ sub 5 3 }}`, want: int64(2)},
+		{name: "int mul stays int", expr: `{{ mul 4 3 }}`, want: int64(12)},
+		{name: "int div truncates toward zero, positive", expr: `{{ div 7 2 }}`, want: int64(3)},
+		{name: "int div truncates toward zero, negative", expr: `{{ div -7 2 }}`, want: int64(-3)},
+		{name: "explicit float div keeps the fraction", expr: `{{ div (float 7) 2 }}`, want: 3.5},
+		{name: "int mod is the integer remainder", expr: `{{ mod 7 2 }}`, want: int64(1)},
+		{name: "negative int mod", expr: `{{ mod -7 2 }}`, want: int64(-1)},
+		{name: "min of two ints", expr: `{{ min 5 2 }}`, want: int64(2)},
+		{name: "max of two ints", expr: `{{ max 5 2 }}`, want: int64(5)},
+		{name: "min mixed promotes to float", expr: `{{ min 5 .half }}`, want: 0.5},
+		{name: "ceil of a float", expr: `{{ ceil 2.1 }}`, want: int64(3)},
+		{name: "ceil of a negative float", expr: `{{ ceil -2.9 }}`, want: int64(-2)},
+		{name: "floor of a float", expr: `{{ floor 2.9 }}`, want: int64(2)},
+		{name: "floor of a negative float", expr: `{{ floor -2.1 }}`, want: int64(-3)},
+		{name: "round ties away from zero, positive", expr: `{{ round 2.5 }}`, want: int64(3)},
+		{name: "round ties away from zero, negative", expr: `{{ round -2.5 }}`, want: int64(-3)},
+		{name: "ceil of an int passes through", expr: `{{ ceil 5 }}`, want: int64(5)},
+		{name: "nested worker count, typed", expr: `{{ max 2 (min .cpu_count 16) }}`, want: int64(8)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -122,9 +123,9 @@ func TestArithmeticTextual(t *testing.T) {
 		expr string
 		want string
 	}{
-		{"int arithmetic in display text", "Workers: {{ add 2 3 }}", "Workers: 5"},
-		{"nested worker count, textual", "Workers: {{ max 2 (min .cpu_count 16) }}", "Workers: 8"},
-		{"float division in display text", "Ratio: {{ div (float 7) 2 }}", "Ratio: 3.5"},
+		{name: "int arithmetic in display text", expr: "Workers: {{ add 2 3 }}", want: "Workers: 5"},
+		{name: "nested worker count, textual", expr: "Workers: {{ max 2 (min .cpu_count 16) }}", want: "Workers: 8"},
+		{name: "float division in display text", expr: "Ratio: {{ div (float 7) 2 }}", want: "Ratio: 3.5"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,7 +143,7 @@ func TestArithmeticTextual(t *testing.T) {
 func TestArithmeticInConditions(t *testing.T) {
 	vars := map[string]interface{}{"cpu_count": int64(8)}
 	if !evalCondition(t, "eq (add 2 3) 5", vars) {
-		t.Error(`eq (add 2 3) 5" should be true`)
+		t.Error(`eq (add 2 3) 5 should be true`)
 	}
 	if !evalCondition(t, "ge (max 2 (min .cpu_count 16)) 4", vars) {
 		t.Error("nested worker-count condition should be true")
@@ -155,18 +156,18 @@ func TestArithmeticRejectsInvalidOperands(t *testing.T) {
 		name string
 		expr string
 	}{
-		{"implicit string arithmetic", `{{ add "2" 3 }}`},
-		{"div by zero, int", `{{ div 1 0 }}`},
-		{"div by zero, float", `{{ div 1.0 0 }}`},
-		{"mod by zero", `{{ mod 1 0 }}`},
-		{"mod rejects float operand", `{{ mod 1.5 2 }}`},
-		{"mod rejects float divisor", `{{ mod 1 2.5 }}`},
-		{"add overflows int64", `{{ add 9223372036854775807 1 }}`},
-		{"sub overflows int64", `{{ sub -9223372036854775808 1 }}`},
-		{"mul overflows int64", `{{ mul 9223372036854775807 2 }}`},
-		{"div overflows int64", `{{ div -9223372036854775808 -1 }}`},
-		{"ceil overflows int64", `{{ ceil 1e300 }}`},
-		{"round of a non-finite value", `{{ round (div (float 1) (float 0)) }}`},
+		{name: "implicit string arithmetic", expr: `{{ add "2" 3 }}`},
+		{name: "div by zero, int", expr: `{{ div 1 0 }}`},
+		{name: "div by zero, float", expr: `{{ div 1.0 0 }}`},
+		{name: "mod by zero", expr: `{{ mod 1 0 }}`},
+		{name: "mod rejects float operand", expr: `{{ mod 1.5 2 }}`},
+		{name: "mod rejects float divisor", expr: `{{ mod 1 2.5 }}`},
+		{name: "add overflows int64", expr: `{{ add 9223372036854775807 1 }}`},
+		{name: "sub overflows int64", expr: `{{ sub -9223372036854775808 1 }}`},
+		{name: "mul overflows int64", expr: `{{ mul 9223372036854775807 2 }}`},
+		{name: "div overflows int64", expr: `{{ div -9223372036854775808 -1 }}`},
+		{name: "ceil overflows int64", expr: `{{ ceil 1e300 }}`},
+		{name: "round of a non-finite value", expr: `{{ round (div (float 1) (float 0)) }}`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -180,14 +181,36 @@ func TestArithmeticRejectsInvalidOperands(t *testing.T) {
 
 func TestArithmeticErrorTypes(t *testing.T) {
 	_, err := Resolve(`{{ add 9223372036854775807 1 }}`, map[string]interface{}{})
-	var arithErr *ArithmeticError
-	if !errors.As(err, &arithErr) {
+	var arith_err *ArithmeticError
+	if !errors.As(err, &arith_err) {
 		t.Fatalf("Resolve: got %T %v, want *ArithmeticError", err, err)
 	}
 
 	_, err = Resolve(`{{ int "nope" }}`, map[string]interface{}{})
-	var convErr *ConversionError
-	if !errors.As(err, &convErr) {
+	var conv_err *ConversionError
+	if !errors.As(err, &conv_err) {
 		t.Fatalf("Resolve: got %T %v, want *ConversionError", err, err)
+	}
+}
+
+func TestNumericLimitsAcrossContexts(t *testing.T) {
+	vars := map[string]any{"inf": math.Inf(1), "nan": math.NaN()}
+	for _, expr := range []string{"mul 1e308 2", "add 1e308 1e308", "sub -1e308 1e308", "float .inf", "min .inf 1", "string .nan", "int 9223372036854775808.0", "ceil 9223372036854775808.0"} {
+		t.Run(expr, func(t *testing.T) {
+			text := "{{ " + expr + " }}"
+			if got, err := Resolve(text, vars); err == nil {
+				t.Errorf("Resolve(%q) = %v, want error", expr, got)
+			}
+			if got, err := Render(text, vars); err == nil {
+				t.Errorf("Render(%q) = %v, want error", expr, got)
+			}
+			cond, err := ParseCondition("eq (" + expr + ") 1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := cond.Eval(vars); err == nil {
+				t.Errorf("Eval(%q) = %v, want error", expr, got)
+			}
+		})
 	}
 }

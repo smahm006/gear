@@ -74,7 +74,7 @@ func intFunc(args ...any) (any, error) {
 		}
 		return truncateToInt64("int", op.f)
 	}
-	return nil, &ConversionError{To: "int", Value: v, Reason: fmt.Sprintf("unsupported source type %T", v)}
+	return nil, &ConversionError{To: "int", Value: v, Reason: fmt.Sprintf("unsupported or out-of-range value of type %T", v)}
 }
 
 // floatFunc converts v to float64 (D26): a float or integer converts
@@ -92,7 +92,7 @@ func floatFunc(args ...any) (any, error) {
 		if err != nil {
 			return nil, &ConversionError{To: "float", Value: v, Reason: "not a number"}
 		}
-		if math.IsNaN(f) || math.IsInf(f, 0) {
+		if !finite(f) {
 			return nil, &ConversionError{To: "float", Value: v, Reason: "not finite"}
 		}
 		return f, nil
@@ -100,7 +100,7 @@ func floatFunc(args ...any) (any, error) {
 	if op, ok := toOperand(v); ok {
 		return op.asFloat(), nil
 	}
-	return nil, &ConversionError{To: "float", Value: v, Reason: fmt.Sprintf("unsupported source type %T", v)}
+	return nil, &ConversionError{To: "float", Value: v, Reason: fmt.Sprintf("unsupported or out-of-range value of type %T", v)}
 }
 
 // boolFunc converts v to bool (D26): a bool passes through; a string must
@@ -124,7 +124,7 @@ func boolFunc(args ...any) (any, error) {
 			return nil, &ConversionError{To: "bool", Value: v, Reason: `must be exactly "true" or "false"`}
 		}
 	}
-	return nil, &ConversionError{To: "bool", Value: v, Reason: fmt.Sprintf("unsupported source type %T", v)}
+	return nil, &ConversionError{To: "bool", Value: v, Reason: fmt.Sprintf("unsupported or out-of-range value of type %T", v)}
 }
 
 // stringFunc converts v to its text form (D26): an integer, float or bool
@@ -146,7 +146,7 @@ func stringFunc(args ...any) (any, error) {
 		}
 		return strconv.FormatFloat(op.f, 'f', -1, 64), nil
 	}
-	return nil, &ConversionError{To: "string", Value: v, Reason: fmt.Sprintf("unsupported source type %T", v)}
+	return nil, &ConversionError{To: "string", Value: v, Reason: fmt.Sprintf("unsupported or out-of-range value of type %T", v)}
 }
 
 func oneArg(name string, args []any) (any, error) {
@@ -198,12 +198,14 @@ func toOperand(v any) (operand, bool) {
 	case uint64:
 		return uintOperand(n)
 	case float32:
-		return operand{f: float64(n)}, true
+		return toOperand(float64(n))
 	case float64:
-		return operand{f: n}, true
+		return operand{f: n}, finite(n)
 	}
 	return operand{}, false
 }
+
+func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
 func uintOperand(n uint64) (operand, bool) {
 	if n > math.MaxInt64 {
@@ -219,16 +221,13 @@ func numArg(op string, args []any, i int) (operand, error) {
 	v := args[i]
 	n, ok := toOperand(v)
 	if !ok {
-		return operand{}, &ArithmeticError{Op: op, Reason: fmt.Sprintf("argument %d has non-numeric type %T", i+1, v)}
+		return operand{}, &ArithmeticError{Op: op, Reason: fmt.Sprintf("argument %d must be a finite number in range, got %T", i+1, v)}
 	}
 	return n, nil
 }
 
-// arithFunc builds a two-argument numeric helper: integer operands stay
-// integer (through intOp, which may report overflow), any float operand
-// promotes both to float64 (through floatOp, applied directly since min,
-// max, add, sub and mul over float64 cannot themselves overflow or divide).
-func arithFunc(op string, intOp func(a, b int64) (int64, error), floatOp func(a, b float64) float64) Func {
+// arithFunc keeps integer arithmetic exact and checks float results after promotion.
+func arithFunc(op string, int_op func(a, b int64) (int64, error), float_op func(a, b float64) float64) Func {
 	return func(args ...any) (any, error) {
 		if len(args) != 2 {
 			return nil, &ArithmeticError{Op: op, Reason: fmt.Sprintf("requires two arguments, got %d", len(args))}
@@ -242,9 +241,13 @@ func arithFunc(op string, intOp func(a, b int64) (int64, error), floatOp func(a,
 			return nil, err
 		}
 		if a.isInt && b.isInt {
-			return intOp(a.i, b.i)
+			return int_op(a.i, b.i)
 		}
-		return floatOp(a.asFloat(), b.asFloat()), nil
+		result := float_op(a.asFloat(), b.asFloat())
+		if !finite(result) {
+			return nil, &ArithmeticError{Op: op, Reason: "result is not finite"}
+		}
+		return result, nil
 	}
 }
 
@@ -275,7 +278,7 @@ func divFunc(args ...any) (any, error) {
 		return nil, &ArithmeticError{Op: op, Reason: "division by zero"}
 	}
 	r := af / bf
-	if math.IsNaN(r) || math.IsInf(r, 0) {
+	if !finite(r) {
 		return nil, &ArithmeticError{Op: op, Reason: "result is not finite"}
 	}
 	return r, nil
@@ -335,19 +338,9 @@ func checkedMulInt(a, b int64) (int64, error) {
 	return product, nil
 }
 
-func minInt(a, b int64) (int64, error) {
-	if a < b {
-		return a, nil
-	}
-	return b, nil
-}
+func minInt(a, b int64) (int64, error) { return min(a, b), nil }
 
-func maxInt(a, b int64) (int64, error) {
-	if a > b {
-		return a, nil
-	}
-	return b, nil
-}
+func maxInt(a, b int64) (int64, error) { return max(a, b), nil }
 
 // roundingFunc builds ceil, floor and round: an integer argument passes
 // through already whole; a float argument applies fn (math.Round ties away
@@ -360,7 +353,7 @@ func roundingFunc(name string, fn func(float64) float64) Func {
 		}
 		op, ok := toOperand(v)
 		if !ok {
-			return nil, &ArithmeticError{Op: name, Reason: fmt.Sprintf("argument has non-numeric type %T", v)}
+			return nil, &ArithmeticError{Op: name, Reason: fmt.Sprintf("argument must be a finite number in range, got %T", v)}
 		}
 		if op.isInt {
 			return op.i, nil
@@ -373,11 +366,12 @@ func roundingFunc(name string, fn func(float64) float64) Func {
 // toward-zero truncation, or ceil/floor/round's own rounding) into int64,
 // rejecting non-finite input and magnitudes outside int64's range.
 func truncateToInt64(op string, f float64) (int64, error) {
-	if math.IsNaN(f) || math.IsInf(f, 0) {
+	if !finite(f) {
 		return 0, &ArithmeticError{Op: op, Reason: "result is not finite"}
 	}
+	// MaxInt64 rounds up to 2^63 as a float64. Use an exclusive upper bound.
 	truncated := math.Trunc(f)
-	if truncated < math.MinInt64 || truncated > math.MaxInt64 {
+	if truncated < math.MinInt64 || truncated >= 1<<63 {
 		return 0, &ArithmeticError{Op: op, Reason: "result overflows int64"}
 	}
 	return int64(truncated), nil
