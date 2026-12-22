@@ -34,7 +34,8 @@ type Target struct {
 	mu        sync.Mutex
 	conn      Transport
 	connected bool
-	admit     sync.Mutex
+	initGate  sync.Once
+	admit     chan struct{}
 }
 
 // For selects a transport without dialing, creating it on first use.
@@ -75,19 +76,15 @@ func (t *Target) Connect(ctx context.Context, sudo string) (*TaskConnection, err
 // once that attempt's query and action have finished - never while
 // retrying a delay or dispatching a handler.
 func (t *Target) Admit(ctx context.Context) (func(), error) {
-	acquired := make(chan struct{})
-	go func() {
-		t.admit.Lock()
-		close(acquired)
-	}()
+	t.initGate.Do(func() { t.admit = make(chan struct{}, 1) })
 	select {
-	case <-acquired:
-		return t.admit.Unlock, nil
+	case t.admit <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-t.admit
+			return nil, err
+		}
+		return func() { <-t.admit }, nil
 	case <-ctx.Done():
-		go func() {
-			<-acquired
-			t.admit.Unlock()
-		}()
 		return nil, ctx.Err()
 	}
 }

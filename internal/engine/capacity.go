@@ -18,6 +18,10 @@ func newCapacity(forks int) capacity {
 func (c capacity) acquire(ctx context.Context) error {
 	select {
 	case c <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			c.release()
+			return err
+		}
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

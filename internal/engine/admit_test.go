@@ -8,6 +8,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -106,41 +107,20 @@ func TestAdmitSerializesTwoHostsSharingOneLock(t *testing.T) {
 // is released before its retry sleeps, not held across the delay -
 // mirroring the fork-release guarantee the retry delay already has.
 func TestAdmitReleasedBeforeRetryDelay(t *testing.T) {
-	sem := newCapacity(1)
-	var lock sync.Mutex
-	admit := func(ctx context.Context, h *Host) (func(), error) {
-		lock.Lock()
-		return lock.Unlock, nil
-	}
-
-	slow := Task{Name: "t", Module: &alwaysFailsModule{}, Retries: 5, Delay: time.Hour, Admit: admit}
-
-	done := make(chan struct{})
-	go func() {
-		slow.run(context.Background(), Host{Name: "slow"}, false, sem)
-		close(done)
-	}()
-
-	// Give the first attempt time to fail and enter its delay.
-	deadline := time.Now().Add(2 * time.Second)
-	acquired := false
-	for time.Now().Before(deadline) {
-		if lock.TryLock() {
-			acquired = true
-			lock.Unlock()
-			break
+	synctest.Test(t, func(t *testing.T) {
+		var lock sync.Mutex
+		m := &alwaysFailsModule{}
+		slow := Task{Module: m, Retries: 1, Delay: time.Hour, Admit: func(context.Context, *Host) (func(), error) {
+			lock.Lock()
+			return lock.Unlock, nil
+		}}
+		go slow.run(t.Context(), Host{Name: "slow"}, false, newCapacity(1))
+		synctest.Wait()
+		if m.Calls() != 1 || !lock.TryLock() {
+			t.Fatalf("attempts = %d, want one attempt and a free target", m.Calls())
 		}
-		time.Sleep(time.Millisecond)
-	}
-	if !acquired {
-		t.Fatal("admission lock was never released - it must not be held across the retry delay")
-	}
-
-	select {
-	case <-done:
-		t.Fatal("slow.run returned early - it should still be asleep in its retry delay")
-	default:
-	}
+		lock.Unlock()
+	})
 }
 
 // TestAdmitErrorFailsTheAttemptWithoutRetry proves an Admit error (an
@@ -206,5 +186,36 @@ func TestAdmitCancellationWhileWaitingStopsTheAttempt(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("task.run did not return after ctx cancellation while waiting on Admit")
+	}
+}
+
+func TestTaskOrderProgressDuringAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := make(chan struct{})
+		task := Task{Module: &countingModule{}, Admit: func(ctx context.Context, h *Host) (func(), error) {
+			if h.Name != "free" {
+				<-gate
+			}
+			return func() {}, nil
+		}}
+		done := make(chan string, 3)
+		go Run(t.Context(), newHosts("waiting1", "waiting2", "free"), []Task{task}, Options{Forks: 2}, func(out TaskOutcome) { done <- out.Host })
+		synctest.Wait()
+		if len(done) != 1 {
+			t.Errorf("completed hosts = %d, want unrelated host to finish", len(done))
+		}
+		close(gate)
+	})
+}
+
+func TestTaskOrderSingleForkWithRetries(t *testing.T) {
+	var order string
+	task := Task{Module: &countingModule{}, Retries: 1, Prepare: func(ctx context.Context, h *Host) (bool, error) {
+		order += h.Name
+		return true, nil
+	}}
+	Run(t.Context(), newHosts("a", "b", "c"), []Task{task}, Options{Forks: 1}, func(TaskOutcome) {})
+	if order != "abc" {
+		t.Errorf("order = %q, want abc", order)
 	}
 }

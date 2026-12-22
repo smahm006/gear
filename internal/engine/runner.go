@@ -17,6 +17,9 @@ import (
 // Task is one item in a play's task list: a name for reporting and the
 // module instance that already carries its own parameters.
 type Task struct {
+	// In single-fork task order the next host may start when this one sleeps.
+	onDelay func()
+
 	Name   string
 	Role   string
 	Module Module
@@ -111,11 +114,8 @@ func (e *abortedError) Error() string { return "playbook aborted" }
 // hosts aborts the run. ctx cancellation stops dispatch of further tasks
 // and marks any host not yet finished as failed with ctx.Err().
 //
-// --forks 1 --execution-order task is the one configuration with no
-// concurrency at all: each task dispatches to hosts strictly in the order
-// hosts was given, so the same play against the same hosts produces a
-// byte-identical transcript every run. Every other combination of forks
-// and strategy makes no ordering promise.
+// With one fork in task order, first attempts start in inventory order.
+// A sleeping retry lets the next host proceed before the retry finishes.
 func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResult func(TaskOutcome)) map[string]error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -173,7 +173,7 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 // to the next task, so task N+1 never starts anywhere until task N has
 // finished everywhere it is still running.
 // failed is read here without Run's mutex and written under it by the
-// workers. That is safe only because runBounded joins every worker before
+// workers. That is safe only because each round joins every worker before
 // returning, so each task's writes happen-before the next task's reads.
 // ctx is checked between rounds, not just within one: an abort fired by
 // any host partway through a round must stop the next task entirely, even
@@ -193,55 +193,29 @@ func runTaskOrder(ctx context.Context, hosts []*Host, tasks []Task, failed map[s
 		if len(live) == 0 {
 			return
 		}
-		// A task with no retry configured never sleeps, so the ordered,
-		// fixed-size worker pool below is both sufficient and - at
-		// --forks 1 - the one configuration with a byte-identical
-		// transcript every run. A retrying task needs a goroutine per
-		// host instead: a fixed pool's worker stays blocked on one host
-		// for its entire retry delay, which would leave every other
-		// queued host waiting on a slot the semaphore itself has
-		// already freed (D35).
-		if t.Retries > 0 {
-			runUnordered(live, func(h *Host) { runOne(h, t) })
-		} else {
-			runBounded(live, forks, func(h *Host) { runOne(h, t) })
-		}
-	}
-}
-
-// runBounded runs fn for every host through a fixed pool of
-// min(forks, len(hosts)) workers pulling from one ordered queue - with
-// forks == 1 that pool is a single worker, so every host runs strictly in
-// the order hosts was given.
-func runBounded(hosts []*Host, forks int, fn func(*Host)) {
-	workers := min(forks, len(hosts))
-	queue := make(chan *Host)
-	var wg sync.WaitGroup
-	for range workers {
-		wg.Go(func() {
-			for h := range queue {
-				fn(h)
+		// Target waiters must not occupy workers needed by unrelated hosts.
+		// Capacity bounds the active attempts in either order.
+		var wg sync.WaitGroup
+		for _, h := range live {
+			if forks > 1 {
+				wg.Go(func() { runOne(h, t) })
+				continue
 			}
-		})
+			if t.Retries == 0 {
+				runOne(h, t)
+				continue
+			}
+			step := t
+			next := make(chan struct{})
+			step.onDelay = sync.OnceFunc(func() { close(next) })
+			wg.Go(func() {
+				defer step.onDelay()
+				runOne(h, step)
+			})
+			<-next
+		}
+		wg.Wait()
 	}
-	for _, h := range hosts {
-		queue <- h
-	}
-	close(queue)
-	wg.Wait()
-}
-
-// runUnordered runs fn for every host concurrently on its own goroutine,
-// with no ordering promise: concurrent admission is bounded entirely by
-// the capacity fn acquires internally (D35), not by the number of
-// goroutines started here, so a host waiting out a retry delay never
-// occupies a slot another eligible host could use instead.
-func runUnordered(hosts []*Host, fn func(*Host)) {
-	var wg sync.WaitGroup
-	for _, h := range hosts {
-		wg.Go(func() { fn(h) })
-	}
-	wg.Wait()
 }
 
 // runHostOrder runs each host through its full task list on its own
@@ -285,13 +259,12 @@ func (o TaskOutcome) Failed() bool {
 // intermediate attempt is ever reported to the caller.
 func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOutcome {
 	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save}
-	if err := ctx.Err(); err != nil {
-		out.Err = err
-		return out
-	}
-
-	attempts := 0
+	var attempts int
 	for {
+		if err := ctx.Err(); err != nil {
+			out.Err = err
+			return out
+		}
 		attempts++
 		release, err := t.admit(ctx, &h)
 		if err != nil {
@@ -311,6 +284,9 @@ func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOut
 		}
 		if out.Response == nil || out.Response.Type != exchange.Failed || attempts > t.Retries {
 			break
+		}
+		if t.onDelay != nil {
+			t.onDelay()
 		}
 		sleep(ctx, t.Delay)
 	}
