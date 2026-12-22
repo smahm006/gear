@@ -202,6 +202,41 @@ func TestResolveUndefinedNestedPath(t *testing.T) {
 	}
 }
 
+func TestResolveUnavailableSkippedFieldIsDistinctFromUndefined(t *testing.T) {
+	vars := map[string]interface{}{
+		"cpu": map[string]interface{}{"skipped": true, "skip_reason": "condition", "changed": false, "failed": false},
+	}
+	_, err := Resolve("{{ .cpu.out }}", vars)
+	if err == nil {
+		t.Fatal("Resolve(.cpu.out): expected an error, got none")
+	}
+	var unavailable *UnavailableSkippedFieldError
+	if !errors.As(err, &unavailable) {
+		t.Fatalf("Resolve(.cpu.out) on a skipped result: got %T %v, want *UnavailableSkippedFieldError", err, err)
+	}
+	if unavailable.Path != "cpu.out" {
+		t.Errorf("Path = %q, want %q", unavailable.Path, "cpu.out")
+	}
+
+	// A present field on the same skipped result resolves normally - only
+	// the missing ones are reinterpreted.
+	skipped, err := Resolve("{{ .cpu.skipped }}", vars)
+	if err != nil {
+		t.Fatalf("Resolve(.cpu.skipped): %v", err)
+	}
+	if skipped != true {
+		t.Errorf("Resolve(.cpu.skipped) = %v, want true", skipped)
+	}
+
+	// A missing field on an ordinary mapping with no skipped marker stays
+	// an ordinary UndefinedPathError.
+	var undefined *UndefinedPathError
+	_, err = Resolve("{{ .gear_facts.missing }}", map[string]interface{}{"gear_facts": map[string]interface{}{"os_type": "linux"}})
+	if !errors.As(err, &undefined) {
+		t.Fatalf("Resolve on an ordinary mapping: got %T %v, want *UndefinedPathError", err, err)
+	}
+}
+
 func TestResolveContextualLookupErrorOnNonMapping(t *testing.T) {
 	vars := map[string]interface{}{"hostname": "web01"}
 	_, err := Resolve("{{ .hostname.arch }}", vars)

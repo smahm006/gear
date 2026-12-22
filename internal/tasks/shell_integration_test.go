@@ -11,9 +11,9 @@ import (
 // shellModule builds a *modules.Shell for a test, failing the test
 // rather than returning an error - every expression here is a literal
 // known to parse.
-func shellModule(t *testing.T, cmd, save string) *modules.Shell {
+func shellModule(t *testing.T, cmd string) *modules.Shell {
 	t.Helper()
-	m, err := modules.NewShell(cmd, save, "", "")
+	m, err := modules.NewShell(cmd, "", "")
 	if err != nil {
 		t.Fatalf("NewShell: %v", err)
 	}
@@ -29,7 +29,7 @@ func TestShellSaveIsPerHostAndDoesNotLeak(t *testing.T) {
 	rs.Status.HostVariables["alpha"]["label"] = "alpha-value"
 	rs.Status.HostVariables["beta"]["label"] = "beta-value"
 
-	task := &Task{Name: "save per host", Module: shellModule(t, "echo {{ .label }}", "captured")}
+	task := &Task{Name: "save per host", Module: shellModule(t, "echo {{ .label }}"), Save: "captured"}
 	if err := task.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Task.Run: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestShellRunsUnderBothStrategies(t *testing.T) {
 			rs := newTestRunState(t, sink, "alpha", "beta")
 			rs.Status.PlayExecutionOrder = strategy
 
-			task := &Task{Name: "run under " + strategy.String(), Module: shellModule(t, "exit 7", "")}
+			task := &Task{Name: "run under " + strategy.String(), Module: shellModule(t, "exit 7")}
 			if err := task.Run(t.Context(), rs); err == nil {
 				t.Fatal("expected Task.Run to report both hosts failed (rc=7, default failed_when)")
 			}

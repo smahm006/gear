@@ -41,4 +41,9 @@ func (r Request) String() string {
 type TaskRequest struct {
 	Type    Request
 	Changes []string
+	// Observed carries whatever module-specific data Query already
+	// gathered so a matched
+	// result or a check-mode preview can publish it without an extra
+	// remote call. Nil when Query found nothing worth publishing.
+	Observed map[string]interface{}
 }

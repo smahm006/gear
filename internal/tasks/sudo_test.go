@@ -40,7 +40,7 @@ func TestShellSudoOnCachedTransport(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 	rs := newTestRunState(t, &collectSink{}, "localhost")
-	m, err := modules.NewShell("printf plain", "result", "", "")
+	m, err := modules.NewShell("printf plain", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestShellSudoOnCachedTransport(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			rs.ParsedFlags.Sudo, rs.Status.PlaySudo = tc.cli, tc.play
-			task := &Task{Name: tc.name, Module: m, With: &modules.With{Sudo: tc.task}}
+			task := &Task{Name: tc.name, Module: m, With: &modules.With{Sudo: tc.task}, Save: "result"}
 			if err := task.Run(t.Context(), rs); err != nil {
 				t.Fatal(err)
 			}

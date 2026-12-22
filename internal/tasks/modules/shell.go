@@ -25,13 +25,12 @@ const (
 	defaultChangedWhen = "true"
 )
 
-// Shell runs a command unconditionally - it has no state to query,
-// so Query always answers Execute. failed_when and changed_when are
-// whitelisted conditions (M0-06) evaluated against rc and out; save
-// writes the result into that host's own variable map under save's name.
+// Shell runs a command unconditionally - it has no state to query, so
+// Query always answers Execute. failed_when and changed_when are
+// whitelisted conditions (M0-06) evaluated against rc and out; save is a
+// task-level keyword (D1), not shell's own.
 type Shell struct {
 	Cmd         string `yaml:"cmd"`
-	Save        string `yaml:"save"`
 	FailedWhen  string `yaml:"failed_when"`
 	ChangedWhen string `yaml:"changed_when"`
 
@@ -43,7 +42,7 @@ type Shell struct {
 // and whitelist-validated up front (D12), so a malformed condition fails
 // at load time rather than on whichever host happens to run it first. An
 // empty failedWhen or changedWhen falls back to the shell defaults.
-func NewShell(cmd, save, failedWhen, changedWhen string) (*Shell, error) {
+func NewShell(cmd, failedWhen, changedWhen string) (*Shell, error) {
 	if cmd == "" {
 		return nil, &MissingCmdError{}
 	}
@@ -60,7 +59,6 @@ func NewShell(cmd, save, failedWhen, changedWhen string) (*Shell, error) {
 
 	return &Shell{
 		Cmd:         cmd,
-		Save:        save,
 		FailedWhen:  failedWhen,
 		ChangedWhen: changedWhen,
 		failedWhen:  failedCond,
@@ -74,7 +72,7 @@ func (s *Shell) UnmarshalYAML(value *yamlx.Node) error {
 	if err := yamlx.Decode(value, &fields); err != nil {
 		return err
 	}
-	shell, err := NewShell(fields.Cmd, fields.Save, fields.FailedWhen, fields.ChangedWhen)
+	shell, err := NewShell(fields.Cmd, fields.FailedWhen, fields.ChangedWhen)
 	if err != nil {
 		return err
 	}
@@ -136,10 +134,10 @@ func (s *Shell) Execute(ctx context.Context, conn connection.Connection, req *ex
 		}
 	}
 
-	if s.Save != "" {
-		resp.Save = map[string]interface{}{
-			s.Save: map[string]interface{}{"rc": resp.CommandResult.RC, "out": resp.CommandResult.Out},
-		}
+	resp.Fields = map[string]interface{}{
+		"rc":  resp.CommandResult.RC,
+		"out": resp.CommandResult.Out,
+		"err": resp.CommandResult.Err,
 	}
 	return resp, nil
 }

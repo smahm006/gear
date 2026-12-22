@@ -62,8 +62,8 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	var mu sync.Mutex
 	var lastFailure string
 	failed := engine.Run(ctx, hosts, steps, opts, func(out engine.TaskOutcome) {
-		if out.Response != nil {
-			rs.Save(out.Host, out.Response.Save)
+		if out.Save != "" && out.Result != nil {
+			rs.Save(out.Host, map[string]interface{}{out.Save: out.Result})
 		}
 		if out.Failed() {
 			mu.Lock()
@@ -116,7 +116,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 				banner()
 				return t.prepare(ctx, rs, h, targets[h.Name], item, sudo)
 			}
-			steps = append(steps, engine.Task{Name: t.Name, Role: role, Module: module, Prepare: prepare})
+			steps = append(steps, engine.Task{Name: t.Name, Role: role, Module: module, Save: t.Save, Prepare: prepare})
 		}
 	}
 	return steps, nil

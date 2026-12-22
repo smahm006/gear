@@ -4,6 +4,11 @@
 
 package exchange
 
+import (
+	"fmt"
+	"strings"
+)
+
 type Response int32
 
 const (
@@ -16,6 +21,19 @@ const (
 	Failed
 )
 
+// SkipReason names why a task produced no result from its module (D38).
+// Reserved as a result field name alongside the other envelope keys.
+type SkipReason string
+
+const (
+	// SkipCondition reports with.condition evaluating false - the task
+	// never queried or connected.
+	SkipCondition SkipReason = "condition"
+	// SkipCheckMode reports --check suppressing a write that Query found
+	// necessary - the response names what would have happened.
+	SkipCheckMode SkipReason = "check_mode"
+)
+
 type CommandResult struct {
 	Cmd string
 	Out string
@@ -24,23 +42,113 @@ type CommandResult struct {
 }
 
 type TaskResponse struct {
-	Type          Response
-	Changes       []string
-	Message       string
+	Type    Response
+	Changes []string
+	Message string
+	// CommandResult is set only by a module that actually ran one command
+	// end to end (shell). Nil otherwise, including for a module that ran
+	// several internal commands - inventing one from those would
+	// misrepresent which command, if any, defines this result.
 	CommandResult *CommandResult
 	Error         error
-	// Save holds variables a module wants written into the host's own
-	// variable map once this response is delivered - e.g. shell's save:
-	// foo, keyed "foo" to a nested map of "rc" and "out". Nil for a
-	// module with nothing to save.
-	Save map[string]interface{}
+	// SkipReason explains a Skipped response (D38); empty for every other
+	// Type.
+	SkipReason SkipReason
+	// CheckMode reports whether this response was produced under --check.
+	CheckMode bool
+	// Fields holds the module's own typed data for this response - shell's
+	// rc/out/err - published at the same
+	// level as the common result fields once saved. Nil for a module with
+	// nothing of its own to report.
+	Fields map[string]interface{}
 }
 
-// NewTaskResponse returns a response whose command result defaults to a
-// nonzero exit code, so a module that forgets to fill one in reads as a
-// failure rather than a silent success.
+// NewTaskResponse returns a zero-value response. Callers that run a
+// command and want a safe default on an early return - today, only
+// shell - build their own CommandResult explicitly; this constructor
+// never invents one, so a module with no command to report never
+// publishes a placeholder exit code.
 func NewTaskResponse() *TaskResponse {
-	return &TaskResponse{
-		CommandResult: &CommandResult{RC: 1},
+	return &TaskResponse{}
+}
+
+// Result is the per-host, per-task value D1 binds before any dependent
+// task runs - common envelope fields alongside whichever module fields
+// this response carried. A type alias, not a defined type, so it passes
+// through merge.Copy's map[string]any case unchanged.
+type Result = map[string]interface{}
+
+// reservedResultFields names the common envelope keys (D1) a module must
+// never reuse for its own field.
+var reservedResultFields = map[string]bool{
+	"changed":     true,
+	"failed":      true,
+	"skipped":     true,
+	"changes":     true,
+	"msg":         true,
+	"attempts":    true,
+	"results":     true,
+	"skip_reason": true,
+	"check_mode":  true,
+}
+
+// ReservedFieldError reports a module publishing a field name reserved
+// for the common result envelope or gear's own runtime namespace - a
+// module bug, not a user error.
+type ReservedFieldError struct {
+	Field string
+}
+
+func (e *ReservedFieldError) Error() string {
+	return fmt.Sprintf("module field %q collides with a reserved result field", e.Field)
+}
+
+// changedVerdict reports whether t is one of the verdicts that actually
+// wrote something.
+func changedVerdict(t Response) bool {
+	switch t {
+	case Created, Modified, Removed, Executed:
+		return true
+	default:
+		return false
 	}
+}
+
+// BuildResult assembles the saved value for one task's response: the
+// common D1 fields, never fabricated beyond what req and resp actually
+// observed, plus resp.Fields at the same level. req is nil for a task
+// skipped before Query ever ran (a false condition); it is set for every
+// other response, including a check-mode preview, so a Skipped response
+// with req.Type naming a would-be write reports the predicted change
+// without claiming the write happened.
+func BuildResult(req *TaskRequest, resp *TaskResponse) (Result, error) {
+	changed := changedVerdict(resp.Type)
+	if resp.Type == Skipped && req != nil && req.Type != IsMatched {
+		changed = true
+	}
+
+	result := Result{
+		"changed": changed,
+		"failed":  resp.Type == Failed,
+		"skipped": resp.Type == Skipped,
+	}
+	if len(resp.Changes) > 0 {
+		result["changes"] = resp.Changes
+	}
+	if resp.Message != "" {
+		result["msg"] = resp.Message
+	}
+	if resp.SkipReason != "" {
+		result["skip_reason"] = string(resp.SkipReason)
+	}
+	if resp.CheckMode {
+		result["check_mode"] = true
+	}
+	for field, value := range resp.Fields {
+		if reservedResultFields[field] || strings.HasPrefix(field, "gear_") {
+			return nil, &ReservedFieldError{Field: field}
+		}
+		result[field] = value
+	}
+	return result, nil
 }

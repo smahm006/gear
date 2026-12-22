@@ -37,16 +37,17 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome, checkMode bool)
 		bus.Publish(events.TaskFailed{Role: outcome.Role, Host: outcome.Host, Task: outcome.Task, Message: "module returned no response"})
 		return
 	}
+	cmd, stdout, stderr, rc := commandFields(resp)
 	if resp.Type == exchange.Failed {
 		bus.Publish(events.TaskFailed{
 			Role:    outcome.Role,
 			Host:    outcome.Host,
 			Task:    outcome.Task,
 			Message: failureMessage(resp),
-			Command: resp.CommandResult.Cmd,
-			Stdout:  resp.CommandResult.Out,
-			Stderr:  resp.CommandResult.Err,
-			RC:      resp.CommandResult.RC,
+			Command: cmd,
+			Stdout:  stdout,
+			Stderr:  stderr,
+			RC:      rc,
 		})
 		return
 	}
@@ -56,11 +57,21 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome, checkMode bool)
 		Task:    outcome.Task,
 		Verdict: verdictFromResponse(resp.Type),
 		Changes: resp.Changes,
-		Command: resp.CommandResult.Cmd,
-		Stdout:  resp.CommandResult.Out,
-		Stderr:  resp.CommandResult.Err,
-		RC:      resp.CommandResult.RC,
+		Command: cmd,
+		Stdout:  stdout,
+		Stderr:  stderr,
+		RC:      rc,
 	})
+}
+
+// commandFields reads resp.CommandResult defensively - nil for a module
+// that never ran a single command end to end (a condition skip),
+// so the event it publishes never claims an invented exit code.
+func commandFields(resp *exchange.TaskResponse) (cmd, stdout, stderr string, rc int) {
+	if resp.CommandResult == nil {
+		return "", "", "", 0
+	}
+	return resp.CommandResult.Cmd, resp.CommandResult.Out, resp.CommandResult.Err, resp.CommandResult.RC
 }
 
 func failureMessage(resp *exchange.TaskResponse) string {

@@ -85,7 +85,7 @@ func ignoredFailure(resp *exchange.TaskResponse, err error) *exchange.TaskRespon
 	if resp != nil {
 		out.Changes = resp.Changes
 		out.CommandResult = resp.CommandResult
-		out.Save = resp.Save
+		out.Fields = resp.Fields
 	}
 	return out
 }

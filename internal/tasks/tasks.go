@@ -61,6 +61,10 @@ type Task struct {
 	Module engine.Module
 	With   *modules.With `yaml:"with"`
 	And    *modules.And  `yaml:"and"`
+	// Save is D1's task-level save keyword - the host variable name this
+	// task's result is bound under once it finalises. A module never owns
+	// this itself.
+	Save string `yaml:"save"`
 	// condition is with.condition, parsed and whitelist-validated once at
 	// load time (D12) rather than reparsed for every host on every run.
 	condition *templar.Condition
@@ -75,7 +79,7 @@ func splitTaskNode(value *yamlx.Node) (task, module *yamlx.Node) {
 	for i := 0; i+1 < len(value.Content); i += 2 {
 		key, val := value.Content[i], value.Content[i+1]
 		switch key.Value {
-		case "name", "with", "and":
+		case "name", "with", "and", "save":
 			task.Content = append(task.Content, key, val)
 		default:
 			module.Content = append(module.Content, key, val)
@@ -99,6 +103,7 @@ func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
 		Name string        `yaml:"name"`
 		With *modules.With `yaml:"with"`
 		And  *modules.And  `yaml:"and"`
+		Save string        `yaml:"save"`
 	}
 	if err := yamlx.Decode(taskNode, &fields); err != nil {
 		return err
@@ -106,6 +111,7 @@ func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
 	t.Name = fields.Name
 	t.With = fields.With
 	t.And = fields.And
+	t.Save = fields.Save
 	if t.With != nil && t.With.Condition != "" {
 		condition, err := templar.ParseCondition(t.With.Condition)
 		if err != nil {

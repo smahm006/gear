@@ -1,0 +1,145 @@
+// Tests for D1/D38's saved-result contract: the task-level save keyword,
+// skip_reason/check_mode metadata, stale-save replacement and the
+// unavailable-output diagnostic for a skipped producer's missing fields.
+
+package tasks
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/smahm006/gear/internal/connection"
+	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/templar"
+)
+
+// fieldsModule reports a fixed verdict and fields, letting a test control
+// exactly what one run's save should contain.
+type fieldsModule struct {
+	verdict exchange.Request
+	resp    exchange.Response
+	fields  map[string]interface{}
+}
+
+func (m fieldsModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: m.verdict}, nil
+}
+func (m fieldsModule) act() (*exchange.TaskResponse, error) {
+	resp := exchange.NewTaskResponse()
+	resp.Type = m.resp
+	resp.Fields = m.fields
+	return resp, nil
+}
+func (m fieldsModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
+func (m fieldsModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
+func (m fieldsModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
+func (m fieldsModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
+
+func TestConditionSkipSavesSkipReasonAndUnavailableOutput(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "localhost")
+
+	condition, err := templar.ParseCondition("false")
+	if err != nil {
+		t.Fatalf("ParseCondition: %v", err)
+	}
+	task := &Task{Name: "never runs", Module: &recordingModule{}, condition: condition, Save: "cpu"}
+	if err := task.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Task.Run: %v", err)
+	}
+
+	saved, ok := rs.Status.HostVariables["localhost"]["cpu"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("cpu = %#v, want a saved map", rs.Status.HostVariables["localhost"]["cpu"])
+	}
+	if saved["skipped"] != true || saved["skip_reason"] != "condition" {
+		t.Fatalf("skipped/skip_reason = %v/%v, want true/condition", saved["skipped"], saved["skip_reason"])
+	}
+	if saved["changed"] != false || saved["failed"] != false {
+		t.Fatalf("changed/failed = %v/%v, want false/false", saved["changed"], saved["failed"])
+	}
+	if _, present := saved["out"]; present {
+		t.Fatalf("saved[out] = %v, want absent - the producing task never ran", saved["out"])
+	}
+
+	_, err = templar.Resolve("{{ .cpu.out }}", rs.Status.HostVariables["localhost"])
+	var unavailable *templar.UnavailableSkippedFieldError
+	if !errors.As(err, &unavailable) {
+		t.Fatalf("Resolve(.cpu.out) = %v, want *templar.UnavailableSkippedFieldError", err)
+	}
+}
+
+func TestCheckModeSaveReportsSkipReasonAndPredictedChange(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "localhost")
+	rs.ParsedFlags.CheckMode = true
+
+	task := &Task{
+		Name:   "preview",
+		Module: fieldsModule{verdict: exchange.NeedsModification},
+		Save:   "preview",
+	}
+	if err := task.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Task.Run: %v", err)
+	}
+
+	saved, ok := rs.Status.HostVariables["localhost"]["preview"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("preview = %#v, want a saved map", rs.Status.HostVariables["localhost"]["preview"])
+	}
+	if saved["skipped"] != true || saved["skip_reason"] != "check_mode" {
+		t.Fatalf("skipped/skip_reason = %v/%v, want true/check_mode", saved["skipped"], saved["skip_reason"])
+	}
+	if saved["check_mode"] != true {
+		t.Fatalf("check_mode = %v, want true", saved["check_mode"])
+	}
+	if saved["changed"] != true {
+		t.Fatalf("changed = %v, want true - check mode found a difference it would have fixed", saved["changed"])
+	}
+}
+
+func TestSaveReplacesStalePriorValueWholesale(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "localhost")
+
+	first := &Task{
+		Name:   "first",
+		Module: fieldsModule{verdict: exchange.Execute, resp: exchange.Executed, fields: map[string]interface{}{"a": 1, "b": 2}},
+		Save:   "result",
+	}
+	if err := first.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Task.Run (first): %v", err)
+	}
+
+	second := &Task{
+		Name:   "second",
+		Module: fieldsModule{verdict: exchange.Execute, resp: exchange.Executed, fields: map[string]interface{}{"c": 3}},
+		Save:   "result",
+	}
+	if err := second.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Task.Run (second): %v", err)
+	}
+
+	saved, ok := rs.Status.HostVariables["localhost"]["result"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("result = %#v, want a saved map", rs.Status.HostVariables["localhost"]["result"])
+	}
+	if saved["c"] != 3 {
+		t.Fatalf("result[c] = %v, want 3", saved["c"])
+	}
+	if _, present := saved["a"]; present {
+		t.Fatalf("result[a] = %v, want absent - the second save must replace the first wholesale", saved["a"])
+	}
+	if _, present := saved["b"]; present {
+		t.Fatalf("result[b] = %v, want absent - the second save must replace the first wholesale", saved["b"])
+	}
+}

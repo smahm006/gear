@@ -40,7 +40,7 @@ func RunTask(ctx context.Context, conn connection.Connection, m Module, vars map
 		return nil, nil, err
 	}
 	if checkMode {
-		return req, checkResponse(req), nil
+		return req, checkResponse(req, true), nil
 	}
 	resp, err := dispatch(ctx, conn, m, req, vars)
 	return req, resp, err
@@ -48,15 +48,23 @@ func RunTask(ctx context.Context, conn connection.Connection, m Module, vars map
 
 // checkResponse reports what Query found without calling any write
 // method - Validated when nothing differs, Skipped (naming what would
-// happen) for every other verdict.
-func checkResponse(req *exchange.TaskRequest) *exchange.TaskResponse {
+// happen) for every other verdict. checkMode is true only when the whole
+// run is under --check; dispatch's own IsMatched shortcut reuses this
+// for an ordinary matched result, where there is nothing to do but no
+// preview is involved either.
+func checkResponse(req *exchange.TaskRequest, checkMode bool) *exchange.TaskResponse {
 	resp := exchange.NewTaskResponse()
 	resp.Changes = req.Changes
+	resp.Fields = req.Observed
+	resp.CheckMode = checkMode
 	if req.Type == exchange.IsMatched {
 		resp.Type = exchange.Validated
 		return resp
 	}
 	resp.Type = exchange.Skipped
+	if checkMode {
+		resp.SkipReason = exchange.SkipCheckMode
+	}
 	return resp
 }
 
@@ -65,7 +73,7 @@ func checkResponse(req *exchange.TaskRequest) *exchange.TaskResponse {
 func dispatch(ctx context.Context, conn connection.Connection, m Module, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	switch req.Type {
 	case exchange.IsMatched:
-		return checkResponse(req), nil
+		return checkResponse(req, false), nil
 	case exchange.NeedsCreation:
 		return m.Create(ctx, conn, req, vars)
 	case exchange.NeedsModification:

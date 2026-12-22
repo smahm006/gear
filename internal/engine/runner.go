@@ -19,6 +19,10 @@ type Task struct {
 	Name   string
 	Role   string
 	Module Module
+	// Save is this task's save: name (D1), opaque to the engine - it is
+	// copied onto every TaskOutcome purely for the caller to key its own
+	// variable write, same as Role.
+	Save string
 	// Prepare binds task-local variables and a connection under the forks cap.
 	// It receives a copy of the host. Returning false skips the query.
 	Prepare func(context.Context, *Host) (bool, error)
@@ -39,9 +43,13 @@ type TaskOutcome struct {
 	Host     string
 	Task     string
 	Role     string
+	Save     string
 	Request  *exchange.TaskRequest
 	Response *exchange.TaskResponse
-	Err      error
+	// Result is the D1 envelope built from Request and Response - nil
+	// when Err is set, since there is nothing to bind on a Go error.
+	Result exchange.Result
+	Err    error
 }
 
 // Options configures one play's run.
@@ -186,7 +194,7 @@ func (o TaskOutcome) Failed() bool {
 }
 
 func (t Task) run(ctx context.Context, h Host, check bool) TaskOutcome {
-	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role}
+	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save}
 	if err := ctx.Err(); err != nil {
 		out.Err = err
 		return out
@@ -200,9 +208,14 @@ func (t Task) run(ctx context.Context, h Host, check bool) TaskOutcome {
 		if !ready {
 			out.Response = exchange.NewTaskResponse()
 			out.Response.Type = exchange.Skipped
+			out.Response.SkipReason = exchange.SkipCondition
+			out.Result, out.Err = exchange.BuildResult(nil, out.Response)
 			return out
 		}
 	}
 	out.Request, out.Response, out.Err = RunTask(ctx, h.Conn, t.Module, h.Vars, check)
+	if out.Err == nil && out.Response != nil {
+		out.Result, out.Err = exchange.BuildResult(out.Request, out.Response)
+	}
 	return out
 }

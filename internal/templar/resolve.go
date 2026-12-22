@@ -17,6 +17,19 @@ func (e *UndefinedPathError) Error() string {
 	return fmt.Sprintf("undefined variable %q", e.Path)
 }
 
+// UnavailableSkippedFieldError reports a dotted reference into a saved
+// task result whose producing task was skipped (D38) - the field was
+// never produced at all, rather than merely absent from an ordinary
+// mapping, and the diagnostic says so regardless of why the task was
+// skipped (a false condition, check mode, ...).
+type UnavailableSkippedFieldError struct {
+	Path string
+}
+
+func (e *UnavailableSkippedFieldError) Error() string {
+	return fmt.Sprintf("%s is unavailable because the producing task was skipped", e.Path)
+}
+
 // Resolve evaluates text as a typed parameter (D26). When text is exactly
 // one template action with no surrounding text, the result keeps its
 // native type - a bool, number, string, list or mapping, including nested
@@ -170,7 +183,11 @@ func lookupField(current any, path []string) (any, error) {
 		}
 		v, ok := m[seg]
 		if !ok {
-			return nil, &UndefinedPathError{Path: strings.Join(path[:i+1], ".")}
+			joined := strings.Join(path[:i+1], ".")
+			if skipped, _ := m["skipped"].(bool); skipped {
+				return nil, &UnavailableSkippedFieldError{Path: joined}
+			}
+			return nil, &UndefinedPathError{Path: joined}
 		}
 		current = v
 	}
