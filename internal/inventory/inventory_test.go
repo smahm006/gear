@@ -184,6 +184,61 @@ servers:
 	}
 }
 
+func TestGearSudoAcceptsUsernameAndFalse(t *testing.T) {
+	yaml := `
+servers:
+  hosts:
+    deploy-user:
+      vars:
+        gear_sudo: deploy
+    disabled:
+      vars:
+        gear_sudo: false
+    unset:
+      hosts: unset
+`
+	inv := NewInventory()
+	if err := inv.Load(writeInventory(t, yaml)); err != nil {
+		t.Fatalf("Inventory.Load: %v", err)
+	}
+	host, _ := inv.LookupHost("deploy-user")
+	if got, _ := host.Var("gear_sudo"); got != "deploy" {
+		t.Errorf("gear_sudo = %v, want deploy", got)
+	}
+	disabled, _ := inv.LookupHost("disabled")
+	if got, _ := disabled.Var("gear_sudo"); got != false {
+		t.Errorf("gear_sudo = %v, want false", got)
+	}
+}
+
+func TestGearSudoRejectsTrue(t *testing.T) {
+	yaml := `
+servers:
+  hosts:
+    10.0.0.1:
+      vars:
+        gear_sudo: true
+`
+	inv := NewInventory()
+	if err := inv.Load(writeInventory(t, yaml)); err == nil {
+		t.Fatal("expected an error: gear_sudo: true has no user to escalate to")
+	}
+}
+
+func TestGearSudoRejectsMalformedValue(t *testing.T) {
+	yaml := `
+servers:
+  hosts:
+    10.0.0.1:
+      vars:
+        gear_sudo: 5
+`
+	inv := NewInventory()
+	if err := inv.Load(writeInventory(t, yaml)); err == nil {
+		t.Fatal("expected an error: gear_sudo must be a username or false")
+	}
+}
+
 func TestVarUnsetIsNotNilString(t *testing.T) {
 	h := NewHost("10.0.0.1")
 	if _, ok := h.Var("gear_ssh_user"); ok {

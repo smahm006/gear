@@ -68,7 +68,10 @@ func (i *Inventory) Load(path string) error {
 	// separately below, with a documented precedence rather than map-order luck.
 	inheritEnvironment(i.Groups)
 	i.Warnings = i.resolveInventoryVariables()
-	return validateTransport(path, i)
+	if err := validateTransport(path, i); err != nil {
+		return err
+	}
+	return validateGearSudo(path, i)
 }
 
 func (i *Inventory) parseGroup(path, name string, raw any, parent *Group) (*Group, error) {

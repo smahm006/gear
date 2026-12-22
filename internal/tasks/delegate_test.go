@@ -113,7 +113,7 @@ func TestPrepareScopesGearDelegateHostToOneOperation(t *testing.T) {
 	h := &engine.Host{Name: "origin"}
 
 	delegated := &Task{With: &modules.With{DelegateTo: "worker"}}
-	ready, err := delegated.prepare(context.Background(), rs, h, own, nil, "")
+	ready, err := delegated.prepare(context.Background(), rs, h, own, nil)
 	if err != nil || !ready {
 		t.Fatalf("prepare: ready=%v err=%v", ready, err)
 	}
@@ -125,7 +125,7 @@ func TestPrepareScopesGearDelegateHostToOneOperation(t *testing.T) {
 	// the previous operation's binding - the normal connection and vars
 	// are restored (D10).
 	plain := &Task{}
-	ready, err = plain.prepare(context.Background(), rs, h, own, nil, "")
+	ready, err = plain.prepare(context.Background(), rs, h, own, nil)
 	if err != nil || !ready {
 		t.Fatalf("prepare: ready=%v err=%v", ready, err)
 	}

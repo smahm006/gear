@@ -11,6 +11,7 @@ import (
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/merge"
+	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
 // RunStatus holds the hosts and variables of one play.
@@ -24,9 +25,9 @@ type RunStatus struct {
 	// vars_files, with no per-host component - used for play-scoped
 	// templating that is not run against a particular host.
 	PlayVariables map[string]interface{}
-	// PlaySudo is the current play's sudo: value, the middle tier of the
-	// CLI/play/task sudo precedence (D27).
-	PlaySudo string
+	// PlaySudo is the current play's sudo: value, one tier of the
+	// CLI/inventory/play/task sudo precedence (D11).
+	PlaySudo modules.SudoSetting
 	// PlayExecutionOrder is the current play's task|host selection, already
 	// resolved against the CLI override and defaulted (D32-D33).
 	PlayExecutionOrder engine.Strategy

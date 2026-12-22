@@ -1,0 +1,29 @@
+- name: sudo
+  groups: [targets]
+  pre:
+    - !shell
+      name: default
+      cmd: whoami
+      report:
+        changed: false
+    - !shell
+      name: disabled
+      cmd: whoami
+      with:
+        sudo: false
+      report:
+        changed: false
+    - !shell
+      name: restored
+      cmd: whoami
+      report:
+        changed: false
+    - !shell
+      name: marker
+      cmd: 'touch -- "$MARKER"'
+  post:
+    - !shell
+      name: owner
+      cmd: 'stat -c %U -- "$MARKER"'
+      report:
+        changed: false

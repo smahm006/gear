@@ -223,10 +223,10 @@ func TestRunTaskSudoResolvesIntoVars(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
 	rs.ParsedFlags.Sudo = "alice"
-	rs.Status.PlaySudo = "bob"
+	rs.Status.PlaySudo = modules.SudoUser("bob")
 
 	recorder := &recordingModule{}
-	task := &Task{Name: "whoami", Module: recorder, With: &modules.With{Sudo: "carol"}}
+	task := &Task{Name: "whoami", Module: recorder, With: &modules.With{Sudo: modules.SudoUser("carol")}}
 	if err := task.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Task.Run: %v", err)
 	}

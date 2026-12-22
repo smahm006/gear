@@ -15,6 +15,7 @@ import (
 	"github.com/smahm006/gear/internal/playbook/state"
 	"github.com/smahm006/gear/internal/roles"
 	"github.com/smahm006/gear/internal/tasks"
+	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -34,8 +35,9 @@ type Play struct {
 	// VarsFiles is an ordered list of explicit, untemplated paths relative
 	// to the playbook, later files overriding earlier ones (D17).
 	VarsFiles []string `yaml:"vars_files"`
-	// Sudo is the play tier of the CLI/play/task sudo precedence (D27).
-	Sudo string `yaml:"sudo"`
+	// Sudo is the play tier of the CLI/inventory/play/task sudo
+	// precedence (D11).
+	Sudo modules.SudoSetting `yaml:"sudo"`
 	// A node distinguishes an omitted order from explicit null or empty input.
 	ExecutionOrder yamlx.Node  `yaml:"execution_order"`
 	PreTasks       tasks.Tasks `yaml:"pre"`

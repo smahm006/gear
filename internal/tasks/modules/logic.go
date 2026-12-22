@@ -18,10 +18,12 @@ import (
 // the handler bookkeeping fields. subscribe/notify are validated in
 // package tasks, since handlers are deferred (D11).
 type With struct {
-	Condition string     `yaml:"condition"`
-	Sudo      string     `yaml:"sudo"`
-	Items     *ItemsSpec `yaml:"items"`
-	Tags      []string   `yaml:"tags"`
+	Condition string `yaml:"condition"`
+	// Sudo is with.sudo (D11): omitted inherits the next precedence tier,
+	// false cancels inherited escalation and a username requests it.
+	Sudo  SudoSetting `yaml:"sudo"`
+	Items *ItemsSpec  `yaml:"items"`
+	Tags  []string    `yaml:"tags"`
 	// DelegateTo is delegate_to (D10): a literal or per-host templated
 	// inventory host name this task's connection, including localhost
 	// and local transport aliases, runs against instead of the task's

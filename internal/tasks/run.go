@@ -112,14 +112,13 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 		})
 		module := decorateModule(t.Module, t.Report)
 		retries, delay, onFailure := retryPolicy(t.And)
-		sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With)
 		for _, item := range items {
 			prepare := func(ctx context.Context, h *engine.Host) (bool, error) {
 				banner()
-				return t.prepare(ctx, rs, h, targets[h.Name], item, sudo)
+				return t.prepare(ctx, rs, h, targets[h.Name], item)
 			}
 			admit := func(ctx context.Context, h *engine.Host) (func(), error) {
-				return t.admit(ctx, rs, h, targets[h.Name], item, sudo)
+				return t.admit(ctx, rs, h, targets[h.Name], item)
 			}
 			steps = append(steps, engine.Task{
 				Name:      t.Name,
@@ -188,7 +187,8 @@ func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars ma
 // is ever requested. A false condition or a target no delegate needs
 // locking yet (resolveVars declined) admits nothing - prepare will reach
 // the same conclusion and skip without ever having contended for a lock.
-func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any, sudo string) (func(), error) {
+func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any) (func(), error) {
+	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, rs.Status.Hosts[h.Name])
 	vars, ok, err := t.resolveVars(rs, h.Name, item, sudo)
 	if err != nil || !ok {
 		return func() {}, nil
@@ -204,7 +204,8 @@ func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, ow
 // after admit has already serialized access to whichever target this
 // attempt resolves to. Skip before dialing when the host does not meet
 // the condition.
-func (t *Task) prepare(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any, sudo string) (bool, error) {
+func (t *Task) prepare(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any) (bool, error) {
+	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, rs.Status.Hosts[h.Name])
 	vars, ok, err := t.resolveVars(rs, h.Name, item, sudo)
 	if err != nil || !ok {
 		return false, err
@@ -215,6 +216,13 @@ func (t *Task) prepare(ctx context.Context, rs *state.RunState, h *engine.Host, 
 	}
 	if delegate != "" {
 		vars["gear_delegate_host"] = delegate
+		// The execution target's own inventory gear_sudo is the fallback
+		// here, not the originating host's - delegation moves where a
+		// task runs, and an inherited sudo setting follows it.
+		if delegateHost, ok := rs.Inventory.LookupHost(delegate); ok {
+			sudo = resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, delegateHost)
+			vars["gear_sudo"] = sudo
+		}
 	}
 	conn, err := target.Connect(ctx, sudo)
 	if err != nil {
