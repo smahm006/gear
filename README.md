@@ -237,7 +237,8 @@ See the [examples](examples/) for roles, variables and conditions.
 
 `make test` runs the dependency-free unit suite. `make test-integration` and
 `make test-system` add real SSH and VM proofs and need Docker or Vagrant
-respectively. See [tests/README.md](tests/README.md) for what each level
+respectively. `make test-all` runs all three in that order, even under
+parallel make. See [tests/README.md](tests/README.md) for what each level
 covers.
 
 ## Uninstall

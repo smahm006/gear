@@ -1,4 +1,2 @@
-/vagrant/*
-!/vagrant/Vagrantfile
-!/vagrant/README.md
+/tests/system/.vagrant/
 /bin/

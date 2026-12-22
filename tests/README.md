@@ -63,5 +63,48 @@ never cached and `-race`.
 
 ## L3 - system tests (`tests/system`, `system` build tag)
 
-`make test-system`. Exercises the compiled Gear CLI against a Vagrant guest.
-Added in a later milestone unit, along with a sequential `make test-all`.
+`make test-system`. Builds the static CLI, then exercises it as a real
+subprocess against one disposable Debian guest, the released interface
+rather than any internal package. Needs Vagrant and a provider for
+`debian/bookworm64`, such as libvirt with the `vagrant-libvirt` plugin.
+
+`TestMain` in `main_test.go` keeps Vagrant and libvirt ownership in the
+parent, the same split as L2's Docker suite: a panic in a child test
+terminates that child OS process before it ever reaches the parent's
+defers, so cleanup here survives a crashing test too. The parent builds
+`gear` into a temporary directory, then runs `vagrant up --provider=libvirt`
+against `tests/system/Vagrantfile` with `VAGRANT_CWD` and
+`VAGRANT_DOTFILE_PATH` pointed at a fresh temporary directory for that run.
+This pins every `vagrant` invocation to its own machine state, isolated
+from any other Vagrant project on the box, including a developer's own
+manual use of the same Vagrantfile - `vagrant up` never touches a VM it did
+not itself create under that dotfile path, and `vagrant destroy -f` always
+runs on the way out, whether or not the child tests passed.
+
+Once the guest is up, the parent derives its connection details from
+`vagrant ssh-config` - host, port, user and the private key Vagrant
+generated for this guest on first boot - rather than hard-coding an
+address. It reads the guest's own `ssh_host_ed25519_key.pub` back over
+`vagrant ssh`, the same trusted provisioning channel Vagrant itself uses,
+and pins it into a temporary `known_hosts` keyed to that address, so the
+CLI verifies the guest's host key instead of skipping the check. The
+parent then re-execs the test binary as a child with that connection
+information, the built binary's path, and the Vagrant directories, so the
+child never has to touch Vagrant or libvirt beyond `vagrant ssh` for its
+own independent verification.
+
+`smoke_test.go`'s `TestCLISmoke` drives `gear` against `testdata/playbook.yml`
+through `-i`/`-p`/`-u`/`--ssh-key`/`--ssh-port`/`--known-hosts`, exactly as a
+real invocation would, and captures its exit status. It runs the playbook
+twice: the first run must create a marker file (`changed`), the second must
+leave it alone (`ok`), read back from `--log`'s JSON-lines output rather
+than any internal engine state. Between runs, and again at the end, it
+checks the marker's presence over `vagrant ssh` directly - independent of
+whatever Gear itself reported.
+
+Run with `make test-system`, which builds the binary first and runs the
+suite with `-count=1`. `make test-all` runs `make test`, then
+`make test-integration`, then `make test-system`, always in that order -
+a single rule's recipe lines run one at a time regardless of `-j`, so this
+holds even under parallel make. A missing `vagrant` executable fails
+`make test-system` with a clear error rather than an opaque exec failure.

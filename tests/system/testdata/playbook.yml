@@ -1,0 +1,19 @@
+# Driven by smoke_test.go against the Vagrant guest provisioned in
+# main_test.go. "marker" and "known_hosts" are passed in with --extra-vars;
+# connection settings come from --user/--ssh-key/--ssh-port/--known-hosts.
+- name: gear system smoke test
+  groups:
+    - guest
+  post:
+    - !shell
+      name: create the smoke marker
+      cmd: |
+        if [ "$(stat -c %a -- "{{ .marker }}" 2>/dev/null)" = 644 ]; then
+          echo unchanged
+        else
+          touch -- "{{ .marker }}" && chmod 0644 -- "{{ .marker }}" && echo updated
+        fi
+      changed_when: eq .out "updated\n"
+    - !shell
+      name: read the marker's mode back over the same connection
+      cmd: "stat -c %a {{ .marker }}"

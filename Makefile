@@ -4,7 +4,7 @@ BUILD := $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -X main.version=$(VERSION) -X main.build=$(BUILD) -X main.date=$(DATE)
 
-.PHONY: build test test-integration test-system lint fmt clean
+.PHONY: build test test-integration test-system test-all lint fmt clean
 
 build:
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/$(BINARY) ./cmd/gear
@@ -16,8 +16,15 @@ test:
 test-integration:
 	go test -count=1 -tags=integration -race ./...
 
-test-system:
-	go test -count=1 -tags=system ./...
+test-system: build
+	go test -count=1 -tags=system ./tests/system/...
+
+# Recipe lines within one rule always run sequentially, in order, one shell
+# at a time - this stays L1, then L2, then L3 even under "make -j test-all".
+test-all:
+	$(MAKE) test
+	$(MAKE) test-integration
+	$(MAKE) test-system
 
 lint:
 	go vet ./...
