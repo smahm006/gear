@@ -77,7 +77,7 @@ func (e *taskFailedError) Error() string {
 // hosts aborts the run. ctx cancellation stops dispatch of further tasks
 // and marks any host not yet finished as failed with ctx.Err().
 //
-// --forks 1 --strategy lockstep is the one configuration with no
+// --forks 1 --execution-order task is the one configuration with no
 // concurrency at all: each task dispatches to hosts strictly in the order
 // hosts was given, so the same play against the same hosts produces a
 // byte-identical transcript every run. Every other combination of forks

@@ -71,7 +71,6 @@ func TestExamplePlaybookRunsToCompletion(t *testing.T) {
 		PlaybookPath: "playbook/playbook.yml",
 		Forks:        1,
 		ExtraVars:    []string{"workfile=" + marker, "retry_marker=" + retry_marker},
-		Strategy:     cli.StrategyLockstep,
 	}
 	cfg := &cli.Config{}
 	rs := state.NewRunState(flags, cfg, inv)

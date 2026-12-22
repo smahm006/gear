@@ -22,7 +22,6 @@ func TestParseFlags(t *testing.T) {
 				Limit:         "web",
 				Tags:          "deploy",
 				SSHUser:       "alice",
-				Strategy:      StrategyLockstep,
 				Forks:         defaultForks,
 			},
 		},
@@ -35,17 +34,26 @@ func TestParseFlags(t *testing.T) {
 				Limit:         "web",
 				Tags:          "deploy",
 				SSHUser:       "alice",
-				Strategy:      StrategyLockstep,
 				Forks:         defaultForks,
 			},
 		},
 		{
-			name: "check, forks and strategy",
-			args: []string{"--check", "--forks", "5", "--strategy", "independent"},
+			name: "check, forks and explicit execution order",
+			args: []string{"--check", "--forks", "5", "--execution-order", "host"},
 			want: &Flags{
-				CheckMode: true,
-				Forks:     5,
-				Strategy:  StrategyIndependent,
+				CheckMode:              true,
+				Forks:                  5,
+				ExecutionOrder:         ExecutionOrderHost,
+				ExecutionOrderExplicit: true,
+			},
+		},
+		{
+			name: "explicit task order still records explicitness",
+			args: []string{"--execution-order", "task"},
+			want: &Flags{
+				ExecutionOrder:         ExecutionOrderTask,
+				ExecutionOrderExplicit: true,
+				Forks:                  defaultForks,
 			},
 		},
 		{
@@ -54,7 +62,6 @@ func TestParseFlags(t *testing.T) {
 			want: &Flags{
 				Sudo:             "deploy",
 				InsecureHostKeys: true,
-				Strategy:         StrategyLockstep,
 				Forks:            defaultForks,
 			},
 		},
@@ -62,9 +69,8 @@ func TestParseFlags(t *testing.T) {
 			name: "log path",
 			args: []string{"--log", "run.jsonl"},
 			want: &Flags{
-				LogPath:  "run.jsonl",
-				Strategy: StrategyLockstep,
-				Forks:    defaultForks,
+				LogPath: "run.jsonl",
+				Forks:   defaultForks,
 			},
 		},
 		{
@@ -73,7 +79,6 @@ func TestParseFlags(t *testing.T) {
 			want: &Flags{
 				RolePaths: []string{"roles/a", "roles/b"},
 				ExtraVars: []string{"k1=v1", "k2=v2"},
-				Strategy:  StrategyLockstep,
 				Forks:     defaultForks,
 			},
 		},
@@ -81,10 +86,9 @@ func TestParseFlags(t *testing.T) {
 			name: "help and version flags",
 			args: []string{"-h", "--version"},
 			want: &Flags{
-				Help:     true,
-				Version:  true,
-				Strategy: StrategyLockstep,
-				Forks:    defaultForks,
+				Help:    true,
+				Version: true,
+				Forks:   defaultForks,
 			},
 		},
 	}
@@ -94,9 +98,6 @@ func TestParseFlags(t *testing.T) {
 			got, err := Parse(tt.args)
 			if err != nil {
 				t.Fatalf("Parse(%v) returned error: %v", tt.args, err)
-			}
-			if tt.want.Strategy == "" {
-				tt.want.Strategy = StrategyLockstep
 			}
 			if tt.want.Forks == 0 {
 				tt.want.Forks = defaultForks
@@ -153,14 +154,27 @@ func TestParseVerbosity(t *testing.T) {
 	}
 }
 
-func TestParseInvalidStrategy(t *testing.T) {
-	_, err := Parse([]string{"--strategy", "bogus"})
-	if err == nil {
-		t.Fatal("expected an error for an invalid --strategy value, got nil")
+func TestParseInvalidExecutionOrder(t *testing.T) {
+	for _, bogus := range []string{"bogus", "lockstep", "independent"} {
+		t.Run(bogus, func(t *testing.T) {
+			_, err := Parse([]string{"--execution-order", bogus})
+			if err == nil {
+				t.Fatalf("expected an error for an invalid --execution-order value %q, got nil", bogus)
+			}
+			for _, want := range []string{ExecutionOrderTask, ExecutionOrderHost} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name valid order %q", err.Error(), want)
+				}
+			}
+		})
 	}
-	for _, want := range []string{StrategyLockstep, StrategyIndependent} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q does not name valid strategy %q", err.Error(), want)
-		}
+}
+
+// TestParseRejectsRetiredStrategyFlag proves the old --strategy flag has no
+// surviving alias - D32 retires it outright rather than accepting it as a
+// deprecated spelling of --execution-order.
+func TestParseRejectsRetiredStrategyFlag(t *testing.T) {
+	if _, err := Parse([]string{"--strategy", "lockstep"}); err == nil {
+		t.Fatal("expected an error for the retired --strategy flag, got nil")
 	}
 }

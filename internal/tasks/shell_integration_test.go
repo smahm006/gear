@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
@@ -70,13 +70,13 @@ func TestShellSaveIsPerHostAndDoesNotLeak(t *testing.T) {
 // hosts under lockstep and then independent, asserting both complete
 // with the command's real exit code either way.
 func TestShellRunsUnderBothStrategies(t *testing.T) {
-	for _, strategy := range []string{cli.StrategyLockstep, cli.StrategyIndependent} {
-		t.Run(strategy, func(t *testing.T) {
+	for _, strategy := range []engine.Strategy{engine.Lockstep, engine.Independent} {
+		t.Run(strategy.String(), func(t *testing.T) {
 			sink := &collectSink{}
 			rs := newTestRunState(t, sink, "alpha", "beta")
-			rs.ParsedFlags.Strategy = strategy
+			rs.Status.PlayExecutionOrder = strategy
 
-			task := &Task{Name: "run under " + strategy, Module: shellModule(t, "exit 7", "")}
+			task := &Task{Name: "run under " + strategy.String(), Module: shellModule(t, "exit 7", "")}
 			if err := task.Run(t.Context(), rs); err == nil {
 				t.Fatal("expected Task.Run to report both hosts failed (rc=7, default failed_when)")
 			}

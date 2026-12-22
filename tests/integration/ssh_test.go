@@ -137,7 +137,7 @@ func TestSSHConvergence(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		got := runPlay(t, cfg, hosts, "testdata/converge.yml", "--extra-vars", "marker="+path, "--strategy", cli.StrategyLockstep)
+		got := runPlay(t, cfg, hosts, "testdata/converge.yml", "--extra-vars", "marker="+path)
 		want := events.HostCounts{OK: 2 - changed, Changed: changed}
 		if len(got.results) != 2 || !maps.Equal(got.summary.Counts, map[string]events.HostCounts{host: want}) {
 			t.Fatalf("run %d = %+v, want two results and %+v", i+1, got, want)
@@ -173,7 +173,7 @@ func TestDistinctIdentities(t *testing.T) {
 		"targets:\n  hosts:\n    web01:\n      vars:\n        gear_ssh_hostname: %q\n        gear_ssh_port: %q\n    web02:\n      vars:\n        gear_ssh_hostname: %q\n        gear_ssh_port: %q\n",
 		h1, p1, h2, p2,
 	)
-	got := runPlay(t, cfg, hosts, "testdata/whoami.yml", "--strategy", cli.StrategyLockstep)
+	got := runPlay(t, cfg, hosts, "testdata/whoami.yml")
 	if len(got.results) != 2 {
 		t.Fatalf("got %d results, want 2", len(got.results))
 	}

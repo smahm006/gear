@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
@@ -18,18 +19,24 @@ import (
 )
 
 type Play struct {
-	sequence  tasks.Tasks
-	Name      string                 `yaml:"name"`
-	Groups    []string               `yaml:"groups"`
-	Variables map[string]interface{} `yaml:"vars"`
+	sequence tasks.Tasks
+	// executionOrder is play.ExecutionOrder resolved against a CLI
+	// override and defaulted to task, computed once at Load time (D32-D33).
+	executionOrder engine.Strategy
+	Name           string                 `yaml:"name"`
+	Groups         []string               `yaml:"groups"`
+	Variables      map[string]interface{} `yaml:"vars"`
 	// Defaults is the weakest tier - a role run inside this play falls back
 	// to it only for keys the role's own defaults leave unset.
 	Defaults map[string]interface{} `yaml:"defaults"`
 	// Sudo is the play tier of the CLI/play/task sudo precedence (D27).
-	Sudo      string      `yaml:"sudo"`
-	PreTasks  tasks.Tasks `yaml:"pre"`
-	PostTasks tasks.Tasks `yaml:"post"`
-	Roles     []struct {
+	Sudo string `yaml:"sudo"`
+	// ExecutionOrder is the play's own task|host selection, the middle
+	// tier of the CLI/play/default precedence (D33). Empty means unset.
+	ExecutionOrder string      `yaml:"execution_order"`
+	PreTasks       tasks.Tasks `yaml:"pre"`
+	PostTasks      tasks.Tasks `yaml:"post"`
+	Roles          []struct {
 		Name      string                 `yaml:"role"`
 		Variables map[string]interface{} `yaml:"vars"`
 		Tags      []string               `yaml:"tags"`
@@ -55,7 +62,7 @@ func (p *Playbook) Load(flags *cli.Flags, cfg *cli.Config, inventory *inventory.
 	var all tasks.Tasks
 	for i := range *p {
 		play := &(*p)[i]
-		if err := play.prepare(inventory, search_path); err != nil {
+		if err := play.prepare(flags, inventory, search_path); err != nil {
 			return err
 		}
 		all = append(all, play.sequence...)
@@ -77,10 +84,15 @@ func (p *Playbook) Load(flags *cli.Flags, cfg *cli.Config, inventory *inventory.
 
 // prepare binds role defaults to the corresponding tasks before any host
 // starts. No worker needs to mutate shared state when it enters a role.
-func (play *Play) prepare(inv *inventory.Inventory, search_path []string) error {
+func (play *Play) prepare(flags *cli.Flags, inv *inventory.Inventory, search_path []string) error {
 	if err := validateGroups(inv, play); err != nil {
 		return err
 	}
+	order, err := resolveExecutionOrder(flags, play)
+	if err != nil {
+		return err
+	}
+	play.executionOrder = order
 	if err := tasks.Validate(play.PreTasks, false); err != nil {
 		return err
 	}
@@ -125,6 +137,7 @@ func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
 		}
 		run_state.Status = state.NewRunStatus(collected_hosts, run_state.Inventory, play.Variables, extra_vars)
 		run_state.Status.PlaySudo = play.Sudo
+		run_state.Status.PlayExecutionOrder = play.executionOrder
 		for _, warning := range run_state.Status.Warnings {
 			run_state.Bus.Publish(events.Warning{Message: warning.String()})
 		}

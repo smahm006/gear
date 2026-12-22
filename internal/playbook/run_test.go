@@ -23,7 +23,7 @@ func buildRunState(t *testing.T, playbookPath string) *state.RunState {
 	if err := inv.Load(inventoryPath); err != nil {
 		t.Fatalf("Inventory.Load: %v", err)
 	}
-	flags := &cli.Flags{PlaybookPath: playbookPath, Forks: 4, Strategy: cli.StrategyLockstep}
+	flags := &cli.Flags{PlaybookPath: playbookPath, Forks: 4}
 	rs := state.NewRunState(flags, &cli.Config{}, inv)
 	t.Cleanup(rs.Stop)
 	return rs

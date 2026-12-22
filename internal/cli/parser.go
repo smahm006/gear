@@ -10,8 +10,8 @@ import (
 )
 
 const (
-	StrategyLockstep    = "lockstep"
-	StrategyIndependent = "independent"
+	ExecutionOrderTask = "task"
+	ExecutionOrderHost = "host"
 
 	defaultForks = 20
 )
@@ -28,17 +28,22 @@ type Flags struct {
 	Tags          string
 	Limit         string
 
-	SSHUser          string
-	SSHKeyPath       string
-	SSHAgentSocket   string
-	KnownHostsPath   string
-	SSHPort          string
-	CheckMode        bool
-	Forks            int
-	Strategy         string
-	Sudo             string
-	InsecureHostKeys bool
-	LogPath          string
+	SSHUser        string
+	SSHKeyPath     string
+	SSHAgentSocket string
+	KnownHostsPath string
+	SSHPort        string
+	CheckMode      bool
+	Forks          int
+	// ExecutionOrder is the CLI override of task|host, empty when the flag
+	// was not supplied. ExecutionOrderExplicit distinguishes that omission
+	// from an explicit --execution-order task, which still outranks a
+	// play's own execution_order (D33).
+	ExecutionOrder         string
+	ExecutionOrderExplicit bool
+	Sudo                   string
+	InsecureHostKeys       bool
+	LogPath                string
 }
 
 func ShowUsage() error {
@@ -57,7 +62,7 @@ Options:
         --sudo USER             Run tasks as USER via sudo.
         --check                 Report what would change, without changing it.
         --forks N               Maximum number of hosts to act on concurrently (default 20).
-        --strategy NAME         Execution strategy: lockstep or independent (default lockstep).
+        --execution-order NAME  Host advancement: task or host (default task).
         --insecure-host-keys    Skip known_hosts verification.
         --log PATH              Write JSON-lines events to PATH.
         --roles PATH            Role search path. Repeatable.
@@ -142,7 +147,14 @@ func Parse(args []string) (*Flags, error) {
 	fs.StringVar(&p.SSHPort, "ssh-port", "", "default ssh port")
 	fs.BoolVar(&p.CheckMode, "check", false, "report what would change, without changing it")
 	fs.IntVar(&p.Forks, "forks", defaultForks, "maximum number of hosts to act on concurrently")
-	fs.StringVar(&p.Strategy, "strategy", StrategyLockstep, "execution strategy: lockstep or independent")
+	fs.Func("execution-order", "host advancement: task or host (default task)", func(value string) error {
+		if value != ExecutionOrderTask && value != ExecutionOrderHost {
+			return fmt.Errorf("invalid --execution-order %q: must be one of %q, %q", value, ExecutionOrderTask, ExecutionOrderHost)
+		}
+		p.ExecutionOrder = value
+		p.ExecutionOrderExplicit = true
+		return nil
+	})
 	fs.StringVar(&p.Sudo, "sudo", "", "run tasks as this user via sudo")
 	fs.BoolVar(&p.InsecureHostKeys, "insecure-host-keys", false, "skip known_hosts verification")
 	fs.StringVar(&p.LogPath, "log", "", "write JSON-lines events to this path")
@@ -151,10 +163,6 @@ func Parse(args []string) (*Flags, error) {
 
 	if err := fs.Parse(remaining_args); err != nil {
 		return nil, err
-	}
-
-	if p.Strategy != StrategyLockstep && p.Strategy != StrategyIndependent {
-		return nil, fmt.Errorf("invalid --strategy %q: must be one of %q, %q", p.Strategy, StrategyLockstep, StrategyIndependent)
 	}
 
 	return p, nil

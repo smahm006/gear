@@ -50,7 +50,7 @@ func (s *collectSink) events() []events.Event {
 // can use more than one "localhost".
 func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state.RunState {
 	t.Helper()
-	rs := state.NewRunState(&cli.Flags{Forks: 10, Strategy: cli.StrategyLockstep}, &cli.Config{}, inventory.NewInventory(), sink)
+	rs := state.NewRunState(&cli.Flags{Forks: 10}, &cli.Config{}, inventory.NewInventory(), sink)
 	t.Cleanup(rs.Stop)
 
 	hosts := make(map[string]*inventory.Host, len(hostNames))
@@ -273,7 +273,7 @@ func (m barrierModule) Query(ctx context.Context, _ connection.Connection, vars 
 func TestIndependentCrossesRoleBoundary(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "slow", "fast")
-	rs.ParsedFlags.Strategy = cli.StrategyIndependent
+	rs.Status.PlayExecutionOrder = engine.Independent
 	rs.Status.HostVariables["slow"]["slow"] = true
 	advanced := make(chan struct{})
 	first := barrierModule{query: func(ctx context.Context, vars map[string]any) error {
@@ -347,7 +347,7 @@ func TestAllConnectionsFail(t *testing.T) {
 }
 
 // TestLockstepForksOneIsDeterministic is the ordering contract TICKET-016
-// states: --forks 1 --strategy lockstep has no concurrency at all, so the
+// states: --forks 1 --execution-order task has no concurrency at all, so the
 // rendered transcript of the same play against the same hosts must be
 // byte-identical across repeated runs, regardless of map iteration order
 // anywhere in the host or variable plumbing.
@@ -358,7 +358,7 @@ func TestLockstepForksOneIsDeterministic(t *testing.T) {
 		plain := render.NewPlain(&buf, &buf, 0)
 		rs := newTestRunState(t, plain, "127.0.0.2", "localhost")
 		rs.ParsedFlags.Forks = 1
-		rs.ParsedFlags.Strategy = cli.StrategyLockstep
+		rs.Status.PlayExecutionOrder = engine.Lockstep
 
 		task := &Task{Name: "deploy", Module: matchedModule{}}
 		if err := task.Run(t.Context(), rs); err != nil {

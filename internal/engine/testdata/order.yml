@@ -1,0 +1,9 @@
+- name: order
+  groups: [targets]
+  pre:
+    - !shell
+      name: first
+      cmd: "{{ if eq .label \"slow\" }}sleep 0.3; {{ end }}echo first-{{ .label }} >> {{ .timeline }}"
+    - !shell
+      name: second
+      cmd: "echo second-{{ .label }} >> {{ .timeline }}"

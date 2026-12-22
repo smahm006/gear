@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/inventory"
 )
 
@@ -25,6 +26,9 @@ type RunStatus struct {
 	// PlaySudo is the current play's sudo: value, the middle tier of the
 	// CLI/play/task sudo precedence (D27).
 	PlaySudo string
+	// PlayExecutionOrder is the current play's task|host selection, already
+	// resolved against the CLI override and defaulted (D32-D33).
+	PlayExecutionOrder engine.Strategy
 	// Warnings collects duplicate-tier notices found while layering play
 	// vars and extra-vars onto each host's already-resolved variables.
 	Warnings []inventory.DuplicateVarWarning

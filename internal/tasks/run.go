@@ -11,7 +11,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
@@ -58,7 +57,7 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 		return err
 	}
 	flags := rs.ParsedFlags
-	opts := engine.Options{Forks: flags.Forks, Strategy: strategyFromFlag(flags.Strategy), CheckMode: flags.CheckMode}
+	opts := engine.Options{Forks: flags.Forks, Strategy: rs.Status.PlayExecutionOrder, CheckMode: flags.CheckMode}
 	var mu sync.Mutex
 	var lastFailure string
 	failed := engine.Run(ctx, hosts, steps, opts, func(out engine.TaskOutcome) {
@@ -149,10 +148,3 @@ func (t *Task) prepare(ctx context.Context, h *engine.Host, target *connection.T
 type connectError struct{ error }
 
 func (e *connectError) Unwrap() error { return e.error }
-
-func strategyFromFlag(strategy string) engine.Strategy {
-	if strategy == cli.StrategyIndependent {
-		return engine.Independent
-	}
-	return engine.Lockstep
-}

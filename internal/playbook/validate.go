@@ -9,6 +9,8 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/inventory"
 )
 
@@ -36,6 +38,28 @@ func validateGroups(inventory *inventory.Inventory, play *Play) error {
 		}
 	}
 	return nil
+}
+
+// resolveExecutionOrder applies the CLI/play/default precedence of D33: an
+// explicit --execution-order outranks the play's own execution_order, which
+// outranks the task default. It also rejects any value other than task or
+// host, from either source, at load time.
+func resolveExecutionOrder(flags *cli.Flags, play *Play) (engine.Strategy, error) {
+	order := play.ExecutionOrder
+	if flags.ExecutionOrderExplicit {
+		order = flags.ExecutionOrder
+	}
+	switch order {
+	case "", cli.ExecutionOrderTask:
+		return engine.Lockstep, nil
+	case cli.ExecutionOrderHost:
+		return engine.Independent, nil
+	default:
+		return 0, &PlayValidationError{
+			Name: play.Name,
+			Err:  fmt.Errorf("invalid execution_order %q: must be %q or %q", order, cli.ExecutionOrderTask, cli.ExecutionOrderHost),
+		}
+	}
 }
 
 func validateHosts(hosts map[string]*inventory.Host, play *Play) error {
