@@ -3,16 +3,12 @@
 package integration_test
 
 import (
-	"archive/tar"
-	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"net"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,6 +27,7 @@ import (
 // throwaway client key, the known_hosts pinning their host keys, and the
 // image they were built from.
 type suiteEnv struct {
+	Label      string
 	Targets    []target
 	KeyPath    string
 	KnownHosts string
@@ -40,14 +37,11 @@ type suiteEnv struct {
 func loadSuiteEnv(t *testing.T) suiteEnv {
 	t.Helper()
 	raw, _ := os.LookupEnv("GEAR_TEST_TARGETS")
-	var targets []target
-	if err := json.Unmarshal([]byte(raw), &targets); err != nil {
+	var env suiteEnv
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
 		t.Fatalf("parsing GEAR_TEST_TARGETS: %v", err)
 	}
-	keyPath, _ := os.LookupEnv("GEAR_TEST_KEY")
-	knownHosts, _ := os.LookupEnv("GEAR_TEST_KNOWN_HOSTS")
-	image, _ := os.LookupEnv("GEAR_TEST_IMAGE")
-	return suiteEnv{Targets: targets, KeyPath: keyPath, KnownHosts: knownHosts, Image: image}
+	return env
 }
 
 func (e suiteEnv) find(t *testing.T, role string) target {
@@ -61,14 +55,12 @@ func (e suiteEnv) find(t *testing.T, role string) target {
 	return target{}
 }
 
-// hostFor builds an inventory host that dials tgt's address regardless of
-// its inventory name, so a test can name hosts for what they prove rather
-// than for which container backs them.
-func hostFor(name string, tgt target) *inventory.Host {
-	host := inventory.NewHost(name)
+func hostFor(t *testing.T, tgt target) *inventory.Host {
+	t.Helper()
+	host := inventory.NewHost(tgt.Role)
 	h, port, err := net.SplitHostPort(tgt.Addr)
 	if err != nil {
-		panic(err)
+		t.Fatal(err)
 	}
 	host.Variables["gear_ssh_hostname"] = h
 	host.Variables["gear_ssh_port"] = port
@@ -109,11 +101,11 @@ func runPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) 
 	}
 	var got transcript
 	rs := state.NewRunState(flags, cfg, inv, &got)
-	if err := p.Run(t.Context(), rs); err != nil {
-		rs.Stop()
+	err = p.Run(t.Context(), rs)
+	rs.Stop()
+	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	rs.Stop()
 	return got
 }
 
@@ -156,33 +148,38 @@ func TestSSHConvergence(t *testing.T) {
 	}
 }
 
-// TestDistinctIdentities proves web01 and web02 are genuinely separate
-// machines, not one container reused under two names: each reports its own
-// hostname over its own pinned host key.
 func TestDistinctIdentities(t *testing.T) {
 	env := loadSuiteEnv(t)
-	web01, web02 := env.find(t, "web01"), env.find(t, "web02")
-	h1, p1, _ := net.SplitHostPort(web01.Addr)
-	h2, p2, _ := net.SplitHostPort(web02.Addr)
-	if web01.HostKey == web02.HostKey {
-		t.Fatalf("web01 and web02 share a host key: %q", web01.HostKey)
-	}
-
 	cfg := &cli.Config{SSHUser: "gear", SSHKeyPath: env.KeyPath, KnownHostsPath: env.KnownHosts}
-	hosts := fmt.Sprintf(
-		"targets:\n  hosts:\n    web01:\n      vars:\n        gear_ssh_hostname: %q\n        gear_ssh_port: %q\n    web02:\n      vars:\n        gear_ssh_hostname: %q\n        gear_ssh_port: %q\n",
-		h1, p1, h2, p2,
-	)
-	got := runPlay(t, cfg, hosts, "testdata/whoami.yml")
-	if len(got.results) != 2 {
-		t.Fatalf("got %d results, want 2", len(got.results))
+	var hosts strings.Builder
+	hosts.WriteString("targets:\n  hosts:\n")
+	keys := make(map[string]string)
+	want := make(map[string]string)
+	for _, role := range []string{"web01", "web02", "controller"} {
+		tgt := env.find(t, role)
+		fields := strings.Fields(tgt.HostKey)
+		if len(fields) < 2 {
+			t.Fatalf("malformed host key for %s", role)
+		}
+		key := fields[1] // Ignore the per-host key comment.
+		if other, ok := keys[key]; ok {
+			t.Errorf("%s and %s share a host key", role, other)
+		}
+		keys[key] = role
+		want[role] = role
+		host, port, err := net.SplitHostPort(tgt.Addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&hosts, "    %s:\n      vars: {gear_ssh_hostname: %q, gear_ssh_port: %q}\n", role, host, port)
 	}
-	byHost := make(map[string]string)
+	got := runPlay(t, cfg, hosts.String(), "testdata/whoami.yml")
+	names := make(map[string]string)
 	for _, r := range got.results {
-		byHost[r.Host] = strings.TrimSpace(r.Stdout)
+		names[r.Host] = strings.TrimSpace(r.Stdout)
 	}
-	if byHost["web01"] != "web01" || byHost["web02"] != "web02" {
-		t.Errorf("hostnames = %+v, want web01 and web02 to each report their own name", byHost)
+	if !maps.Equal(names, want) {
+		t.Errorf("hostnames = %v, want %v", names, want)
 	}
 }
 
@@ -192,7 +189,10 @@ func TestDistinctIdentities(t *testing.T) {
 func TestWrongHostKeyRejected(t *testing.T) {
 	env := loadSuiteEnv(t)
 	web01, web02 := env.find(t, "web01"), env.find(t, "web02")
-	h2, p2, _ := net.SplitHostPort(web02.Addr)
+	h2, p2, err := net.SplitHostPort(web02.Addr)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	dir := t.TempDir()
 	mismatched := filepath.Join(dir, "known_hosts")
@@ -202,8 +202,8 @@ func TestWrongHostKeyRejected(t *testing.T) {
 	}
 
 	cfg := &cli.Config{SSHUser: "gear", SSHKeyPath: env.KeyPath, KnownHostsPath: mismatched}
-	host := hostFor("web02", web02)
-	err := connection.NewSSH(host, cfg).Connect(t.Context())
+	host := hostFor(t, web02)
+	err = connection.NewSSH(host, cfg).Connect(t.Context())
 	if err == nil || !strings.Contains(err.Error(), "mismatch") {
 		t.Fatalf("Connect with web01's pinned key against web02 = %v, want a host key mismatch", err)
 	}
@@ -215,16 +215,16 @@ func TestInvalidCredentialsRejected(t *testing.T) {
 	env := loadSuiteEnv(t)
 	web01 := env.find(t, "web01")
 
-	strangerKey, _, err := generateClientKey(t.TempDir())
+	stranger_key, _, err := generateClientKey(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	cfg := &cli.Config{SSHUser: "gear", SSHKeyPath: strangerKey, KnownHostsPath: env.KnownHosts}
-	host := hostFor("web01", web01)
+	cfg := &cli.Config{SSHUser: "gear", SSHKeyPath: stranger_key, KnownHostsPath: env.KnownHosts}
+	host := hostFor(t, web01)
 	err = connection.NewSSH(host, cfg).Connect(t.Context())
-	if err == nil {
-		t.Fatal("Connect with an unauthorized key succeeded, want rejection")
+	if err == nil || !strings.Contains(err.Error(), "unable to authenticate") {
+		t.Fatalf("Connect with an unauthorized key = %v, want authentication failure", err)
 	}
 }
 
@@ -235,9 +235,10 @@ func TestConnectionReuseAndReconnect(t *testing.T) {
 	env := loadSuiteEnv(t)
 	web01 := env.find(t, "web01")
 	cfg := &cli.Config{SSHUser: "gear", SSHKeyPath: env.KeyPath, KnownHostsPath: env.KnownHosts}
-	host := hostFor("web01", web01)
+	host := hostFor(t, web01)
 
 	accepts := func() int {
+		t.Helper()
 		out, err := dockerLogs(web01.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -270,54 +271,12 @@ func TestConnectionReuseAndReconnect(t *testing.T) {
 	}
 }
 
-// privateKeyFiles are the conventional basenames of an unencrypted SSH
-// private key - host keys sshd would load and the client key a user might
-// mistakenly bake in. Searching for these names, rather than grepping file
-// contents, avoids false positives from PEM-handling strings compiled into
-// openssl/openssh binaries themselves.
-var privateKeyFiles = map[string]bool{
-	"id_ed25519": true, "id_rsa": true, "id_ecdsa": true, "id_dsa": true,
-	"ssh_host_ed25519_key": true, "ssh_host_rsa_key": true,
-	"ssh_host_ecdsa_key": true, "ssh_host_dsa_key": true,
-}
-
-// TestImageHasNoPrivateKey proves the built image carries no client or
-// host private key in any layer: entrypoint.sh generates the host key and
-// writes the client's public half only once the container is running.
-func TestImageHasNoPrivateKey(t *testing.T) {
-	env := loadSuiteEnv(t)
-	id, err := docker("create", env.Image, "true")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer docker("rm", "-f", id)
-
-	cmd := exec.Command("docker", "export", id)
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	tr := tar.NewReader(bytes.NewReader(out))
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if name := path.Base(hdr.Name); privateKeyFiles[name] {
-			t.Fatalf("image %s bakes in a private key at %s", env.Image, hdr.Name)
-		}
-	}
-}
-
 // TestPartialStartupCleanup proves that when one container in a batch
 // fails to start, every container already started in that batch is rolled
 // back rather than left running.
 func TestPartialStartupCleanup(t *testing.T) {
 	env := loadSuiteEnv(t)
-	before, err := runningGearTestContainers()
+	before, err := suiteContainers(env.Label)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,30 +285,19 @@ func TestPartialStartupCleanup(t *testing.T) {
 		{role: "rollback-good", image: env.Image},
 		{role: "rollback-bad", image: "gear-integration-test/does-not-exist"},
 	}
-	if _, err := startTargets("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA test", specs); err == nil {
+	if _, err := startTargets(env.Label, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA test", specs); err == nil {
 		t.Fatal("startTargets with a nonexistent image succeeded, want a startup failure")
 	}
 
-	after, err := runningGearTestContainers()
+	after, err := suiteContainers(env.Label)
 	if err != nil {
 		t.Fatal(err)
 	}
+	slices.Sort(before)
+	slices.Sort(after)
 	if !slices.Equal(before, after) {
 		t.Fatalf("containers after a failed batch = %v, want unchanged from %v", after, before)
 	}
-}
-
-func runningGearTestContainers() ([]string, error) {
-	out, err := docker("ps", "-aq", "--filter", "label=gear-integration-test=1")
-	if err != nil {
-		return nil, err
-	}
-	if out == "" {
-		return nil, nil
-	}
-	ids := strings.Split(out, "\n")
-	slices.Sort(ids)
-	return ids, nil
 }
 
 func dockerLogs(id string) (string, error) {

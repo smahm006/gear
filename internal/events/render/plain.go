@@ -109,7 +109,7 @@ func writeOutput(w io.Writer, stdout, stderr string) {
 	}
 }
 
-// Host-order hosts may finish a task after a later banner was printed.
+// In host order, a host may finish a task after a later banner was printed.
 func (p *Plain) label(host, role, task string) string {
 	if (role == "" && task == "") || (role == p.role && task == p.task) {
 		return host

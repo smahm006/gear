@@ -31,9 +31,8 @@ type Play struct {
 	Defaults map[string]interface{} `yaml:"defaults"`
 	// Sudo is the play tier of the CLI/play/task sudo precedence (D27).
 	Sudo string `yaml:"sudo"`
-	// ExecutionOrder is the play's own task|host selection, the middle
-	// tier of the CLI/play/default precedence (D33). Empty means unset.
-	ExecutionOrder string      `yaml:"execution_order"`
+	// A node distinguishes an omitted order from explicit null or empty input.
+	ExecutionOrder yamlx.Node  `yaml:"execution_order"`
 	PreTasks       tasks.Tasks `yaml:"pre"`
 	PostTasks      tasks.Tasks `yaml:"post"`
 	Roles          []struct {

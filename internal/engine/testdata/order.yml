@@ -3,7 +3,17 @@
   pre:
     - !shell
       name: first
-      cmd: "{{ if eq .label \"slow\" }}sleep 0.3; {{ end }}echo first-{{ .label }} >> {{ .timeline }}"
+      # In host order wait for observable progress, bounded in case of a regression.
+      cmd: |
+        {{ if and (eq .label "slow") (eq .order "host") }}
+        i=0
+        until grep -qs second-fast "$TIMELINE"; do
+          i=$((i+1))
+          [ "$i" -lt 250 ] || exit 1
+          sleep 0.02
+        done
+        {{ end }}
+        echo first-{{ .label }} >> "$TIMELINE"
     - !shell
       name: second
-      cmd: "echo second-{{ .label }} >> {{ .timeline }}"
+      cmd: 'echo second-{{ .label }} >> "$TIMELINE"'

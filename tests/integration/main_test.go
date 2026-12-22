@@ -6,6 +6,7 @@ package integration_test
 
 import (
 	"bufio"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
@@ -21,15 +22,9 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-// roles names the three containers this suite provisions: two independent
-// sources and one shared target the sources can later delegate through.
-var roles = []string{"web01", "web02", "controller"}
-
-// target is one running SSH container, handed to the child test process as
-// JSON so it never has to touch Docker itself beyond "docker exec"/"docker
-// logs" for its own assertions.
 type target struct {
 	Role    string `json:"role"`
 	ID      string `json:"id"`
@@ -52,7 +47,14 @@ func TestMain(m *testing.M) {
 }
 
 func docker(args ...string) (string, error) {
-	cmd := exec.Command("docker", args...)
+	timeout := 30 * time.Second
+	if args[0] == "build" || args[0] == "save" {
+		timeout = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.WaitDelay = 5 * time.Second
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -66,9 +68,9 @@ func runSuite() (err error) {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 
-	keyPath, pubLine, err := generateClientKey(dir)
+	key_path, pub_line, err := generateClientKey(dir)
 	if err != nil {
 		return err
 	}
@@ -78,43 +80,37 @@ func runSuite() (err error) {
 		return err
 	}
 
-	specs := make([]roleImage, len(roles))
-	for i, role := range roles {
-		specs[i] = roleImage{role: role, image: image}
-	}
-	targets, err := startTargets(pubLine, specs)
+	// Include containers created by the child's rollback test, even if
+	// that child crashes between docker create and cleanup.
+	label := "gear-integration-test=" + filepath.Base(dir)
+	defer func() { err = errors.Join(err, removeSuiteContainers(label)) }()
+	targets, err := startTargets(label, pub_line, []roleImage{
+		{role: "web01", image: image}, {role: "web02", image: image}, {role: "controller", image: image},
+	})
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if cleanup := stopTargets(targets); cleanup != nil {
-			err = errors.Join(err, cleanup)
-		}
-	}()
 
 	known := filepath.Join(dir, "known_hosts")
 	if err := writeKnownHosts(known, targets); err != nil {
 		return err
 	}
-	targetsJSON, err := json.Marshal(targets)
+	if err := authenticateTargets(key_path, known, targets); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(suiteEnv{Label: label, Targets: targets, KeyPath: key_path, KnownHosts: known, Image: image})
 	if err != nil {
 		return err
 	}
-
 	suite := exec.Command(os.Args[0], os.Args[1:]...)
-	suite.Env = append(os.Environ(),
-		"GEAR_TEST_TARGETS="+string(targetsJSON),
-		"GEAR_TEST_KEY="+keyPath,
-		"GEAR_TEST_KNOWN_HOSTS="+known,
-		"GEAR_TEST_IMAGE="+image,
-	)
+	suite.Env = append(os.Environ(), "GEAR_TEST_TARGETS="+string(raw), "SSH_AUTH_SOCK=")
 	suite.Stdout, suite.Stderr = os.Stdout, os.Stderr
 	return suite.Run()
 }
 
 // generateClientKey creates a throwaway client keypair outside any image
 // layer. Only its public half is ever handed to a container.
-func generateClientKey(dir string) (keyPath, publicLine string, err error) {
+func generateClientKey(dir string) (key_path, public_line string, err error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return "", "", err
@@ -123,15 +119,15 @@ func generateClientKey(dir string) (keyPath, publicLine string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	keyPath = filepath.Join(dir, "id_ed25519")
-	if err := os.WriteFile(keyPath, pem.EncodeToMemory(block), 0600); err != nil {
+	key_path = filepath.Join(dir, "id_ed25519")
+	if err := os.WriteFile(key_path, pem.EncodeToMemory(block), 0600); err != nil {
 		return "", "", err
 	}
-	sshPub, err := ssh.NewPublicKey(pub)
+	ssh_pub, err := ssh.NewPublicKey(pub)
 	if err != nil {
 		return "", "", err
 	}
-	return keyPath, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sshPub))), nil
+	return key_path, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(ssh_pub))), nil
 }
 
 // roleImage pairs a container's hostname with the image it should run.
@@ -139,63 +135,100 @@ func generateClientKey(dir string) (keyPath, publicLine string, err error) {
 // one role a nonexistent image to force a deterministic startup failure.
 type roleImage struct{ role, image string }
 
-// startTargets starts one container per spec in order. A later failure
-// rolls back every container already started, so a partial startup never
-// leaks a container.
-func startTargets(pubLine string, specs []roleImage) (started []*target, err error) {
-	defer func() {
+// Register each container before starting it. Even a failed start or
+// port lookup leaves a container that the parent must remove.
+func startTargets(label, public_key string, specs []roleImage) ([]target, error) {
+	targets := make([]target, len(specs))
+	for i, spec := range specs {
+		id, err := docker("create", "--pull=never",
+			"--hostname", spec.role, "--label", label,
+			"-e", "GEAR_TEST_PUBKEY="+public_key, "-e", "GEAR_TEST_PATH="+spec.role,
+			"-p", "127.0.0.1::22", spec.image)
 		if err != nil {
-			if cleanup := stopTargets(started); cleanup != nil {
-				err = errors.Join(err, cleanup)
-			}
-			started = nil
+			return nil, errors.Join(err, stopTargets(targets[:i]))
 		}
-	}()
-	for _, spec := range specs {
-		t, startErr := startTarget(spec.image, spec.role, pubLine)
-		if startErr != nil {
-			return started, startErr
+		targets[i] = target{Role: spec.role, ID: id}
+		if err := targets[i].start(); err != nil {
+			return nil, errors.Join(err, stopTargets(targets[:i+1]))
 		}
-		started = append(started, t)
 	}
-	return started, nil
+	return targets, nil
 }
 
-func startTarget(image, role, pubLine string) (*target, error) {
-	id, err := docker("run", "-d",
-		"--hostname", role,
-		"--label", "gear-integration-test=1",
-		"-e", "GEAR_TEST_PUBKEY="+pubLine,
-		"-e", "GEAR_TEST_PATH="+role,
-		"-p", "127.0.0.1::22",
-		image,
-	)
-	if err != nil {
-		return nil, err
+func (t *target) start() error {
+	if _, err := docker("start", t.ID); err != nil {
+		return err
 	}
-	t := &target{Role: role, ID: id}
-	addr, err := docker("port", id, "22/tcp")
+	addr, err := docker("port", t.ID, "22/tcp")
 	if err != nil {
-		return t, err
+		return err
 	}
 	t.Addr = addr
 	if err := waitForSSHD(addr); err != nil {
-		return t, err
+		return err
 	}
-	hostKey, err := docker("exec", id, "cat", "/etc/ssh/ssh_host_ed25519_key.pub")
-	if err != nil {
-		return t, err
-	}
-	t.HostKey = hostKey
-	return t, nil
+	t.HostKey, err = docker("exec", t.ID, "cat", "/etc/ssh/ssh_host_ed25519_key.pub")
+	return err
 }
 
-func stopTargets(targets []*target) error {
+// The SSH banner alone says nothing about the installed credentials.
+// A socket deadline also bounds the handshake after TCP connects.
+func authenticateTargets(key_path, known string, targets []target) error {
+	key, err := os.ReadFile(key_path)
+	if err != nil {
+		return err
+	}
+	signer, err := ssh.ParsePrivateKey(key)
+	if err != nil {
+		return err
+	}
+	verify, err := knownhosts.New(known)
+	if err != nil {
+		return err
+	}
+	cfg := &ssh.ClientConfig{User: "gear", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: verify}
+	for _, tgt := range targets {
+		if err := tgt.authenticate(cfg); err != nil {
+			return fmt.Errorf("authenticating %s: %w", tgt.Role, err)
+		}
+	}
+	return nil
+}
+
+func (t target) authenticate(cfg *ssh.ClientConfig) error {
+	deadline := time.Now().Add(5 * time.Second)
+	conn, err := net.DialTimeout("tcp", t.Addr, time.Until(deadline))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+	client, channels, requests, err := ssh.NewClientConn(conn, t.Addr, cfg)
+	if err != nil {
+		return err
+	}
+	return ssh.NewClient(client, channels, requests).Close()
+}
+
+func suiteContainers(label string) ([]string, error) {
+	out, err := docker("ps", "-aq", "--no-trunc", "--filter", "label="+label)
+	return strings.Fields(out), err
+}
+
+func removeSuiteContainers(label string) error {
+	ids, err := suiteContainers(label)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	_, err = docker(append([]string{"rm", "-f"}, ids...)...)
+	return err
+}
+
+func stopTargets(targets []target) error {
 	var errs []error
 	for _, t := range targets {
-		if t.ID == "" {
-			continue
-		}
 		if _, err := docker("rm", "-f", t.ID); err != nil {
 			errs = append(errs, err)
 		}
@@ -203,7 +236,7 @@ func stopTargets(targets []*target) error {
 	return errors.Join(errs...)
 }
 
-func writeKnownHosts(path string, targets []*target) error {
+func writeKnownHosts(path string, targets []target) error {
 	var sb strings.Builder
 	for _, t := range targets {
 		host, port, err := net.SplitHostPort(t.Addr)
@@ -220,7 +253,10 @@ func waitForSSHD(addr string) error {
 	for time.Now().Before(deadline) {
 		conn, err := net.DialTimeout("tcp", addr, time.Second)
 		if err == nil {
-			conn.SetReadDeadline(time.Now().Add(time.Second))
+			if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				conn.Close()
+				return err
+			}
 			banner, _ := bufio.NewReader(conn).ReadString('\n')
 			conn.Close()
 			if strings.HasPrefix(banner, "SSH-2.0-") {

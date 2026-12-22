@@ -4,7 +4,6 @@ package system_test
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,40 +15,37 @@ import (
 // runGear invokes the built binary as a real subprocess against the Vagrant
 // guest - the released interface, not any of Gear's own internal packages -
 // and reports its exit status alongside the task verdicts it logged.
-func runGear(t *testing.T, e guestEnv, inventoryPath, logPath string, extraVars ...string) (exitErr error, verdicts map[string]string) {
+func runGear(t *testing.T, e guestEnv, inventory_path, log_path string, extra_vars ...string) (map[string]string, error) {
 	t.Helper()
 	args := []string{
-		"-i", inventoryPath,
+		"-i", inventory_path,
 		"-p", "testdata/playbook.yml",
 		"-u", e.User,
 		"--ssh-key", e.KeyPath,
 		"--ssh-port", e.Port,
 		"--known-hosts", e.KnownHosts,
-		"--log", logPath,
+		"--log", log_path,
 	}
-	for _, v := range extraVars {
+	for _, v := range extra_vars {
 		args = append(args, "--extra-vars", v)
 	}
 
-	cmd := exec.Command(e.Binary, args...)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	runErr := cmd.Run()
-	if runErr != nil {
-		t.Logf("gear output:\n%s", out.String())
+	cmd := exec.CommandContext(t.Context(), e.Binary, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("gear: %w\n%s", err, out)
 	}
-	return runErr, readVerdicts(t, logPath)
+	return readVerdicts(t, log_path), nil
 }
 
 // readVerdicts collects the final verdict per task from the JSON-lines log,
 // the same artifact an operator would inspect, rather than reaching into
 // unexported engine state.
-func readVerdicts(t *testing.T, logPath string) map[string]string {
+func readVerdicts(t *testing.T, log_path string) map[string]string {
 	t.Helper()
-	file, err := os.Open(logPath)
+	file, err := os.Open(log_path)
 	if err != nil {
-		t.Fatalf("opening log %s: %v", logPath, err)
+		t.Fatalf("opening log %s: %v", log_path, err)
 	}
 	defer file.Close()
 
@@ -69,7 +65,7 @@ func readVerdicts(t *testing.T, logPath string) map[string]string {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		t.Fatalf("reading log %s: %v", logPath, err)
+		t.Fatalf("reading log %s: %v", log_path, err)
 	}
 	return verdicts
 }
@@ -91,34 +87,21 @@ func writeInventory(t *testing.T, e guestEnv) string {
 // presence through vagrant ssh rather than Gear's own report of success.
 func TestCLISmoke(t *testing.T) {
 	e := loadGuestEnv(t)
-	inventoryPath := writeInventory(t, e)
+	inventory_path := writeInventory(t, e)
 	marker := "/home/" + e.User + "/gear-system-test-marker"
 
-	env := vagrantEnv(e.VagrantDir, e.DotfileDir)
-	if err := vagrant(env, "ssh", "-c", "rm -f "+marker); err != nil {
-		t.Fatalf("clearing any leftover marker: %v", err)
-	}
-
-	dir := t.TempDir()
-	firstLog := filepath.Join(dir, "first.jsonl")
-	if err, verdicts := runGear(t, e, inventoryPath, firstLog, "marker="+marker); err != nil {
-		t.Fatalf("first gear run: %v", err)
-	} else if verdicts["create the smoke marker"] != "changed" {
-		t.Errorf("first run verdict for the marker task = %q, want %q", verdicts["create the smoke marker"], "changed")
-	}
-
-	if !checkRemoteMarker(t, e, marker) {
-		t.Fatal("marker not found on the guest after the first run")
-	}
-
-	secondLog := filepath.Join(dir, "second.jsonl")
-	if err, verdicts := runGear(t, e, inventoryPath, secondLog, "marker="+marker); err != nil {
-		t.Fatalf("second gear run: %v", err)
-	} else if verdicts["create the smoke marker"] != "ok" {
-		t.Errorf("second run verdict for the marker task = %q, want %q (no drift introduced)", verdicts["create the smoke marker"], "ok")
-	}
-
-	if !checkRemoteMarker(t, e, marker) {
-		t.Fatal("marker should still be present after the unchanged repeat")
+	env := vagrantEnv(e.VagrantDir)
+	for _, want := range []string{"changed", "ok"} {
+		log_path := filepath.Join(t.TempDir(), "gear.jsonl")
+		verdicts, err := runGear(t, e, inventory_path, log_path, "marker="+marker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := verdicts["create the smoke marker"]; got != want {
+			t.Errorf("marker verdict = %q, want %q", got, want)
+		}
+		if err := vagrant(env, "ssh", "-c", `test -f "$HOME/gear-system-test-marker"`); err != nil {
+			t.Fatalf("checking guest marker after %s: %v", want, err)
+		}
 	}
 }

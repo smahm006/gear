@@ -41,19 +41,17 @@ func TestParseFlags(t *testing.T) {
 			name: "check, forks and explicit execution order",
 			args: []string{"--check", "--forks", "5", "--execution-order", "host"},
 			want: &Flags{
-				CheckMode:              true,
-				Forks:                  5,
-				ExecutionOrder:         ExecutionOrderHost,
-				ExecutionOrderExplicit: true,
+				CheckMode:      true,
+				Forks:          5,
+				ExecutionOrder: ExecutionOrderHost,
 			},
 		},
 		{
 			name: "explicit task order still records explicitness",
 			args: []string{"--execution-order", "task"},
 			want: &Flags{
-				ExecutionOrder:         ExecutionOrderTask,
-				ExecutionOrderExplicit: true,
-				Forks:                  defaultForks,
+				ExecutionOrder: ExecutionOrderTask,
+				Forks:          defaultForks,
 			},
 		},
 		{
@@ -155,7 +153,7 @@ func TestParseVerbosity(t *testing.T) {
 }
 
 func TestParseInvalidExecutionOrder(t *testing.T) {
-	for _, bogus := range []string{"bogus", "lockstep", "independent"} {
+	for _, bogus := range []string{"", "bogus", "lockstep", "independent"} {
 		t.Run(bogus, func(t *testing.T) {
 			_, err := Parse([]string{"--execution-order", bogus})
 			if err == nil {

@@ -1,11 +1,6 @@
 package engine
 
-// Strategy selects how tasks are scheduled across hosts. Both share the
-// same per-host-per-task dispatch in RunTask; only the scheduling in Run
-// differs (D5). Named TaskOrder/HostOrder, not Lockstep/Independent, to
-// match the public --execution-order/execution_order vocabulary (D32);
-// Task and Host were already taken by the Task and Host struct types in
-// this package.
+// Strategy controls when hosts can advance to their next task.
 type Strategy int
 
 const (

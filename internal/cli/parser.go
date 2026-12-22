@@ -35,15 +35,11 @@ type Flags struct {
 	SSHPort        string
 	CheckMode      bool
 	Forks          int
-	// ExecutionOrder is the CLI override of task|host, empty when the flag
-	// was not supplied. ExecutionOrderExplicit distinguishes that omission
-	// from an explicit --execution-order task, which still outranks a
-	// play's own execution_order (D33).
-	ExecutionOrder         string
-	ExecutionOrderExplicit bool
-	Sudo                   string
-	InsecureHostKeys       bool
-	LogPath                string
+	// ExecutionOrder is empty unless the operator supplied an override.
+	ExecutionOrder   string
+	Sudo             string
+	InsecureHostKeys bool
+	LogPath          string
 }
 
 func ShowUsage() error {
@@ -152,7 +148,6 @@ func Parse(args []string) (*Flags, error) {
 			return fmt.Errorf("invalid --execution-order %q: must be one of %q, %q", value, ExecutionOrderTask, ExecutionOrderHost)
 		}
 		p.ExecutionOrder = value
-		p.ExecutionOrderExplicit = true
 		return nil
 	})
 	fs.StringVar(&p.Sudo, "sudo", "", "run tasks as this user via sudo")

@@ -1,5 +1,5 @@
 // Both schedulers bound work from task preparation through result delivery.
-// Task order waits for a whole task round to finish. Host order hosts
+// Task order waits for a whole task round to finish. In host order, hosts
 // compete for a free slot again before each task.
 
 package engine

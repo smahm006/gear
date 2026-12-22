@@ -6,19 +6,21 @@
 package system_test
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
-// guestEnv is everything the parent process provisioned and handed down to
-// this child through the environment: the connection details for the one
-// running guest, pinned through vagrant ssh-config and its host's own
-// ed25519 key, plus the path to the Gear binary built for this run.
+// guestEnv carries the provisioned guest and CLI paths to the child.
 type guestEnv struct {
 	Host       string
 	Port       string
@@ -27,7 +29,6 @@ type guestEnv struct {
 	KnownHosts string
 	Binary     string
 	VagrantDir string
-	DotfileDir string
 }
 
 const guestEnvVar = "GEAR_SYSTEM_ENV"
@@ -51,122 +52,112 @@ func runSuite() (err error) {
 		return fmt.Errorf("vagrant not found in PATH: install Vagrant and a libvirt provider to run L3 tests: %w", err)
 	}
 
-	vagrantDir, err := filepath.Abs(".")
+	dir, err := os.MkdirTemp("", "gear-system-")
 	if err != nil {
 		return err
 	}
+	defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 
-	repoRoot := filepath.Join(vagrantDir, "..", "..")
-	binDir, err := os.MkdirTemp("", "gear-system-bin-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(binDir)
-	binary := filepath.Join(binDir, "gear")
-	build := exec.Command("go", "build", "-o", binary, "./cmd/gear")
-	build.Dir = repoRoot
-	build.Stdout, build.Stderr = os.Stdout, os.Stderr
-	if err := build.Run(); err != nil {
-		return fmt.Errorf("building gear: %w", err)
-	}
-
-	dotfileDir, err := os.MkdirTemp("", "gear-system-")
-	if err != nil {
-		return err
-	}
-	// Isolates this run's libvirt domain and machine state from any other
-	// Vagrant project on the box, including a developer's own manual use of
-	// this same Vagrantfile - vagrant up never touches a VM it did not
-	// itself create under this dotfile path.
-	vg := vagrantEnv(vagrantDir, dotfileDir)
-
-	if err := vagrant(vg, "up", "--provider=libvirt"); err != nil {
-		os.RemoveAll(dotfileDir)
-		return fmt.Errorf("vagrant up: %w", err)
-	}
-	defer func() {
-		if destroyErr := vagrant(vg, "destroy", "-f"); destroyErr != nil {
-			err = errors.Join(err, fmt.Errorf("vagrant destroy: %w", destroyErr))
+	binary, _ := os.LookupEnv("GEAR_TEST_BINARY")
+	if binary == "" {
+		// Direct tagged go test runs have no Makefile build prerequisite.
+		binary = filepath.Join(dir, "gear")
+		build := exec.Command("go", "build", "-o", binary, "./cmd/gear")
+		build.Dir = "../.."
+		build.Env = append(os.Environ(), "CGO_ENABLED=0")
+		build.Stdout, build.Stderr = os.Stdout, os.Stderr
+		if err := build.Run(); err != nil {
+			return fmt.Errorf("building gear: %w", err)
 		}
-		if cleanupErr := os.RemoveAll(dotfileDir); cleanupErr != nil {
-			err = errors.Join(err, cleanupErr)
+	}
+
+	// libvirt derives the domain name from the project directory.
+	project, err := os.ReadFile("Vagrantfile")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Vagrantfile"), project, 0600); err != nil {
+		return err
+	}
+	vg := vagrantEnv(dir)
+	// Even a failed provisioner can leave a running domain.
+	defer func() {
+		if destroy_err := vagrant(vg, "destroy", "-f"); destroy_err != nil {
+			err = errors.Join(err, fmt.Errorf("vagrant destroy: %w", destroy_err))
 		}
 	}()
+	if err := vagrant(vg, "up", "--provider=libvirt"); err != nil {
+		return fmt.Errorf("vagrant up: %w", err)
+	}
 
 	cfg, err := sshConfig(vg)
 	if err != nil {
 		return err
 	}
-	hostKey, err := vagrantSSHOutput(vg, "cat", "/etc/ssh/ssh_host_ed25519_key.pub")
+	host_key, err := vagrantOutput(vg, "ssh", "-c", "cat /etc/ssh/ssh_host_ed25519_key.pub")
 	if err != nil {
 		return fmt.Errorf("reading guest host key: %w", err)
 	}
 
-	knownHosts := filepath.Join(dotfileDir, "known_hosts")
-	if err := writeKnownHosts(knownHosts, cfg.host, cfg.port, hostKey); err != nil {
+	known_hosts := filepath.Join(dir, "known_hosts")
+	if err := writeKnownHosts(known_hosts, cfg.host, cfg.port, host_key); err != nil {
 		return err
 	}
 
-	guestEnvValue := strings.Join([]string{
-		"HOST=" + cfg.host,
-		"PORT=" + cfg.port,
-		"USER=" + cfg.user,
-		"KEY=" + cfg.identityFile,
-		"KNOWN_HOSTS=" + knownHosts,
-		"BINARY=" + binary,
-		"VAGRANT_DIR=" + vagrantDir,
-		"DOTFILE_DIR=" + dotfileDir,
-	}, "\n")
+	raw, err := json.Marshal(guestEnv{
+		Host: cfg.host, Port: cfg.port, User: cfg.user, KeyPath: cfg.identityFile,
+		KnownHosts: known_hosts, Binary: binary, VagrantDir: dir,
+	})
+	if err != nil {
+		return err
+	}
 
 	suite := exec.Command(os.Args[0], os.Args[1:]...)
-	suite.Env = append(os.Environ(), guestEnvVar+"="+guestEnvValue)
+	suite.Env = append(os.Environ(), "SSH_AUTH_SOCK=", guestEnvVar+"="+string(raw))
 	suite.Stdout, suite.Stderr = os.Stdout, os.Stderr
 	return suite.Run()
 }
 
-// vagrantEnv names the environment that pins every vagrant invocation to
-// this run's Vagrantfile and its own isolated dotfile directory.
-func vagrantEnv(vagrantDir, dotfileDir string) []string {
+func vagrantEnv(dir string) []string {
 	return append(os.Environ(),
-		"VAGRANT_CWD="+vagrantDir,
-		"VAGRANT_DOTFILE_PATH="+dotfileDir,
+		"VAGRANT_CWD="+dir,
+		"VAGRANT_VAGRANTFILE=Vagrantfile",
+		"VAGRANT_DOTFILE_PATH="+filepath.Join(dir, ".vagrant"),
+		"SSH_AUTH_SOCK=",
 	)
 }
 
 func vagrant(env []string, args ...string) error {
-	cmd := exec.Command("vagrant", args...)
-	cmd.Env = env
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return cmd.Run()
+	return runVagrant(os.Stdout, env, args...)
 }
 
 func vagrantOutput(env []string, args ...string) (string, error) {
-	cmd := exec.Command("vagrant", args...)
-	cmd.Env = env
-	cmd.Stderr = os.Stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	return string(out), nil
+	var out bytes.Buffer
+	err := runVagrant(&out, env, args...)
+	return out.String(), err
 }
 
-func vagrantSSHOutput(env []string, remoteArgs ...string) (string, error) {
-	args := append([]string{"ssh", "-c"}, strings.Join(remoteArgs, " "))
-	out, err := vagrantOutput(env, args...)
-	if err != nil {
-		return "", err
+func runVagrant(stdout io.Writer, env []string, args ...string) error {
+	timeout := time.Minute
+	if args[0] == "up" {
+		timeout = 10 * time.Minute
 	}
-	return strings.TrimSpace(out), nil
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "vagrant", args...)
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Env = env
+	cmd.Stdout, cmd.Stderr = stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return errors.Join(err, ctx.Err())
+	}
+	return nil
 }
 
 type sshConfigFields struct {
 	host, port, user, identityFile string
 }
 
-// sshConfig parses "vagrant ssh-config" rather than hard-coding a libvirt
-// address: it is the one interface D31 asks the inventory to come from, and
-// the only source for the guest's generated-on-first-boot private key path.
 func sshConfig(env []string) (sshConfigFields, error) {
 	out, err := vagrantOutput(env, "ssh-config")
 	if err != nil {
@@ -174,19 +165,20 @@ func sshConfig(env []string) (sshConfigFields, error) {
 	}
 	var cfg sshConfigFields
 	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok {
 			continue
 		}
-		switch fields[0] {
+		value = strings.Trim(strings.TrimSpace(value), `"`)
+		switch key {
 		case "HostName":
-			cfg.host = fields[1]
+			cfg.host = value
 		case "Port":
-			cfg.port = fields[1]
+			cfg.port = value
 		case "User":
-			cfg.user = fields[1]
+			cfg.user = value
 		case "IdentityFile":
-			cfg.identityFile = fields[1]
+			cfg.identityFile = value
 		}
 	}
 	if cfg.host == "" || cfg.port == "" || cfg.user == "" || cfg.identityFile == "" {
@@ -197,10 +189,10 @@ func sshConfig(env []string) (sshConfigFields, error) {
 
 // writeKnownHosts pins the guest's own host key to its ssh-config address,
 // bracket-and-port form so it matches regardless of the port vagrant chose.
-func writeKnownHosts(path, host, port, hostKeyLine string) error {
-	fields := strings.Fields(hostKeyLine)
+func writeKnownHosts(path, host, port, host_key_line string) error {
+	fields := strings.Fields(host_key_line)
 	if len(fields) < 2 {
-		return fmt.Errorf("malformed host key %q", hostKeyLine)
+		return fmt.Errorf("malformed host key %q", host_key_line)
 	}
 	line := fmt.Sprintf("[%s]:%s %s %s\n", host, port, fields[0], fields[1])
 	return os.WriteFile(path, []byte(line), 0600)
@@ -212,31 +204,9 @@ func loadGuestEnv(t *testing.T) guestEnv {
 	if !ok {
 		t.Fatal("GEAR_SYSTEM_ENV not set: this test must run under TestMain's child process")
 	}
-	values := map[string]string{}
-	for _, line := range strings.Split(raw, "\n") {
-		key, value, found := strings.Cut(line, "=")
-		if found {
-			values[key] = value
-		}
+	var guest guestEnv
+	if err := json.Unmarshal([]byte(raw), &guest); err != nil {
+		t.Fatalf("decoding guest configuration: %v", err)
 	}
-	return guestEnv{
-		Host:       values["HOST"],
-		Port:       values["PORT"],
-		User:       values["USER"],
-		KeyPath:    values["KEY"],
-		KnownHosts: values["KNOWN_HOSTS"],
-		Binary:     values["BINARY"],
-		VagrantDir: values["VAGRANT_DIR"],
-		DotfileDir: values["DOTFILE_DIR"],
-	}
-}
-
-// checkRemoteMarker verifies path's existence on the guest independently of
-// anything Gear reported, the same way tests/integration reaches past the
-// tool under test with its own docker exec.
-func checkRemoteMarker(t *testing.T, e guestEnv, path string) bool {
-	t.Helper()
-	env := vagrantEnv(e.VagrantDir, e.DotfileDir)
-	_, err := vagrantOutput(env, "ssh", "-c", "test -f "+path)
-	return err == nil
+	return guest
 }

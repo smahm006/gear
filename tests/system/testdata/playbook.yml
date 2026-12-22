@@ -1,5 +1,5 @@
 # Driven by smoke_test.go against the Vagrant guest provisioned in
-# main_test.go. "marker" and "known_hosts" are passed in with --extra-vars;
+# main_test.go. Only "marker" is passed with --extra-vars.
 # connection settings come from --user/--ssh-key/--ssh-port/--known-hosts.
 - name: gear system smoke test
   groups:

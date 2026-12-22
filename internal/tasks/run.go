@@ -1,5 +1,5 @@
 // A play submits its full task sequence to the engine in one call. This
-// lets host-order hosts cross role boundaries without waiting for peers.
+// lets hosts cross role boundaries independently in host order.
 // Each host saves its results before preparing its next task.
 
 package tasks

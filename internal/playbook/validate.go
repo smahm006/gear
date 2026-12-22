@@ -40,26 +40,22 @@ func validateGroups(inventory *inventory.Inventory, play *Play) error {
 	return nil
 }
 
-// resolveExecutionOrder applies the CLI/play/default precedence of D33: an
-// explicit --execution-order outranks the play's own execution_order, which
-// outranks the task default. It also rejects any value other than task or
-// host, from either source, at load time.
+// Validate the play even when a CLI override will take precedence.
 func resolveExecutionOrder(flags *cli.Flags, play *Play) (engine.Strategy, error) {
-	order := play.ExecutionOrder
-	if flags.ExecutionOrderExplicit {
-		order = flags.ExecutionOrder
-	}
-	switch order {
-	case "", cli.ExecutionOrderTask:
-		return engine.TaskOrder, nil
-	case cli.ExecutionOrderHost:
-		return engine.HostOrder, nil
-	default:
+	order := play.ExecutionOrder.Value
+	if !play.ExecutionOrder.IsZero() && (play.ExecutionOrder.ShortTag() != "!!str" || (order != cli.ExecutionOrderTask && order != cli.ExecutionOrderHost)) {
 		return 0, &PlayValidationError{
 			Name: play.Name,
 			Err:  fmt.Errorf("invalid execution_order %q: must be %q or %q", order, cli.ExecutionOrderTask, cli.ExecutionOrderHost),
 		}
 	}
+	if flags.ExecutionOrder != "" {
+		order = flags.ExecutionOrder
+	}
+	if order == cli.ExecutionOrderHost {
+		return engine.HostOrder, nil
+	}
+	return engine.TaskOrder, nil
 }
 
 func validateHosts(hosts map[string]*inventory.Host, play *Play) error {

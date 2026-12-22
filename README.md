@@ -225,6 +225,12 @@ inventory with `-i`, a playbook with `-p`, add `--check` to preview and
 repeat `-v` to raise the detail. Run `gear --help` for the full list of
 options.
 
+By default, every host finishes a task before any starts the next.
+Set `execution_order: host` on a play to let each host advance through its
+tasks and roles independently. Every play waits for all hosts to finish.
+Pass `--execution-order task` or `--execution-order host` to override all
+plays. The concurrency limit defaults to `--forks 20`.
+
 ### Terminal UI (coming soon)
 
 A terminal user interface for following playbook runs is planned.

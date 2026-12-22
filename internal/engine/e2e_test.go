@@ -1,11 +1,11 @@
 package engine_test
 
 import (
-	"bufio"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -168,68 +168,33 @@ func TestFailedHostDropsOut(t *testing.T) {
 	}
 }
 
-// TestExecutionOrderDistinguishesProgress is the two-host CLI smoke case
-// for D32-D34: a slow and a fast host run the same two tasks, and each
-// host appends its own progress to a shared file as it goes - the only
-// way an operator would actually see the difference. Task order holds
-// every host at the barrier between "first" and "second"; host order lets
-// the fast host finish "second" before the slow host even finishes "first".
 func TestExecutionOrderDistinguishesProgress(t *testing.T) {
-	hosts := "targets:\n" +
-		"  hosts:\n" +
-		"    slow:\n" +
-		"      vars: {gear_connection: local, label: slow}\n" +
-		"    fast:\n" +
-		"      vars: {gear_connection: local, label: fast}\n"
-
-	t.Run(cli.ExecutionOrderTask, func(t *testing.T) {
-		timeline := filepath.Join(t.TempDir(), "timeline")
-		runPlay(t, &cli.Config{}, hosts, "testdata/order.yml", "--extra-vars", "timeline="+timeline, "--execution-order", cli.ExecutionOrderTask)
-		lines := readLines(t, timeline)
-		if len(lines) != 4 {
-			t.Fatalf("timeline = %v, want 4 entries", lines)
-		}
-		for _, line := range lines[:2] {
-			if !strings.HasPrefix(line, "first-") {
-				t.Fatalf("timeline = %v, want both \"first\" entries before either \"second\"", lines)
+	for _, order := range []string{cli.ExecutionOrderTask, cli.ExecutionOrderHost} {
+		t.Run(order, func(t *testing.T) {
+			timeline := filepath.Join(t.TempDir(), "timeline")
+			hosts := fmt.Sprintf(`targets:
+  env: {TIMELINE: %q}
+  hosts:
+    slow:
+      vars: {gear_connection: local, label: slow}
+    fast:
+      vars: {gear_connection: local, label: fast}
+`, timeline)
+			runPlay(t, &cli.Config{}, hosts, "testdata/order.yml", "--execution-order", order, "--extra-vars", "order="+order)
+			data, err := os.ReadFile(timeline)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-	})
-
-	t.Run(cli.ExecutionOrderHost, func(t *testing.T) {
-		timeline := filepath.Join(t.TempDir(), "timeline")
-		runPlay(t, &cli.Config{}, hosts, "testdata/order.yml", "--extra-vars", "timeline="+timeline, "--execution-order", cli.ExecutionOrderHost)
-		lines := readLines(t, timeline)
-		if len(lines) != 4 {
-			t.Fatalf("timeline = %v, want 4 entries", lines)
-		}
-		secondFast, firstSlow := -1, -1
-		for i, line := range lines {
-			switch line {
-			case "second-fast":
-				secondFast = i
-			case "first-slow":
-				if firstSlow < 0 {
-					firstSlow = i
-				}
+			lines := strings.Fields(string(data))
+			want := []string{"first-fast", "second-fast", "first-slow", "second-slow"}
+			if order == cli.ExecutionOrderTask && len(lines) == 4 {
+				slices.Sort(lines[:2])
+				slices.Sort(lines[2:])
+				want = []string{"first-fast", "first-slow", "second-fast", "second-slow"}
 			}
-		}
-		if secondFast < 0 || firstSlow < 0 || secondFast >= firstSlow {
-			t.Fatalf("timeline = %v, want fast to finish \"second\" before slow finishes \"first\"", lines)
-		}
-	})
-}
-
-func readLines(t *testing.T, path string) []string {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
+			if !slices.Equal(lines, want) {
+				t.Errorf("timeline = %s, want %v (peers may swap in task order)", data, want)
+			}
+		})
 	}
-	var lines []string
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	for scanner.Scan() {
-		lines = append(lines, scanner.Text())
-	}
-	return lines
 }
