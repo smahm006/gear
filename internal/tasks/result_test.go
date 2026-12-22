@@ -7,9 +7,11 @@ package tasks
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
+	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/exchange"
 	"github.com/smahm006/gear/internal/templar"
 )
@@ -141,5 +143,49 @@ func TestSaveReplacesStalePriorValueWholesale(t *testing.T) {
 	}
 	if _, present := saved["b"]; present {
 		t.Fatalf("result[b] = %v, want absent - the second save must replace the first wholesale", saved["b"])
+	}
+}
+
+func TestSkippedShellOutputInCommand(t *testing.T) {
+	for _, check := range []bool{false, true} {
+		sink := &collectSink{}
+		rs := newTestRunState(t, sink, "localhost")
+		rs.ParsedFlags.CheckMode = check
+		ts, err := decodeTasks(t, `- !shell
+  cmd: echo cpu
+  with: {condition: ".gear_check_mode"}
+  save: cpu
+- !shell
+  cmd: echo {{ .cpu.out }}
+  with: {condition: not .cpu.skipped}
+- !shell
+  cmd: echo {{ .cpu.out }}
+`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ts.Run(t.Context(), rs); err == nil {
+			t.Fatal("unguarded output read succeeded")
+		}
+		rs.Stop()
+		saved := rs.Runtime["localhost"]["cpu"].(map[string]any)
+		if saved["changed"] != false || saved["skipped"] != true || saved["out"] != nil {
+			t.Errorf("saved shell = %v, want skipped without change or output", saved)
+		}
+		var skips int
+		var message string
+		for _, event := range sink.events() {
+			switch e := event.(type) {
+			case events.TaskStatus:
+				if e.Verdict == events.VerdictSkipped {
+					skips++
+				}
+			case events.TaskFailed:
+				message = e.Message
+			}
+		}
+		if skips == 0 || !strings.Contains(message, "cpu.out is unavailable because the producing task was skipped") {
+			t.Errorf("check=%v skips=%d failure=%q", check, skips, message)
+		}
 	}
 }

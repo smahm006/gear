@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
 	"github.com/smahm006/gear/internal/tasks/exchange"
@@ -109,28 +108,19 @@ func TestResolveTargetUnknownHostFails(t *testing.T) {
 func TestPrepareScopesGearDelegateHostToOneOperation(t *testing.T) {
 	rs := newTestRunState(t, &collectSink{}, "origin")
 	addDelegateHost(rs, "worker")
-	own := rs.ConnectionCache.For(rs.Inventory.Hosts["origin"])
-	h := &engine.Host{Name: "origin"}
-
-	delegated := &Task{With: &modules.With{DelegateTo: "worker"}}
-	ready, err := delegated.prepare(context.Background(), rs, h, own, nil)
-	if err != nil || !ready {
-		t.Fatalf("prepare: ready=%v err=%v", ready, err)
+	m := &recordingModule{}
+	ts := Tasks{{Module: m, With: &modules.With{DelegateTo: "worker"}}, {Module: m}}
+	if err := ts.Run(t.Context(), rs); err != nil {
+		t.Fatal(err)
 	}
-	if got := h.Vars["gear_delegate_host"]; got != "worker" {
-		t.Fatalf("gear_delegate_host = %v, want worker", got)
+	if len(m.queried) != 2 {
+		t.Fatalf("queries = %d, want 2", len(m.queried))
 	}
-
-	// A later task on the same host with no delegate_to must not inherit
-	// the previous operation's binding - the normal connection and vars
-	// are restored (D10).
-	plain := &Task{}
-	ready, err = plain.prepare(context.Background(), rs, h, own, nil)
-	if err != nil || !ready {
-		t.Fatalf("prepare: ready=%v err=%v", ready, err)
+	if got := m.queried[0]["gear_delegate_host"]; got != "worker" {
+		t.Errorf("delegate = %v, want worker", got)
 	}
-	if v, ok := h.Vars["gear_delegate_host"]; ok {
-		t.Fatalf("gear_delegate_host leaked into a non-delegated task: %v", v)
+	if _, ok := m.queried[1]["gear_delegate_host"]; ok {
+		t.Error("delegate leaked into next task")
 	}
 }
 
@@ -227,5 +217,17 @@ func TestDelegateSerializesOverlappingOperationsAgainstOneTarget(t *testing.T) {
 	}
 	if tracker.maxInside != 1 {
 		t.Fatalf("max concurrent executions against the shared target = %d, want 1 - two hosts delegating to one target must serialize query through action", tracker.maxInside)
+	}
+}
+
+func TestImplicitLocalhostDelegate(t *testing.T) {
+	rs := newTestRunState(t, &collectSink{}, "origin")
+	task := shellReportTask(t, "echo {{ .gear_delegate_host }}", nil)
+	task.With = &modules.With{DelegateTo: "localhost"}
+	if err := task.Run(t.Context(), rs); err != nil {
+		t.Fatal(err)
+	}
+	if got := rs.Runtime["origin"]["result"].(map[string]any)["out"]; got != "localhost\n" {
+		t.Errorf("delegated output = %q, want localhost", got)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/smahm006/gear/internal/tasks/exchange"
 )
 
 // TestAdmitWaitingDoesNotHoldAFork proves admission is acquired before
@@ -218,4 +220,34 @@ func TestTaskOrderSingleForkWithRetries(t *testing.T) {
 	if order != "abc" {
 		t.Errorf("order = %q, want abc", order)
 	}
+}
+
+func TestAbortCancelsBeforeResultDelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		delivery := make(chan struct{})
+		waiting := make(chan struct{})
+		cancelled := make(chan struct{})
+		task := Task{Module: &dispositionModule{failHost: "bad", disposition: exchange.Abort}, Admit: func(ctx context.Context, h *Host) (func(), error) {
+			if h.Name == "waiting" {
+				close(waiting)
+				<-ctx.Done()
+				close(cancelled)
+				return nil, ctx.Err()
+			}
+			<-waiting
+			return func() {}, nil
+		}}
+		go Run(t.Context(), newHosts("waiting", "bad"), []Task{task}, Options{Forks: 2}, func(out TaskOutcome) {
+			if out.Host == "bad" {
+				<-delivery
+			}
+		})
+		synctest.Wait()
+		select {
+		case <-cancelled:
+		default:
+			t.Error("admission still waiting while abort result is being delivered")
+		}
+		close(delivery)
+	})
 }

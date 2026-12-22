@@ -4,7 +4,9 @@ package templar
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"strings"
 	"text/template"
 	"text/template/parse"
 )
@@ -34,6 +36,18 @@ func render(text string, trees map[string]*parse.Tree, vars map[string]any) (str
 	}
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, vars); err != nil {
+		// text/template exposes the failing action only in its execution
+		// diagnostic. Inspect that path alone, preserving lazy branches and
+		// the original error for anything other than a skipped output.
+		if _, tail, ok := strings.Cut(err.Error(), " at <."); ok {
+			if path, _, ok := strings.Cut(tail, ">: map has no entry for key "); ok {
+				_, lookup_err := lookupField(vars, strings.Split(path, "."))
+				var unavailable *UnavailableSkippedFieldError
+				if errors.As(lookup_err, &unavailable) {
+					err = unavailable
+				}
+			}
+		}
 		return "", fmt.Errorf("rendering %q: %w", text, err)
 	}
 	return buf.String(), nil

@@ -127,3 +127,11 @@ func TestTaskUnsupportedAndModifierIsRejected(t *testing.T) {
 		t.Fatal("decodeTasks(unsupported and modifier) = nil error, want a rejection")
 	}
 }
+
+func TestTaskRejectsInvalidModifiers(t *testing.T) {
+	for _, field := range []string{"save: gear_check_mode", "report: {changed: 5}", "and: {delay: 0}", "and: {errors: ''}", "with: {sudo: ''}"} {
+		if _, err := decodeTasks(t, "- !shell\n  cmd: echo hi\n  "+field+"\n"); err == nil {
+			t.Errorf("decodeTasks accepted %q", field)
+		}
+	}
+}

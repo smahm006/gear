@@ -32,6 +32,7 @@ Gear is built on four ideas.
   - [A list](#a-list)
   - [A mapping](#a-mapping)
 - [Variables and expressions](#variables-and-expressions)
+- [Task results and execution](#task-results-and-execution)
 - [Interfaces](#interfaces)
   - [Command line](#command-line)
   - [Terminal UI (coming soon)](#terminal-ui-coming-soon)
@@ -247,6 +248,33 @@ Arithmetic requires numbers. Integer division truncates toward zero and
 point. Overflow, non-finite results and zero divisors are errors. `ceil`,
 `floor` and `round` return signed 64-bit integers. Halfway values round away
 from zero, so `round -2.5` gives `-3`.
+
+## Task results and execution
+
+Use `save: cpu` to make the final result available to later tasks on the
+same host. An executed shell supplies `.cpu.rc`, `.cpu.out` and `.cpu.err`.
+In `--check`, Gear previews the command and counts it as skipped. A false
+condition also replaces any previous save with a skipped result. Guard
+dependent tasks with `with: {condition: "not .cpu.skipped"}`.
+
+Use `report.changed` and `report.failed` to classify the result of each
+attempt. Both expressions see the same original values. For example,
+`and: {retry: 2, delay: 3, errors: ignore}` permits three attempts with
+three seconds between them. The default delay is one second. After the
+last failure, `ignore` continues with a visible failed result, `fail`
+(the default) drops the host for this play, and `abort` stops the playbook.
+Connection and template errors remain fatal to the affected host.
+
+`with.delegate_to` selects the execution target. The original host keeps
+its variables and owns the result. **A templated target can run commands
+on the controller** through `localhost` or any local inventory alias.
+Treat remote values used in delegation and commands as untrusted.
+An explicit inventory entry for `localhost` takes precedence over the
+built-in local target.
+
+The effective `gear_sudo` comes from task `with.sudo`, play `sudo`, the
+target's inventory `gear_sudo`, then `--sudo USER`, in that order.
+Use YAML `false` to disable inherited escalation for that scope.
 
 ## Interfaces
 

@@ -138,3 +138,12 @@ func TestJSONLInterleavedRoles(t *testing.T) {
 		t.Errorf("interleaved roles = %+v", lines)
 	}
 }
+
+func TestJSONLSkipHasNoExitStatus(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSONL(&buf, "run", time.Time{})
+	j.Handle(events.Envelope{Event: events.TaskStatus{Verdict: events.VerdictSkipped}})
+	if got := parseLines(t, &buf)[0]; got.RC != nil {
+		t.Errorf("skipped task rc = %d, want omitted", *got.RC)
+	}
+}

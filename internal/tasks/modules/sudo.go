@@ -47,12 +47,15 @@ func (s *SudoSetting) UnmarshalYAML(value *yamlx.Node) error {
 	}
 	switch value.Tag {
 	case "!!bool":
-		disabled, err := strconv.ParseBool(value.Value)
-		if err != nil || disabled {
+		enabled, err := strconv.ParseBool(value.Value)
+		if err != nil || enabled {
 			return &InvalidSudoValueError{Value: value.Value}
 		}
 		s.state = sudoDisabled
 	case "!!str":
+		if value.Value == "" {
+			return &InvalidSudoValueError{}
+		}
 		s.state = sudoUser
 		s.user = value.Value
 	default:

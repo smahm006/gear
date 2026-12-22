@@ -121,14 +121,31 @@ func (Summary) event() {}
 // differ, before the engine decides whether to act. Rendered at -vv and
 // above.
 type TaskCheckStatus struct {
-	Role    string
-	Host    string
-	Task    string
-	Verdict CheckVerdict
-	Changes []string
+	Role            string
+	Host            string
+	Task            string
+	Verdict         CheckVerdict
+	PredictedChange *bool
+	Message         string
+	Changes         []string
 }
 
 func (TaskCheckStatus) event() {}
+
+// Outcome resolves a preview for the summary without losing the query verdict.
+func (e TaskCheckStatus) Outcome() Verdict {
+	if e.Verdict == CheckWouldExecute {
+		return VerdictSkipped
+	}
+	changed := e.Verdict != CheckMatched
+	if e.PredictedChange != nil {
+		changed = *e.PredictedChange
+	}
+	if changed {
+		return VerdictChanged
+	}
+	return VerdictOK
+}
 
 // TaskStatus reports one host's outcome for a task: the verdict, which
 // fields changed, the command that ran (shown at -v and above) and its

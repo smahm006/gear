@@ -6,17 +6,9 @@ import (
 	"time"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/tasks/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
-
-func TestDecorateModuleWithNoReportReturnsSameModule(t *testing.T) {
-	inner := &alwaysFailModule{}
-	if decorateModule(inner, nil) != engine.Module(inner) {
-		t.Fatal("decorateModule(m, nil) should return m unwrapped")
-	}
-}
 
 func TestRetryPolicyResolvesErrorsToDisposition(t *testing.T) {
 	cases := []struct {

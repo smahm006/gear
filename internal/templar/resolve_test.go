@@ -409,3 +409,12 @@ func TestConditionRequiresNativeBoolean(t *testing.T) {
 		}
 	}
 }
+
+func TestSkippedResultTypoIsUndefined(t *testing.T) {
+	vars := map[string]any{"cpu": map[string]any{"skipped": true, "skip_reason": "condition"}}
+	_, err := Resolve("{{ .cpu.typo }}", vars)
+	var undefined *UndefinedPathError
+	if !errors.As(err, &undefined) {
+		t.Errorf("typo error = %v, want UndefinedPathError", err)
+	}
+}

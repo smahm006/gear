@@ -1,12 +1,15 @@
 package tasks
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/smahm006/gear/internal/connection"
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
@@ -90,18 +93,18 @@ func TestReportRetiresChangedWhenAndFailedWhen(t *testing.T) {
 func TestReportApplyIsANoOpWithNeitherAxisSet(t *testing.T) {
 	r := &Report{}
 	resp := &exchange.TaskResponse{Type: exchange.Created}
-	out, err := r.apply(resp, nil)
-	if err != nil || out.Type != exchange.Created {
-		t.Fatalf("apply = %+v, %v, want the original verdict untouched", out, err)
+	err := r.apply(&engine.TaskOutcome{Response: resp}, nil)
+	if err != nil || resp.Type != exchange.Created {
+		t.Fatalf("apply = %+v, %v, want the original verdict untouched", resp, err)
 	}
 }
 
 func TestReportApplyKeepsSkippedWorkSkipped(t *testing.T) {
 	r := &Report{Changed: mustCondition(t, "true"), Failed: mustCondition(t, "true")}
 	resp := &exchange.TaskResponse{Type: exchange.Skipped}
-	out, err := r.apply(resp, nil)
-	if err != nil || out.Type != exchange.Skipped {
-		t.Fatalf("apply(skipped) = %+v, %v, want Skipped untouched", out, err)
+	err := r.apply(&engine.TaskOutcome{Response: resp}, nil)
+	if err != nil || resp.Type != exchange.Skipped {
+		t.Fatalf("apply(skipped) = %+v, %v, want Skipped untouched", resp, err)
 	}
 }
 
@@ -109,9 +112,9 @@ func TestReportApplyNeverMasksAnExistingResponseError(t *testing.T) {
 	boom := errors.New("boom")
 	r := &Report{Failed: mustCondition(t, "false")}
 	resp := &exchange.TaskResponse{Type: exchange.Failed, Error: boom}
-	out, err := r.apply(resp, nil)
-	if err != nil || out.Error != boom || out.Type != exchange.Failed {
-		t.Fatalf("apply(infra error) = %+v, %v, want the original error and Failed type untouched", out, err)
+	err := r.apply(&engine.TaskOutcome{Response: resp}, nil)
+	if err != nil || resp.Error != boom || resp.Type != exchange.Failed {
+		t.Fatalf("apply(infra error) = %+v, %v, want the original error and Failed type untouched", resp, err)
 	}
 }
 
@@ -258,5 +261,69 @@ func TestReportOverrideRunsTheIdenticalActionButReportsNoChange(t *testing.T) {
 		if ts, ok := e.(events.TaskStatus); ok && ts.Verdict != events.VerdictOK {
 			t.Errorf("Verdict = %v, want OK to agree with the saved changed=false", ts.Verdict)
 		}
+	}
+}
+
+func TestReportCannotAcceptCommandSetupFailure(t *testing.T) {
+	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs.Status.Hosts["localhost"].Environment["invalid key"] = "x"
+	task := shellReportTask(t, "true", &Report{Failed: mustCondition(t, "false")})
+	task.And = &modules.And{Errors: modules.ErrorsIgnore}
+	if err := task.Run(t.Context(), rs); err == nil {
+		t.Error("Task.Run accepted an invalid command environment")
+	}
+}
+
+type queryStub struct {
+	engine.Module
+	verdict exchange.Request
+}
+
+func (m queryStub) Query(context.Context, connection.Connection, map[string]any) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: m.verdict, Observed: map[string]any{"state": "original"}}, nil
+}
+
+func TestReportMatchedTaskUsesRawResult(t *testing.T) {
+	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs.Status.HostVariables["localhost"]["changed"] = true
+	task := &Task{Module: queryStub{verdict: exchange.IsMatched}, Report: &Report{Changed: mustCondition(t, "not .changed")}, Save: "result"}
+	if err := task.Run(t.Context(), rs); err != nil {
+		t.Fatal(err)
+	}
+	if got := rs.Runtime["localhost"]["result"].(map[string]any)["changed"]; got != true {
+		t.Errorf("changed = %v, want true", got)
+	}
+}
+
+func TestReportChecksBothExpressions(t *testing.T) {
+	rs := newTestRunState(t, &collectSink{}, "localhost")
+	task := shellReportTask(t, "exit 1", &Report{Changed: mustCondition(t, ".missing")})
+	task.And = &modules.And{Errors: modules.ErrorsIgnore}
+	if err := task.Run(t.Context(), rs); err == nil {
+		t.Error("Task.Run ignored a missing report field")
+	}
+}
+
+func TestQueryPreviewReporting(t *testing.T) {
+	for _, tc := range []struct {
+		expr               string
+		changed, uncertain bool
+	}{
+		{expr: "false"},
+		{expr: ".missing", changed: true, uncertain: true},
+	} {
+		t.Run(tc.expr, func(t *testing.T) {
+			rs := newTestRunState(t, &collectSink{}, "localhost")
+			rs.ParsedFlags.CheckMode = true
+			task := &Task{Module: queryStub{verdict: exchange.NeedsModification}, Report: &Report{Changed: mustCondition(t, tc.expr)}, Save: "result"}
+			if err := task.Run(t.Context(), rs); err != nil {
+				t.Fatal(err)
+			}
+			got := rs.Runtime["localhost"]["result"].(map[string]any)
+			message, _ := got["msg"].(string)
+			if got["state"] != "original" || got["changed"] != tc.changed || strings.Contains(message, "uncertain") != tc.uncertain {
+				t.Errorf("preview = %v, want original state changed=%t uncertain=%t", got, tc.changed, tc.uncertain)
+			}
+		})
 	}
 }

@@ -6,11 +6,10 @@
 package tasks
 
 import (
-	"context"
 	"fmt"
 	"maps"
+	"strconv"
 
-	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/tasks/exchange"
 	"github.com/smahm006/gear/internal/templar"
@@ -72,120 +71,69 @@ func parseReportExpr(field string, node *yamlx.Node) (*templar.Condition, error)
 	if node.Kind == 0 {
 		return nil, nil
 	}
-	if node.Kind != yamlx.ScalarNode {
+	if node.Kind != yamlx.ScalarNode || (node.Tag != "!!bool" && node.Tag != "!!str") {
 		return nil, &InvalidReportValueError{Field: field}
 	}
 	expr := node.Value
-	if yamlx.NodeTag(node) == "!bool" {
+	if node.Tag == "!!bool" {
 		var b bool
 		if err := yamlx.Decode(node, &b); err != nil {
 			return nil, err
 		}
-		if b {
-			expr = "true"
-		} else {
-			expr = "false"
-		}
+		expr = strconv.FormatBool(b)
 	}
 	return templar.ParseCondition(expr)
 }
 
-// apply reclassifies resp's verdict per r, evaluated against vars merged
-// with this attempt's typed result fields - fields win on a name
-// collision, so a shell's own .rc is never shadowed by an unrelated host
-// variable of the same name (D12). Skipped responses and infrastructure
-// errors (resp.Error, or err from the module call itself) are untouched -
-// reporting reclassifies a result the task actually produced, not an
-// infrastructure failure that prevented one. A Report with neither axis
-// set - "report:" alone - is a no-op, preserving the module's own verdict
-// rather than collapsing it into the three generic buckets below for no
-// reason.
-func (r *Report) apply(resp *exchange.TaskResponse, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	if resp == nil || resp.Error != nil || resp.Type == exchange.Skipped {
-		return resp, nil
+// apply evaluates both axes against the same raw result. A shell preview
+// has no process output. Query previews retain the query evidence even if
+// the reported change differs or an expression cannot yet be resolved.
+func (r *Report) apply(out *engine.TaskOutcome, vars map[string]any) error {
+	if r == nil || (r.Changed == nil && r.Failed == nil) {
+		return nil
 	}
-	if r.Changed == nil && r.Failed == nil {
-		return resp, nil
+	resp := out.Response
+	query_preview := resp.CheckMode && out.Request != nil && out.Request.Type != exchange.Execute
+	if resp.Error != nil || (resp.Type == exchange.Skipped && !query_preview) {
+		return nil
 	}
-
-	condVars := mergeReportFields(vars, resp.Fields)
-
-	failed := resp.Type == exchange.Failed
-	if r.Failed != nil {
-		v, err := r.Failed.Eval(condVars)
-		if err != nil {
-			resp.Type, resp.Error = exchange.Failed, err
-			return resp, err
-		}
-		failed = v
+	raw := make(map[string]any, len(vars)+len(out.Result))
+	maps.Copy(raw, vars)
+	maps.Copy(raw, out.Result)
+	failed, err := reportValue(r.Failed, raw, out.Result["failed"].(bool))
+	if err != nil {
+		return reportError(out, "failed", err)
 	}
-	if failed {
+	changed, err := reportValue(r.Changed, raw, out.Result["changed"].(bool))
+	if err != nil {
+		return reportError(out, "changed", err)
+	}
+	out.Result["failed"], out.Result["changed"] = failed, changed
+	switch {
+	case failed:
 		resp.Type = exchange.Failed
-		return resp, nil
-	}
-
-	changed := exchange.ChangedVerdict(resp.Type)
-	if r.Changed != nil {
-		v, err := r.Changed.Eval(condVars)
-		if err != nil {
-			resp.Type, resp.Error = exchange.Failed, err
-			return resp, err
-		}
-		changed = v
-	}
-	if changed {
+	case resp.CheckMode:
+		// Keep the query verdict separate from the predicted change.
+	case changed:
 		resp.Type = exchange.Executed
-	} else {
+	default:
 		resp.Type = exchange.Validated
 	}
-	return resp, nil
+	return nil
 }
 
-// mergeReportFields copies vars and layers fields over it, so evaluating a
-// report expression never mutates the map callers share with the rest of
-// this host's task.
-func mergeReportFields(vars, fields map[string]interface{}) map[string]interface{} {
-	merged := make(map[string]interface{}, len(vars)+len(fields))
-	maps.Copy(merged, vars)
-	maps.Copy(merged, fields)
-	return merged
-}
-
-// reportPolicy wraps a module's write methods so report.changed and
-// report.failed reevaluate against every attempt's own raw result,
-// including each retry (D14), rather than once after the fact.
-type reportPolicy struct {
-	engine.Module
-	report *Report
-}
-
-// Passive forwards to the wrapped module so engine.Passive still sees
-// through the wrapper (D38) - report.changed/failed does not change
-// whether a module needs a connection.
-func (p *reportPolicy) Passive() bool {
-	return engine.Passive(p.Module)
-}
-
-func (p *reportPolicy) call(vars map[string]interface{}, fn func() (*exchange.TaskResponse, error)) (*exchange.TaskResponse, error) {
-	resp, err := fn()
-	if err != nil {
-		return resp, err
+func reportValue(condition *templar.Condition, vars map[string]any, fallback bool) (bool, error) {
+	if condition == nil {
+		return fallback, nil
 	}
-	return p.report.apply(resp, vars)
+	return condition.Eval(vars)
 }
 
-func (p *reportPolicy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return p.call(vars, func() (*exchange.TaskResponse, error) { return p.Module.Create(ctx, conn, req, vars) })
-}
-
-func (p *reportPolicy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return p.call(vars, func() (*exchange.TaskResponse, error) { return p.Module.Modify(ctx, conn, req, vars) })
-}
-
-func (p *reportPolicy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return p.call(vars, func() (*exchange.TaskResponse, error) { return p.Module.Remove(ctx, conn, req, vars) })
-}
-
-func (p *reportPolicy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return p.call(vars, func() (*exchange.TaskResponse, error) { return p.Module.Execute(ctx, conn, req, vars) })
+func reportError(out *engine.TaskOutcome, axis string, err error) error {
+	if !out.Response.CheckMode {
+		return fmt.Errorf("report.%s: %w", axis, err)
+	}
+	out.Response.Message = fmt.Sprintf("uncertain preview for report.%s: %v", axis, err)
+	out.Result["msg"] = out.Response.Message
+	return nil
 }

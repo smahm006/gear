@@ -14,6 +14,7 @@ import (
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/merge"
 	"github.com/smahm006/gear/internal/playbook/state"
 	"github.com/smahm006/gear/internal/templar"
@@ -110,20 +111,18 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 			}
 			rs.Bus.Publish(events.TaskBanner{Task: t.Name, Role: role})
 		})
-		module := decorateModule(t.Module, t.Report)
+
 		retries, delay, onFailure := retryPolicy(t.And)
 		for _, item := range items {
-			prepare := func(ctx context.Context, h *engine.Host) (bool, error) {
-				banner()
-				return t.prepare(ctx, rs, h, targets[h.Name], item)
-			}
 			admit := func(ctx context.Context, h *engine.Host) (func(), error) {
+				banner()
 				return t.admit(ctx, rs, h, targets[h.Name], item)
 			}
 			steps = append(steps, engine.Task{
 				Name:      t.Name,
 				Role:      role,
-				Module:    module,
+				Module:    t.Module,
+				Report:    t.Report.apply,
 				Save:      t.Save,
 				Prepare:   prepare,
 				Admit:     admit,
@@ -136,12 +135,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 	return steps, nil
 }
 
-// resolveVars builds one attempt's variable map and reports whether
-// with.condition still lets it run. admit and prepare each call this
-// independently, every attempt - it is pure and does no I/O, so
-// recomputing it twice costs nothing and keeps the two phases decoupled
-// (D35): admit never needs to hand prepare anything beyond the target it
-// already locked.
+// resolveVars builds a private view once per attempt, before target selection.
 func (t *Task) resolveVars(rs *state.RunState, host string, item any, sudo string) (map[string]any, bool, error) {
 	var defaults map[string]any
 	if t.scope != nil {
@@ -180,66 +174,52 @@ func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars ma
 		return nil, "", err
 	}
 	host, ok := rs.Inventory.LookupHost(name)
-	if !ok {
+	if !ok && name == "localhost" {
+		host = inventory.NewHost(name)
+	} else if !ok {
 		return nil, "", &UnknownDelegateError{Name: name}
 	}
+	vars["gear_delegate_host"] = name
+	vars["gear_sudo"] = resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, host)
 	return rs.ConnectionCache.For(host), name, nil
 }
 
-// admit resolves this attempt's target and serializes it against any
-// other ordinary or delegated work sharing it (D35, D10), before a fork
-// is ever requested. A false condition or a target no delegate needs
-// locking yet (resolveVars declined) admits nothing - prepare will reach
-// the same conclusion and skip without ever having contended for a lock.
+// admit locks exactly the target that prepare will dial under the fork cap.
 func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any) (func(), error) {
 	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, rs.Status.Hosts[h.Name])
-	vars, ok, err := t.resolveVars(rs, h.Name, item, sudo)
-	if err != nil || !ok || engine.Passive(t.Module) {
-		return func() {}, nil
-	}
-	target, _, err := t.resolveTarget(rs, own, vars)
+	vars, ready, err := t.resolveVars(rs, h.Name, item, sudo)
 	if err != nil {
 		return nil, err
 	}
-	return target.Admit(ctx)
+	if !ready {
+		h.Vars = nil
+		return func() {}, nil
+	}
+	h.Vars = vars
+	if engine.Passive(t.Module) {
+		return func() {}, nil
+	}
+	h.Target, _, err = t.resolveTarget(rs, own, vars)
+	if err != nil {
+		return nil, err
+	}
+	return h.Target.Admit(ctx)
 }
 
-// prepare runs after the previous result has been saved on this host and
-// after admit has already serialized access to whichever target this
-// attempt resolves to. Skip before dialing when the host does not meet
-// the condition.
-func (t *Task) prepare(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any) (bool, error) {
-	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, rs.Status.Hosts[h.Name])
-	vars, ok, err := t.resolveVars(rs, h.Name, item, sudo)
-	if err != nil || !ok {
-		return false, err
+func prepare(ctx context.Context, h *engine.Host) (bool, error) {
+	if h.Vars == nil {
+		return false, nil
 	}
-	if engine.Passive(t.Module) {
-		// Connection-free work (D2): never dial, even for a host whose
-		// target would otherwise fail - there is nothing here that needs
-		// one.
-		h.Conn, h.Vars = connection.NewAbsent(), vars
+	if h.Target == nil {
+		h.Conn = connection.NewAbsent()
 		return true, nil
 	}
-	target, delegate, err := t.resolveTarget(rs, own, vars)
-	if err != nil {
-		return false, err
-	}
-	if delegate != "" {
-		vars["gear_delegate_host"] = delegate
-		// The execution target's own inventory gear_sudo is the fallback
-		// here, not the originating host's - delegation moves where a
-		// task runs, and an inherited sudo setting follows it.
-		if delegateHost, ok := rs.Inventory.LookupHost(delegate); ok {
-			sudo = resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, delegateHost)
-			vars["gear_sudo"] = sudo
-		}
-	}
-	conn, err := target.Connect(ctx, sudo)
+	sudo := h.Vars["gear_sudo"].(string)
+	conn, err := h.Target.Connect(ctx, sudo)
 	if err != nil {
 		return false, &connectError{err}
 	}
-	h.Conn, h.Vars = conn, vars
+	h.Conn = conn
 	return true, nil
 }
 

@@ -265,3 +265,10 @@ alpha:
 		}
 	}
 }
+
+func TestGearSudoRejectsEmptyUsername(t *testing.T) {
+	path := writeInventory(t, "targets:\n  vars: {gear_sudo: ''}\n  hosts: [localhost]\n")
+	if err := NewInventory().Load(path); err == nil {
+		t.Error("Load accepted an empty gear_sudo username")
+	}
+}

@@ -7,6 +7,7 @@ package modules
 
 import (
 	"context"
+	"errors"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/tasks/exchange"
@@ -78,6 +79,12 @@ func (s *Shell) Execute(ctx context.Context, conn connection.Connection, req *ex
 	}
 
 	resp := conn.Execute(ctx, cmd)
+	if resp.Error != nil {
+		return resp, resp.Error
+	}
+	if resp.CommandResult == nil {
+		return resp, errors.New("shell: missing command result")
+	}
 	if resp.Type != exchange.Failed {
 		resp.Type = exchange.Executed
 	}

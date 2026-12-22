@@ -1,6 +1,4 @@
-// errors_test.go exercises D13's three and.errors policies end to end
-// through Tasks.Run - saves, events and totals - rather than just the
-// decorateModule unit in isolation (decorate_test.go).
+// Exercise failure policies through saves, events and totals.
 
 package tasks
 

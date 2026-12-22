@@ -129,10 +129,10 @@ func (e *ReservedFieldError) Error() string {
 	return fmt.Sprintf("module field %q collides with a reserved result field", e.Field)
 }
 
-// ChangedVerdict reports whether t is one of the verdicts that actually
+// changedVerdict reports whether t is one of the verdicts that actually
 // wrote something - the baseline a report.changed override (D12) starts
 // from before any expression runs.
-func ChangedVerdict(t Response) bool {
+func changedVerdict(t Response) bool {
 	switch t {
 	case Created, Modified, Removed, Executed:
 		return true
@@ -149,8 +149,8 @@ func ChangedVerdict(t Response) bool {
 // with req.Type naming a would-be write reports the predicted change
 // without claiming the write happened.
 func BuildResult(req *TaskRequest, resp *TaskResponse) (Result, error) {
-	changed := ChangedVerdict(resp.Type)
-	if resp.Type == Skipped && req != nil && req.Type != IsMatched {
+	changed := changedVerdict(resp.Type)
+	if resp.Type == Skipped && req != nil && req.Type != IsMatched && req.Type != Execute {
 		changed = true
 	}
 

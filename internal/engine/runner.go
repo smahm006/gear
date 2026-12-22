@@ -19,10 +19,13 @@ import (
 type Task struct {
 	// In single-fork task order the next host may start when this one sleeps.
 	onDelay func()
+	abort   context.CancelFunc
 
 	Name   string
 	Role   string
 	Module Module
+	// Report classifies the raw result before retry and failure policy.
+	Report func(*TaskOutcome, map[string]any) error
 	// Save is this task's save: name (D1), opaque to the engine - it is
 	// copied onto every TaskOutcome purely for the caller to key its own
 	// variable write, same as Role.
@@ -53,9 +56,11 @@ type Task struct {
 // Host is one target of a play: its connection and the per-host variable
 // map passed to every module call.
 type Host struct {
-	Name string
-	Conn connection.Connection
-	Vars map[string]interface{}
+	// Target is the admitted transport for this attempt, before dialing.
+	Target *connection.Target
+	Name   string
+	Conn   connection.Connection
+	Vars   map[string]interface{}
 }
 
 // TaskOutcome is one host's result for one task. Results are delivered to
@@ -81,8 +86,7 @@ type Options struct {
 	Forks int
 	// Strategy selects the scheduler (D5).
 	Strategy Strategy
-	// CheckMode, when set, runs Query alone - no Create, Modify, Remove
-	// or Execute call ever happens (D8).
+	// CheckMode suppresses actions except for explicit passive modules.
 	CheckMode bool
 }
 
@@ -117,17 +121,18 @@ func (e *abortedError) Error() string { return "playbook aborted" }
 // With one fork in task order, first attempts start in inventory order.
 // A sleeping retry lets the next host proceed before the retry finishes.
 func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResult func(TaskOutcome)) map[string]error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 
 	var mu sync.Mutex
 	failed := make(map[string]error)
-	aborted := false
+	abort := func() { cancel(&abortedError{}) }
 
 	forks := max(1, opts.Forks)
 	sem := newCapacity(forks)
 
 	runOne := func(h *Host, t Task) bool {
+		t.abort = abort
 		outcome := t.run(ctx, *h, opts.CheckMode, sem)
 		onResult(outcome)
 		if !outcome.Failed() {
@@ -139,22 +144,18 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 		}
 		mu.Lock()
 		failed[h.Name] = err
-		if outcome.Response != nil && outcome.Response.Disposition == exchange.Abort {
-			aborted = true
-			cancel()
-		}
 		mu.Unlock()
 		return false
 	}
 
 	switch opts.Strategy {
 	case HostOrder:
-		runHostOrder(ctx, hosts, tasks, runOne)
+		runHostOrder(hosts, tasks, runOne)
 	default:
 		runTaskOrder(ctx, hosts, tasks, failed, forks, runOne)
 	}
 
-	if aborted {
+	if _, aborted := context.Cause(ctx).(*abortedError); aborted {
 		// Every host still live when the abort fired - including one
 		// never dispatched for this task round - drops from the play too,
 		// so no later task or play sees a host that survived only because
@@ -220,15 +221,11 @@ func runTaskOrder(ctx context.Context, hosts []*Host, tasks []Task, failed map[s
 
 // runHostOrder runs each host through its full task list on its own
 // schedule - one host can be on task 3 while another is still on task 1.
-func runHostOrder(ctx context.Context, hosts []*Host, tasks []Task, runOne func(*Host, Task) bool) {
+func runHostOrder(hosts []*Host, tasks []Task, runOne func(*Host, Task) bool) {
 	var wg sync.WaitGroup
 	for _, h := range hosts {
 		wg.Go(func() {
 			for _, t := range tasks {
-				if ctx.Err() != nil {
-					runOne(h, t) // Record cancellation for this host.
-					return
-				}
 				if !runOne(h, t) {
 					return
 				}
@@ -259,14 +256,14 @@ func (o TaskOutcome) Failed() bool {
 // intermediate attempt is ever reported to the caller.
 func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOutcome {
 	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save}
-	var attempts int
-	for {
+	for attempt := 1; ; attempt++ {
+		out.Request, out.Response, out.Result = nil, nil, nil
 		if err := ctx.Err(); err != nil {
 			out.Err = err
 			return out
 		}
-		attempts++
-		release, err := t.admit(ctx, &h)
+		host := h
+		release, err := t.admit(ctx, &host)
 		if err != nil {
 			out.Err = err
 			return out
@@ -276,31 +273,38 @@ func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOut
 			out.Err = err
 			return out
 		}
-		skipped, err := t.attempt(ctx, &h, check, &out)
-		sem.release()
+		out.Err = t.attempt(ctx, &host, check, &out)
 		release()
-		if skipped || err != nil {
-			return out
+		if out.Err == nil {
+			if t.Retries > 0 && out.Request != nil {
+				out.Response.Attempts = attempt
+			}
+			out.Result, out.Err = exchange.BuildResult(out.Request, out.Response)
+			if out.Err == nil && t.Report != nil {
+				out.Err = t.Report(&out, host.Vars)
+			}
 		}
-		if out.Response == nil || out.Response.Type != exchange.Failed || attempts > t.Retries {
-			break
+		retry := out.Err == nil && out.Response.Type == exchange.Failed && attempt <= t.Retries
+		if out.Err != nil {
+			out.Result = nil
+		} else if !retry && out.Response.Type == exchange.Failed {
+			if out.Response.Disposition == exchange.Drop {
+				out.Response.Disposition = t.OnFailure
+			}
+			// Cancel queued work before releasing the fork or publishing events.
+			if out.Response.Disposition == exchange.Abort && t.abort != nil {
+				t.abort()
+			}
+		}
+		sem.release()
+		if !retry {
+			return out
 		}
 		if t.onDelay != nil {
 			t.onDelay()
 		}
 		sleep(ctx, t.Delay)
 	}
-
-	if out.Response != nil {
-		if t.Retries > 0 {
-			out.Response.Attempts = attempts
-		}
-		if out.Response.Type == exchange.Failed && out.Response.Disposition == exchange.Drop {
-			out.Response.Disposition = t.OnFailure
-		}
-		out.Result, out.Err = exchange.BuildResult(out.Request, out.Response)
-	}
-	return out
 }
 
 // admit resolves and locks this attempt's target ahead of fork
@@ -312,27 +316,21 @@ func (t Task) admit(ctx context.Context, h *Host) (func(), error) {
 	return t.Admit(ctx, h)
 }
 
-// attempt runs one prepare/query/dispatch cycle into out, reporting
-// skipped for a false condition (never retried) and any error that ends
-// the attempt loop outright (an infrastructure failure, never retried;
-// ctx cancellation).
-func (t Task) attempt(ctx context.Context, h *Host, check bool, out *TaskOutcome) (skipped bool, err error) {
+// attempt executes one admitted operation. A false condition never queries.
+func (t Task) attempt(ctx context.Context, h *Host, check bool, out *TaskOutcome) error {
 	if t.Prepare != nil {
-		ready, prepErr := t.Prepare(ctx, h)
-		if prepErr != nil {
-			out.Err = prepErr
-			return false, prepErr
+		ready, err := t.Prepare(ctx, h)
+		if err != nil {
+			return err
 		}
 		if !ready {
-			out.Response = exchange.NewTaskResponse()
-			out.Response.Type = exchange.Skipped
-			out.Response.SkipReason = exchange.SkipCondition
-			out.Result, out.Err = exchange.BuildResult(nil, out.Response)
-			return true, nil
+			out.Response = &exchange.TaskResponse{Type: exchange.Skipped, SkipReason: exchange.SkipCondition, CheckMode: check}
+			return nil
 		}
 	}
-	out.Request, out.Response, out.Err = RunTask(ctx, h.Conn, t.Module, h.Vars, check)
-	return false, out.Err
+	var err error
+	out.Request, out.Response, err = RunTask(ctx, h.Conn, t.Module, h.Vars, check)
+	return err
 }
 
 // sleep waits for d, or until ctx is cancelled, whichever comes first.

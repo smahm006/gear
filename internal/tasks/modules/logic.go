@@ -102,10 +102,11 @@ const defaultDelay = time.Second
 
 // And carries a task's error-handling modifiers.
 type And struct {
-	Errors ErrorPolicy `yaml:"errors"`
-	Retry  int         `yaml:"retry"`
-	Delay  int         `yaml:"delay"`
-	Notify string      `yaml:"notify"`
+	delaySet bool
+	Errors   ErrorPolicy `yaml:"errors"`
+	Retry    int         `yaml:"retry"`
+	Delay    int         `yaml:"delay"`
+	Notify   string      `yaml:"notify"`
 }
 
 // UnmarshalYAML decodes And under strict known-field rules - ignore_errors,
@@ -120,7 +121,11 @@ func (a *And) UnmarshalYAML(value *yamlx.Node) error {
 		return err
 	}
 	switch decoded.Errors {
-	case "", ErrorsFail, ErrorsIgnore, ErrorsAbort:
+	case "":
+		if findMappingValue(value, "errors") != nil {
+			return &InvalidErrorsValueError{}
+		}
+	case ErrorsFail, ErrorsIgnore, ErrorsAbort:
 	default:
 		return &InvalidErrorsValueError{Value: string(decoded.Errors)}
 	}
@@ -130,7 +135,8 @@ func (a *And) UnmarshalYAML(value *yamlx.Node) error {
 	if decoded.Delay < 0 || int64(decoded.Delay) > maxDelaySeconds {
 		return &InvalidDelayValueError{Value: decoded.Delay}
 	}
-	if decoded.Delay > 0 && decoded.Retry == 0 {
+	decoded.delaySet = findMappingValue(value, "delay") != nil
+	if decoded.delaySet && findMappingValue(value, "retry") == nil {
 		return &DelayRequiresRetryError{}
 	}
 	*a = And(decoded)
@@ -153,7 +159,7 @@ func (a *And) EffectiveDelay() time.Duration {
 	if a == nil {
 		return 0
 	}
-	if a.Delay == 0 {
+	if a.Delay == 0 && !a.delaySet {
 		if a.Retry > 0 {
 			return defaultDelay
 		}
@@ -204,4 +210,14 @@ func (i *ItemsSpec) Resolve(vars map[string]interface{}) ([]interface{}, error) 
 		return nil, &InvalidItemsVariableError{Name: i.VarName}
 	}
 	return list, nil
+}
+
+// findMappingValue looks up a key in a YAML mapping's alternating key and value nodes.
+func findMappingValue(mapping *yamlx.Node, key string) *yamlx.Node {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == key {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
 }

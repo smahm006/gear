@@ -63,7 +63,10 @@ func (p *Plain) handleCheckStatus(e events.TaskCheckStatus) {
 	if p.verbosity < 2 {
 		return
 	}
-	fmt.Fprintf(p.w, "  %s: check %s%s\n", p.label(e.Host, e.Role, e.Task), e.Verdict, changesSuffix(e.Changes))
+	fmt.Fprintf(p.w, "  %s: check %s%s (%s)\n", p.label(e.Host, e.Role, e.Task), e.Verdict, changesSuffix(e.Changes), e.Outcome())
+	if e.Message != "" {
+		fmt.Fprintf(p.w, "    %s\n", e.Message)
+	}
 }
 
 func (p *Plain) handleStatus(e events.TaskStatus) {

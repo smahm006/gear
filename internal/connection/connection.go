@@ -66,7 +66,8 @@ func failedResponse(command, stdout, stderr string, err error) *exchange.TaskRes
 	}
 	stderr += err.Error()
 	return &exchange.TaskResponse{
-		Type: exchange.Failed,
+		Type:  exchange.Failed,
+		Error: err,
 		CommandResult: &exchange.CommandResult{
 			Cmd: command,
 			Out: stdout,

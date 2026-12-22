@@ -7,6 +7,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -42,10 +43,25 @@ func RunTask(ctx context.Context, conn connection.Connection, m Module, vars map
 	if err != nil {
 		return nil, nil, err
 	}
+	if req == nil {
+		return nil, nil, errors.New("module returned no query verdict")
+	}
+	if req.Type < exchange.IsMatched || req.Type > exchange.Execute {
+		return req, nil, &UnknownVerdictError{Verdict: req.Type}
+	}
+	if err := ctx.Err(); err != nil {
+		return req, nil, err
+	}
 	if checkMode && !Passive(m) {
 		return req, checkResponse(req, true), nil
 	}
 	resp, err := dispatch(ctx, conn, m, req, vars)
+	if err == nil {
+		if resp == nil {
+			return req, nil, errors.New("module returned no response")
+		}
+		err = resp.Error
+	}
 	return req, resp, err
 }
 

@@ -184,7 +184,7 @@ func lookupField(current any, path []string) (any, error) {
 		v, ok := m[seg]
 		if !ok {
 			joined := strings.Join(path[:i+1], ".")
-			if skipped, _ := m["skipped"].(bool); skipped {
+			if unavailableOutput(m, seg) {
 				return nil, &UnavailableSkippedFieldError{Path: joined}
 			}
 			return nil, &UndefinedPathError{Path: joined}
@@ -203,4 +203,17 @@ func describeNode(n parse.Node) string {
 	default:
 		return constructName(n.Type())
 	}
+}
+
+// Only known module outputs can be unavailable. Misspelled fields on a
+// skipped result still receive the ordinary undefined-path diagnostic.
+func unavailableOutput(m map[string]any, field string) bool {
+	if m["skipped"] != true || m["skip_reason"] == nil {
+		return false
+	}
+	switch field {
+	case "rc", "out", "err":
+		return true
+	}
+	return false
 }

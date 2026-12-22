@@ -254,3 +254,13 @@ func TestAndEffectiveDelayIsZeroWithoutRetry(t *testing.T) {
 		t.Fatalf("EffectiveDelay() with no retry = %v, want 0", got)
 	}
 }
+
+func TestAndExplicitZeroDelay(t *testing.T) {
+	and, err := decodeAnd(t, "and: {retry: 2, delay: 0}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := and.EffectiveDelay(); got != 0 {
+		t.Errorf("EffectiveDelay() = %v, want zero", got)
+	}
+}

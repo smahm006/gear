@@ -64,20 +64,11 @@ func validateGearSudo(path string, i *Inventory) error {
 		if !ok {
 			continue
 		}
-		switch v := value.(type) {
-		case string:
-		case bool:
-			if v {
-				return &ValidationError{
-					Path: path,
-					Err:  fmt.Errorf("host %q: gear_sudo must be a username or false, got true", name),
-				}
-			}
-		default:
-			return &ValidationError{
-				Path: path,
-				Err:  fmt.Errorf("host %q: gear_sudo must be a username or false, got %v", name, value),
-			}
+		if user, ok := value.(string); ok && user != "" {
+			continue
+		}
+		if value != false {
+			return &ValidationError{Path: path, Err: fmt.Errorf("host %q: gear_sudo must be a username or false, got %v", name, value)}
 		}
 	}
 	return nil

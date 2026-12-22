@@ -31,13 +31,15 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 	// this is a genuine preview (D38): a passive module dispatches in
 	// full even under --check (D2), so its response never carries
 	// CheckMode even though the whole run did.
-	if resp.CheckMode && outcome.Request != nil {
+	if resp.CheckMode && outcome.Request != nil && resp.Type != exchange.Failed {
+		changed, _ := outcome.Result["changed"].(bool)
 		bus.Publish(events.TaskCheckStatus{
-			Role:    outcome.Role,
-			Host:    outcome.Host,
-			Task:    outcome.Task,
-			Verdict: checkVerdictFromRequest(outcome.Request.Type),
-			Changes: outcome.Request.Changes,
+			Role:            outcome.Role,
+			Host:            outcome.Host,
+			Task:            outcome.Task,
+			Verdict:         checkVerdictFromRequest(outcome.Request.Type),
+			Changes:         outcome.Request.Changes,
+			PredictedChange: &changed, Message: resp.Message,
 		})
 		return
 	}

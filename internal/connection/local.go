@@ -61,5 +61,8 @@ func (l *Local) Execute(ctx context.Context, command, sudo string) *exchange.Tas
 	process.Stderr = stderr
 
 	runErr := process.Run()
+	if runErr != nil && ctx.Err() != nil {
+		runErr = ctx.Err()
+	}
 	return commandResponse(command, stdout.String(), stderr.String(), runErr)
 }

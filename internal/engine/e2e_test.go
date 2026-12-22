@@ -144,7 +144,7 @@ func TestCheckLeavesDirectoryUntouched(t *testing.T) {
 		t.Errorf("after check = %v, want %v", after, before)
 	}
 	if len(got.results) != 0 || len(got.checks) != 1 ||
-		got.checks[0].Verdict != events.CheckWouldExecute || got.summary.Counts["localhost"].Changed != 1 {
+		got.checks[0].Verdict != events.CheckWouldExecute || got.summary.Counts["localhost"] != (events.HostCounts{Skipped: 1}) {
 		t.Errorf("check = %+v, want would_execute", got)
 	}
 }

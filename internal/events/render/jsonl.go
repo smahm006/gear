@@ -13,25 +13,26 @@ import (
 // from the events that announce them, since task-scoped events don't
 // repeat that context themselves.
 type line struct {
-	RunID    string                       `json:"run_id"`
-	Time     time.Time                    `json:"time"`
-	Elapsed  float64                      `json:"elapsed_seconds"`
-	Kind     string                       `json:"kind"`
-	Playbook string                       `json:"playbook,omitempty"`
-	Play     string                       `json:"play,omitempty"`
-	Role     string                       `json:"role,omitempty"`
-	Task     string                       `json:"task,omitempty"`
-	Host     string                       `json:"host,omitempty"`
-	Verdict  string                       `json:"verdict,omitempty"`
-	Changes  []string                     `json:"changes,omitempty"`
-	Command  string                       `json:"command,omitempty"`
-	Stdout   string                       `json:"stdout,omitempty"`
-	Stderr   string                       `json:"stderr,omitempty"`
-	RC       *int                         `json:"rc,omitempty"`
-	Message  string                       `json:"message,omitempty"`
-	Error    string                       `json:"error,omitempty"`
-	Ignored  bool                         `json:"ignored,omitempty"`
-	Counts   map[string]events.HostCounts `json:"counts,omitempty"`
+	PredictedChange *bool                        `json:"predicted_change,omitempty"`
+	RunID           string                       `json:"run_id"`
+	Time            time.Time                    `json:"time"`
+	Elapsed         float64                      `json:"elapsed_seconds"`
+	Kind            string                       `json:"kind"`
+	Playbook        string                       `json:"playbook,omitempty"`
+	Play            string                       `json:"play,omitempty"`
+	Role            string                       `json:"role,omitempty"`
+	Task            string                       `json:"task,omitempty"`
+	Host            string                       `json:"host,omitempty"`
+	Verdict         string                       `json:"verdict,omitempty"`
+	Changes         []string                     `json:"changes,omitempty"`
+	Command         string                       `json:"command,omitempty"`
+	Stdout          string                       `json:"stdout,omitempty"`
+	Stderr          string                       `json:"stderr,omitempty"`
+	RC              *int                         `json:"rc,omitempty"`
+	Message         string                       `json:"message,omitempty"`
+	Error           string                       `json:"error,omitempty"`
+	Ignored         bool                         `json:"ignored,omitempty"`
+	Counts          map[string]events.HostCounts `json:"counts,omitempty"`
 }
 
 // JSONL writes one JSON object per event, off unless the caller wires it
@@ -73,6 +74,8 @@ func (j *JSONL) Handle(env events.Envelope) {
 		l.Role = e.Role
 		l.Task = e.Task
 	case events.TaskCheckStatus:
+		l.PredictedChange = e.PredictedChange
+		l.Message = e.Message
 		l.Kind = "task_check_status"
 		l.Host = e.Host
 		l.Role = e.Role
@@ -89,7 +92,9 @@ func (j *JSONL) Handle(env events.Envelope) {
 		l.Command = e.Command
 		l.Stdout = e.Stdout
 		l.Stderr = e.Stderr
-		l.RC = &e.RC
+		if e.Command != "" {
+			l.RC = &e.RC
+		}
 	case events.TaskFailed:
 		l.Kind = "task_failed"
 		l.Host = e.Host
@@ -99,7 +104,9 @@ func (j *JSONL) Handle(env events.Envelope) {
 		l.Command = e.Command
 		l.Stdout = e.Stdout
 		l.Stderr = e.Stderr
-		l.RC = &e.RC
+		if e.Command != "" {
+			l.RC = &e.RC
+		}
 		l.Ignored = e.Ignored
 	case events.HostConnectFailed:
 		l.Kind = "host_connect_failed"
