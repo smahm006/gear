@@ -63,9 +63,7 @@ func TestRejectedFunctions(t *testing.T) {
 		{expr: `printf "%d" 1`, want: "printf"},
 		{expr: "print 1", want: "print"},
 		{expr: "println 1", want: "println"},
-		{expr: "index .list 0", want: "index"},
 		{expr: "slice .list 0 1", want: "slice"},
-		{expr: "len .list", want: "len"},
 		{expr: "html .s", want: "html"},
 		{expr: "js .s", want: "js"},
 		{expr: "urlquery .s", want: "urlquery"},
@@ -119,7 +117,7 @@ func TestRejectedConstructs(t *testing.T) {
 func TestConditionValidatesAtParseNotEval(t *testing.T) {
 	// A malformed condition must fail in ParseCondition itself, before any
 	// vars are ever supplied - callers validate playbooks at load time.
-	if _, err := ParseCondition("len .x"); err == nil {
+	if _, err := ParseCondition("slice .x 0 1"); err == nil {
 		t.Fatal("expected ParseCondition to reject a disallowed function")
 	}
 }

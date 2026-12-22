@@ -275,7 +275,7 @@ func TestResolveIncompatibleComparisonsFail(t *testing.T) {
 
 func TestResolveDisallowedFunctionsRejected(t *testing.T) {
 	tests := []string{
-		`{{ len .list }}`,
+		`{{ slice .list 0 1 }}`,
 		`{{ printf "%d" 1 }}`,
 		`{{ call .f }}`,
 	}

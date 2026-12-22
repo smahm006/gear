@@ -25,6 +25,9 @@ var functionNames = map[string]any{
 	"int": true, "float": true, "bool": true, "string": true,
 	"add": true, "sub": true, "mul": true, "div": true, "mod": true,
 	"min": true, "max": true, "ceil": true, "floor": true, "round": true,
+	"lower": true, "upper": true, "trim": true, "trim_start": true, "trim_end": true,
+	"starts_with": true, "ends_with": true, "replace": true, "split": true, "join": true,
+	"len": true, "index": true,
 }
 
 // templateFuncs returns the two helpers that are not genuine text/template
@@ -40,6 +43,9 @@ func templateFuncs(vars map[string]interface{}) map[string]any {
 		"contains": Func(containsFuncVariadic),
 	}
 	for name, fn := range numericFuncs() {
+		fns[name] = fn
+	}
+	for name, fn := range collectionFuncs() {
 		fns[name] = fn
 	}
 	return fns
@@ -59,6 +65,9 @@ func resolveFuncs(vars map[string]interface{}) map[string]any {
 		"contains": Func(containsFuncVariadic),
 	}
 	for name, fn := range numericFuncs() {
+		fns[name] = fn
+	}
+	for name, fn := range collectionFuncs() {
 		fns[name] = fn
 	}
 	return fns
