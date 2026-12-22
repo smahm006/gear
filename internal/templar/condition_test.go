@@ -38,8 +38,8 @@ func TestWhitelistedFunctions(t *testing.T) {
 		{expr: "and true false", want: false},
 		{expr: "or false true", want: true},
 		{expr: "not false", want: true},
-		{expr: `isdefined "present"`, want: true},
-		{expr: `isdefined "missing"`, want: false},
+		{expr: `defined "present"`, want: true},
+		{expr: `defined "missing"`, want: false},
 		{expr: `contains "hello" "ell"`, want: true},
 		{expr: `contains "hello" "nope"`, want: false},
 		{expr: `contains .list "x"`, want: true},
@@ -131,6 +131,24 @@ func TestConditionUndefinedVariableErrors(t *testing.T) {
 	}
 	if _, err := cond.Eval(map[string]interface{}{"present": "y"}); err == nil {
 		t.Fatal("expected an error for an undefined variable, got none")
+	}
+}
+
+func TestConditionShortCircuitGuardAvoidsAbsentField(t *testing.T) {
+	// and/or must stay genuine text/template builtins so their short-circuit
+	// evaluation survives Eval binding defined/contains - overriding them
+	// with a FuncMap entry of the same name would evaluate both operands
+	// unconditionally and break this guard.
+	cond, err := ParseCondition(`and (defined "cpu") (eq .cpu.changed true)`)
+	if err != nil {
+		t.Fatalf("ParseCondition: %v", err)
+	}
+	got, err := cond.Eval(map[string]interface{}{})
+	if err != nil {
+		t.Fatalf("Eval: %v", err)
+	}
+	if got {
+		t.Errorf("Eval = true, want false")
 	}
 }
 

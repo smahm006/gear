@@ -3,8 +3,6 @@ package templar
 import (
 	"bytes"
 	"fmt"
-	"reflect"
-	"strings"
 	"text/template"
 	"text/template/parse"
 )
@@ -66,7 +64,7 @@ func ParseCondition(expr string) (*Condition, error) {
 		return nil, &DisallowedConstructError{Construct: m[1]}
 	}
 
-	trees, err := parse.Parse(conditionName, "{{"+expr+"}}", "{{", "}}", validationFuncs)
+	trees, err := parse.Parse(conditionName, "{{"+expr+"}}", "{{", "}}", functionNames)
 	if err != nil {
 		if m := notDefined.FindStringSubmatch(err.Error()); m != nil {
 			return nil, &DisallowedFunctionError{Name: m[1]}
@@ -97,20 +95,14 @@ func ParseCondition(expr string) (*Condition, error) {
 
 // Eval renders the condition against vars and reports its boolean result.
 // Safe to call concurrently on the same *Condition: it clones the template
-// before binding isdefined to this call's vars, so concurrent per-host
+// before binding defined to this call's vars, so concurrent per-host
 // evaluation never races on a shared func map.
 func (c *Condition) Eval(vars map[string]interface{}) (bool, error) {
 	tmpl, err := c.tmpl.Clone()
 	if err != nil {
 		return false, err
 	}
-	tmpl = tmpl.Funcs(map[string]any{
-		"isdefined": func(name string) bool {
-			_, ok := vars[name]
-			return ok
-		},
-		"contains": containsFunc,
-	})
+	tmpl = tmpl.Funcs(templateFuncs(vars))
 
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, vars); err != nil {
@@ -124,30 +116,4 @@ func (c *Condition) Eval(vars map[string]interface{}) (bool, error) {
 	default:
 		return false, &NonBooleanResultError{Result: result}
 	}
-}
-
-// containsFunc reports whether needle occurs in haystack: as a substring of
-// a string, or as an element of a slice, array or map.
-func containsFunc(haystack, needle any) bool {
-	if s, ok := haystack.(string); ok {
-		n, ok := needle.(string)
-		return ok && strings.Contains(s, n)
-	}
-
-	v := reflect.ValueOf(haystack)
-	switch v.Kind() {
-	case reflect.Slice, reflect.Array:
-		for i := 0; i < v.Len(); i++ {
-			if reflect.DeepEqual(v.Index(i).Interface(), needle) {
-				return true
-			}
-		}
-	case reflect.Map:
-		for _, k := range v.MapKeys() {
-			if reflect.DeepEqual(k.Interface(), needle) {
-				return true
-			}
-		}
-	}
-	return false
 }

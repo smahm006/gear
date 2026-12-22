@@ -13,7 +13,7 @@ import (
 // An undefined variable fails the render rather than producing
 // "<no value>".
 func Render(text string, vars map[string]interface{}) (string, error) {
-	tmpl, err := template.New("template").Option("missingkey=error").Parse(text)
+	tmpl, err := template.New("template").Option("missingkey=error").Funcs(templateFuncs(vars)).Parse(text)
 	if err != nil {
 		return "", err
 	}
