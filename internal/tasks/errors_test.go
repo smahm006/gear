@@ -137,10 +137,10 @@ func TestAndErrorsAbortCancelsEveryHostAndPreventsTheSecondTask(t *testing.T) {
 }
 
 // TestAndErrorsIgnoreNeverMasksAConnectionFailure proves D13's "connection
-// ... errors cannot be ignored or hidden by reporting": and.errors wraps
-// only the module's own Create/Modify/Remove/Execute calls (decorate.go),
-// never the dial itself, so a bad connection drops its host regardless of
-// policy.
+// ... errors cannot be ignored or hidden by reporting": and.errors only
+// ever stamps a disposition onto a Failed response the module itself
+// returned (internal/engine/runner.go), never a Go error from Prepare's
+// dial, so a bad connection drops its host regardless of policy.
 func TestAndErrorsIgnoreNeverMasksAConnectionFailure(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "unreachable")

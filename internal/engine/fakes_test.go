@@ -327,3 +327,141 @@ func (m *blockingModule) Remove(ctx context.Context, conn connection.Connection,
 func (m *blockingModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	panic("not used")
 }
+
+// failNTimesModule fails its Execute call the first n times, then
+// succeeds - it counts Query separately from Execute so a test can prove
+// the engine's retry loop re-queries on every attempt rather than reusing
+// the first attempt's verdict.
+type failNTimesModule struct {
+	mu         sync.Mutex
+	fails      int
+	queries    int
+	dispatches int
+}
+
+func (m *failNTimesModule) Counts() (queries, dispatches int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.queries, m.dispatches
+}
+
+func (m *failNTimesModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	m.mu.Lock()
+	m.queries++
+	m.mu.Unlock()
+	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+}
+
+func (m *failNTimesModule) act() *exchange.TaskResponse {
+	m.mu.Lock()
+	m.dispatches++
+	n := m.dispatches
+	m.mu.Unlock()
+	resp := exchange.NewTaskResponse()
+	if n <= m.fails {
+		resp.Type = exchange.Failed
+		resp.Message = "not yet"
+		return resp
+	}
+	resp.Type = exchange.Executed
+	return resp
+}
+
+func (m *failNTimesModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(), nil
+}
+func (m *failNTimesModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(), nil
+}
+func (m *failNTimesModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(), nil
+}
+func (m *failNTimesModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(), nil
+}
+
+// partialChangeModule simulates a Create that partially applies real
+// remote state before failing: once applied, a fresh Query (as every
+// retry attempt runs) reports IsMatched instead of NeedsCreation, so the
+// engine's next attempt never calls Create again - proving retry reruns
+// Query rather than reusing the first attempt's verdict.
+type partialChangeModule struct {
+	mu      sync.Mutex
+	applied bool
+	queries int
+	creates int
+}
+
+func (m *partialChangeModule) Counts() (queries, creates int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.queries, m.creates
+}
+
+func (m *partialChangeModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.queries++
+	if m.applied {
+		return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
+	}
+	return &exchange.TaskRequest{Type: exchange.NeedsCreation}, nil
+}
+
+func (m *partialChangeModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	m.mu.Lock()
+	m.applied = true
+	m.creates++
+	m.mu.Unlock()
+	resp := exchange.NewTaskResponse()
+	resp.Type = exchange.Failed
+	resp.Message = "partial"
+	return resp, nil
+}
+func (m *partialChangeModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *partialChangeModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *partialChangeModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+
+// alwaysFailsModule fails its Execute call every single time - used to
+// prove retry exhaustion: exactly Retries+1 attempts, then and.errors
+// applies.
+type alwaysFailsModule struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (m *alwaysFailsModule) Calls() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.calls
+}
+
+func (m *alwaysFailsModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+}
+
+func (m *alwaysFailsModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	m.mu.Lock()
+	m.calls++
+	m.mu.Unlock()
+	resp := exchange.NewTaskResponse()
+	resp.Type = exchange.Failed
+	resp.Message = "boom"
+	return resp, nil
+}
+
+func (m *alwaysFailsModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Execute(ctx, conn, req, vars)
+}
+func (m *alwaysFailsModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Execute(ctx, conn, req, vars)
+}
+func (m *alwaysFailsModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Execute(ctx, conn, req, vars)
+}

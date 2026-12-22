@@ -83,6 +83,10 @@ type TaskResponse struct {
 	// Disposition is meaningful only when Type is Failed (D13); see its
 	// own doc comment.
 	Disposition Disposition
+	// Attempts is the actual number of attempts a retried task took,
+	// including the initial one (D1, D14). Zero for a task with no
+	// and.retry configured - not every task counts attempts.
+	Attempts int
 }
 
 // NewTaskResponse returns a zero-value response. Callers that run a
@@ -166,6 +170,9 @@ func BuildResult(req *TaskRequest, resp *TaskResponse) (Result, error) {
 	}
 	if resp.CheckMode {
 		result["check_mode"] = true
+	}
+	if resp.Attempts > 0 {
+		result["attempts"] = resp.Attempts
 	}
 	for field, value := range resp.Fields {
 		if reservedResultFields[field] || strings.HasPrefix(field, "gear_") {

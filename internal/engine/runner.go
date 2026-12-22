@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/tasks/exchange"
@@ -26,6 +27,17 @@ type Task struct {
 	// Prepare binds task-local variables and a connection under the forks cap.
 	// It receives a copy of the host. Returning false skips the query.
 	Prepare func(context.Context, *Host) (bool, error)
+	// Retries is and.retry (D14): the number of attempts allowed beyond
+	// the first. Zero means a Failed response is final on the first
+	// attempt, subject only to OnFailure.
+	Retries int
+	// Delay is and.delay: how long a failed attempt waits, cancellably
+	// and without holding a fork, before the next one.
+	Delay time.Duration
+	// OnFailure is and.errors resolved to the disposition a response
+	// still Failed after every attempt is stamped with (D13) - the zero
+	// value, exchange.Drop, drops the host.
+	OnFailure exchange.Disposition
 }
 
 // Host is one target of a play: its connection and the per-host variable
@@ -105,8 +117,11 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 	failed := make(map[string]error)
 	aborted := false
 
+	forks := max(1, opts.Forks)
+	sem := newCapacity(forks)
+
 	runOne := func(h *Host, t Task) bool {
-		outcome := t.run(ctx, *h, opts.CheckMode)
+		outcome := t.run(ctx, *h, opts.CheckMode, sem)
 		onResult(outcome)
 		if !outcome.Failed() {
 			return true
@@ -125,10 +140,9 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 		return false
 	}
 
-	forks := max(1, opts.Forks)
 	switch opts.Strategy {
 	case HostOrder:
-		runHostOrder(ctx, hosts, tasks, forks, runOne)
+		runHostOrder(ctx, hosts, tasks, runOne)
 	default:
 		runTaskOrder(ctx, hosts, tasks, failed, forks, runOne)
 	}
@@ -172,12 +186,26 @@ func runTaskOrder(ctx context.Context, hosts []*Host, tasks []Task, failed map[s
 		if len(live) == 0 {
 			return
 		}
-		runBounded(live, forks, func(h *Host) { runOne(h, t) })
+		// A task with no retry configured never sleeps, so the ordered,
+		// fixed-size worker pool below is both sufficient and - at
+		// --forks 1 - the one configuration with a byte-identical
+		// transcript every run. A retrying task needs a goroutine per
+		// host instead: a fixed pool's worker stays blocked on one host
+		// for its entire retry delay, which would leave every other
+		// queued host waiting on a slot the semaphore itself has
+		// already freed (D35).
+		if t.Retries > 0 {
+			runUnordered(live, func(h *Host) { runOne(h, t) })
+		} else {
+			runBounded(live, forks, func(h *Host) { runOne(h, t) })
+		}
 	}
 }
 
-// A single worker preserves host order. Multiple workers share the queue
-// but may finish in any order.
+// runBounded runs fn for every host through a fixed pool of
+// min(forks, len(hosts)) workers pulling from one ordered queue - with
+// forks == 1 that pool is a single worker, so every host runs strictly in
+// the order hosts was given.
 func runBounded(hosts []*Host, forks int, fn func(*Host)) {
 	workers := min(forks, len(hosts))
 	queue := make(chan *Host)
@@ -196,11 +224,22 @@ func runBounded(hosts []*Host, forks int, fn func(*Host)) {
 	wg.Wait()
 }
 
+// runUnordered runs fn for every host concurrently on its own goroutine,
+// with no ordering promise: concurrent admission is bounded entirely by
+// the capacity fn acquires internally (D35), not by the number of
+// goroutines started here, so a host waiting out a retry delay never
+// occupies a slot another eligible host could use instead.
+func runUnordered(hosts []*Host, fn func(*Host)) {
+	var wg sync.WaitGroup
+	for _, h := range hosts {
+		wg.Go(func() { fn(h) })
+	}
+	wg.Wait()
+}
+
 // runHostOrder runs each host through its full task list on its own
 // schedule - one host can be on task 3 while another is still on task 1.
-func runHostOrder(ctx context.Context, hosts []*Host, tasks []Task, forks int, runOne func(*Host, Task) bool) {
-	// Release the slot after each task so slower hosts can make progress.
-	slots := make(chan struct{}, forks)
+func runHostOrder(ctx context.Context, hosts []*Host, tasks []Task, runOne func(*Host, Task) bool) {
 	var wg sync.WaitGroup
 	for _, h := range hosts {
 		wg.Go(func() {
@@ -209,15 +248,7 @@ func runHostOrder(ctx context.Context, hosts []*Host, tasks []Task, forks int, r
 					runOne(h, t) // Record cancellation for this host.
 					return
 				}
-				select {
-				case slots <- struct{}{}:
-				case <-ctx.Done():
-					runOne(h, t) // Record cancellation for this host.
-					return
-				}
-				live := runOne(h, t)
-				<-slots
-				if !live {
+				if !runOne(h, t) {
 					return
 				}
 			}
@@ -237,29 +268,83 @@ func (o TaskOutcome) Failed() bool {
 	return o.Response != nil && o.Response.Type == exchange.Failed && o.Response.Disposition != exchange.Ignore
 }
 
-func (t Task) run(ctx context.Context, h Host, check bool) TaskOutcome {
+// run executes t against h, repeating preparation, query and dispatch for
+// as many attempts as and.retry allows (D14, D35): a fork is acquired
+// fresh for each attempt and released before any retry delay, so a host
+// waiting out and.delay never holds capacity another eligible host could
+// use. Only a Failed response - never a Go error, always one of the fatal
+// classes D13 carves out - is eligible for another attempt. Exhausting
+// every attempt still Failed stamps t.OnFailure; nothing about an
+// intermediate attempt is ever reported to the caller.
+func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOutcome {
 	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save}
 	if err := ctx.Err(); err != nil {
 		out.Err = err
 		return out
 	}
-	if t.Prepare != nil {
-		ready, err := t.Prepare(ctx, &h)
-		if err != nil {
+
+	attempts := 0
+	for {
+		attempts++
+		if err := sem.acquire(ctx); err != nil {
 			out.Err = err
 			return out
+		}
+		skipped, err := t.attempt(ctx, &h, check, &out)
+		sem.release()
+		if skipped || err != nil {
+			return out
+		}
+		if out.Response == nil || out.Response.Type != exchange.Failed || attempts > t.Retries {
+			break
+		}
+		sleep(ctx, t.Delay)
+	}
+
+	if out.Response != nil {
+		if t.Retries > 0 {
+			out.Response.Attempts = attempts
+		}
+		if out.Response.Type == exchange.Failed && out.Response.Disposition == exchange.Drop {
+			out.Response.Disposition = t.OnFailure
+		}
+		out.Result, out.Err = exchange.BuildResult(out.Request, out.Response)
+	}
+	return out
+}
+
+// attempt runs one prepare/query/dispatch cycle into out, reporting
+// skipped for a false condition (never retried) and any error that ends
+// the attempt loop outright (an infrastructure failure, never retried;
+// ctx cancellation).
+func (t Task) attempt(ctx context.Context, h *Host, check bool, out *TaskOutcome) (skipped bool, err error) {
+	if t.Prepare != nil {
+		ready, prepErr := t.Prepare(ctx, h)
+		if prepErr != nil {
+			out.Err = prepErr
+			return false, prepErr
 		}
 		if !ready {
 			out.Response = exchange.NewTaskResponse()
 			out.Response.Type = exchange.Skipped
 			out.Response.SkipReason = exchange.SkipCondition
 			out.Result, out.Err = exchange.BuildResult(nil, out.Response)
-			return out
+			return true, nil
 		}
 	}
 	out.Request, out.Response, out.Err = RunTask(ctx, h.Conn, t.Module, h.Vars, check)
-	if out.Err == nil && out.Response != nil {
-		out.Result, out.Err = exchange.BuildResult(out.Request, out.Response)
+	return false, out.Err
+}
+
+// sleep waits for d, or until ctx is cancelled, whichever comes first.
+func sleep(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
 	}
-	return out
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	}
 }

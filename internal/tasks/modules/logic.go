@@ -5,6 +5,8 @@ package modules
 
 import (
 	"fmt"
+	"math"
+	"time"
 
 	"github.com/smahm006/gear/internal/yamlx"
 )
@@ -51,6 +53,44 @@ func (e *InvalidErrorsValueError) Error() string {
 	return fmt.Sprintf("and.errors must be one of fail, ignore, abort, got %q", e.Value)
 }
 
+// InvalidRetryValueError reports and.retry set to a negative count (D14) -
+// a fractional value is already rejected by the strict YAML decode into
+// this field's int type before validation ever runs.
+type InvalidRetryValueError struct {
+	Value int
+}
+
+func (e *InvalidRetryValueError) Error() string {
+	return fmt.Sprintf("and.retry must not be negative, got %d", e.Value)
+}
+
+// InvalidDelayValueError reports and.delay set to a negative number of
+// seconds, or to a value so large that converting it to a time.Duration
+// would overflow (D14).
+type InvalidDelayValueError struct {
+	Value int
+}
+
+func (e *InvalidDelayValueError) Error() string {
+	return fmt.Sprintf("and.delay must be between 0 and %d seconds, got %d", maxDelaySeconds, e.Value)
+}
+
+// DelayRequiresRetryError reports and.delay set without and.retry (D14) -
+// a delay between attempts means nothing without more than one attempt.
+type DelayRequiresRetryError struct{}
+
+func (e *DelayRequiresRetryError) Error() string {
+	return "and.delay requires and.retry"
+}
+
+// maxDelaySeconds is the largest and.delay that time.Duration(seconds) *
+// time.Second can represent without overflowing int64.
+const maxDelaySeconds = math.MaxInt64 / int64(time.Second)
+
+// defaultDelay is and.delay's value when and.retry is set but and.delay is
+// omitted (D14).
+const defaultDelay = time.Second
+
 // And carries a task's error-handling modifiers.
 type And struct {
 	Errors ErrorPolicy `yaml:"errors"`
@@ -75,6 +115,15 @@ func (a *And) UnmarshalYAML(value *yamlx.Node) error {
 	default:
 		return &InvalidErrorsValueError{Value: string(decoded.Errors)}
 	}
+	if decoded.Retry < 0 {
+		return &InvalidRetryValueError{Value: decoded.Retry}
+	}
+	if decoded.Delay < 0 || int64(decoded.Delay) > maxDelaySeconds {
+		return &InvalidDelayValueError{Value: decoded.Delay}
+	}
+	if decoded.Delay > 0 && decoded.Retry == 0 {
+		return &DelayRequiresRetryError{}
+	}
 	*a = And(decoded)
 	return nil
 }
@@ -86,6 +135,22 @@ func (a *And) Policy() ErrorPolicy {
 		return ErrorsFail
 	}
 	return a.Errors
+}
+
+// EffectiveDelay resolves a's wait between retry attempts: and.delay in
+// seconds, or the one-second default (D14) when and.retry is set but
+// and.delay is omitted. Safe on a nil *And.
+func (a *And) EffectiveDelay() time.Duration {
+	if a == nil {
+		return 0
+	}
+	if a.Delay == 0 {
+		if a.Retry > 0 {
+			return defaultDelay
+		}
+		return 0
+	}
+	return time.Duration(a.Delay) * time.Second
 }
 
 // ItemsSpec is with.items (D28): either an inline list, decoded as-is, or

@@ -2,8 +2,10 @@ package modules
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/smahm006/gear/internal/yamlx"
 )
@@ -147,5 +149,108 @@ func TestNilAndPolicyDefaultsToFail(t *testing.T) {
 	var and *And
 	if got := and.Policy(); got != ErrorsFail {
 		t.Fatalf("Policy() on nil And = %q, want fail", got)
+	}
+}
+
+func TestAndRetryAcceptsZeroAndPositive(t *testing.T) {
+	for _, n := range []int{0, 1, 5, 100} {
+		and, err := decodeAnd(t, fmt.Sprintf("and:\n  retry: %d\n", n))
+		if err != nil {
+			t.Fatalf("retry: %d: %v", n, err)
+		}
+		if and.Retry != n {
+			t.Fatalf("Retry = %d, want %d", and.Retry, n)
+		}
+	}
+}
+
+func TestAndRetryRejectsNegative(t *testing.T) {
+	_, err := decodeAnd(t, "and:\n  retry: -1\n")
+	want := (&InvalidRetryValueError{Value: -1}).Error()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Unmarshal(retry: -1) = %v, want it to contain %q", err, want)
+	}
+}
+
+func TestAndRetryRejectsFractionalCount(t *testing.T) {
+	_, err := decodeAnd(t, "and:\n  retry: 2.5\n")
+	if err == nil {
+		t.Fatal("expected and.retry: 2.5 to be rejected - retry is an integer attempt count")
+	}
+}
+
+func TestAndDelayRequiresRetry(t *testing.T) {
+	_, err := decodeAnd(t, "and:\n  delay: 10\n")
+	want := (&DelayRequiresRetryError{}).Error()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Unmarshal(delay: 10, no retry) = %v, want it to contain %q", err, want)
+	}
+}
+
+func TestAndDelayWithRetryIsAccepted(t *testing.T) {
+	and, err := decodeAnd(t, "and:\n  retry: 1\n  delay: 10\n")
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if and.Delay != 10 {
+		t.Fatalf("Delay = %d, want 10", and.Delay)
+	}
+}
+
+func TestAndDelayRejectsNegative(t *testing.T) {
+	_, err := decodeAnd(t, "and:\n  retry: 1\n  delay: -1\n")
+	want := (&InvalidDelayValueError{Value: -1}).Error()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Unmarshal(delay: -1) = %v, want it to contain %q", err, want)
+	}
+}
+
+func TestAndDelayRejectsFractionalSeconds(t *testing.T) {
+	_, err := decodeAnd(t, "and:\n  retry: 1\n  delay: 2.5\n")
+	if err == nil {
+		t.Fatal("expected and.delay: 2.5 to be rejected - delay is whole seconds")
+	}
+}
+
+func TestAndDelayRejectsOverflow(t *testing.T) {
+	overflow := int64(maxDelaySeconds) + 1
+	_, err := decodeAnd(t, fmt.Sprintf("and:\n  retry: 1\n  delay: %d\n", overflow))
+	want := (&InvalidDelayValueError{Value: int(overflow)}).Error()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Unmarshal(delay: overflow) = %v, want it to contain %q", err, want)
+	}
+}
+
+func TestAndEffectiveDelayDefaultsToOneSecond(t *testing.T) {
+	and, err := decodeAnd(t, "and:\n  retry: 1\n")
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got := and.EffectiveDelay(); got != defaultDelay {
+		t.Fatalf("EffectiveDelay() = %v, want %v", got, defaultDelay)
+	}
+}
+
+func TestAndEffectiveDelayUsesExplicitValue(t *testing.T) {
+	and, err := decodeAnd(t, "and:\n  retry: 1\n  delay: 10\n")
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got := and.EffectiveDelay(); got != 10*time.Second {
+		t.Fatalf("EffectiveDelay() = %v, want 10s", got)
+	}
+}
+
+func TestAndEffectiveDelayIsZeroWithoutRetry(t *testing.T) {
+	var and *And
+	if got := and.EffectiveDelay(); got != 0 {
+		t.Fatalf("EffectiveDelay() on nil And = %v, want 0", got)
+	}
+	and2, err := decodeAnd(t, "and:\n  errors: ignore\n")
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got := and2.EffectiveDelay(); got != 0 {
+		t.Fatalf("EffectiveDelay() with no retry = %v, want 0", got)
 	}
 }

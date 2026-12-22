@@ -109,14 +109,24 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 			}
 			rs.Bus.Publish(events.TaskBanner{Task: t.Name, Role: role})
 		})
-		module := decorateModule(t.Module, t.And, t.Report)
+		module := decorateModule(t.Module, t.Report)
+		retries, delay, onFailure := retryPolicy(t.And)
 		sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With)
 		for _, item := range items {
 			prepare := func(ctx context.Context, h *engine.Host) (bool, error) {
 				banner()
 				return t.prepare(ctx, rs, h, targets[h.Name], item, sudo)
 			}
-			steps = append(steps, engine.Task{Name: t.Name, Role: role, Module: module, Save: t.Save, Prepare: prepare})
+			steps = append(steps, engine.Task{
+				Name:      t.Name,
+				Role:      role,
+				Module:    module,
+				Save:      t.Save,
+				Prepare:   prepare,
+				Retries:   retries,
+				Delay:     delay,
+				OnFailure: onFailure,
+			})
 		}
 	}
 	return steps, nil
