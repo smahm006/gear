@@ -12,9 +12,12 @@ import (
 	"github.com/smahm006/gear/internal/inventory"
 )
 
-// Cache owns the transports for a run. The play coordinator assigns
-// one target to each host before starting workers.
+// Cache owns the transports for a run. Delegation (D10) resolves a
+// target by inventory identity from inside a worker goroutine rather
+// than only from the coordinator, so For is safe for concurrent callers;
+// mu guards only the map itself and is never held across a dial (D35).
 type Cache struct {
+	mu      sync.Mutex
 	targets map[string]*Target
 	config  *cli.Config
 }
@@ -23,15 +26,22 @@ func NewCache(cfg *cli.Config) *Cache {
 	return &Cache{targets: make(map[string]*Target), config: cfg}
 }
 
-// Target serializes connection attempts for one host across tasks and plays.
+// Target serializes connection attempts for one host across tasks and
+// plays, and - under D35 - one host's ordinary work against any other
+// host's work delegated (D10) to it. admit is a distinct lock from mu:
+// it spans a whole query/act attempt, never just the dial.
 type Target struct {
 	mu        sync.Mutex
 	conn      Transport
 	connected bool
+	admit     sync.Mutex
 }
 
-// For selects a transport without dialing. Call on the coordinator goroutine.
+// For selects a transport without dialing, creating it on first use.
+// Safe to call from multiple goroutines at once.
 func (c *Cache) For(host *inventory.Host) *Target {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if t := c.targets[host.Name]; t != nil {
 		return t
 	}
@@ -58,8 +68,34 @@ func (t *Target) Connect(ctx context.Context, sudo string) (*TaskConnection, err
 	return NewTaskConnection(t.conn, sudo), nil
 }
 
+// Admit serializes this target's ordinary and delegated work together,
+// from query through action (D35, D10). It is cancellable, like
+// capacity.acquire, so a host queued behind another's attempt still
+// observes ctx instead of waiting it out. The returned release must run
+// once that attempt's query and action have finished - never while
+// retrying a delay or dispatching a handler.
+func (t *Target) Admit(ctx context.Context) (func(), error) {
+	acquired := make(chan struct{})
+	go func() {
+		t.admit.Lock()
+		close(acquired)
+	}()
+	select {
+	case <-acquired:
+		return t.admit.Unlock, nil
+	case <-ctx.Done():
+		go func() {
+			<-acquired
+			t.admit.Unlock()
+		}()
+		return nil, ctx.Err()
+	}
+}
+
 // Close releases connected transports after the last play finishes.
 func (c *Cache) Close(ctx context.Context) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for _, t := range c.targets {
 		if t.connected {
 			t.conn.Close(ctx)

@@ -38,6 +38,13 @@ type Task struct {
 	// still Failed after every attempt is stamped with (D13) - the zero
 	// value, exchange.Drop, drops the host.
 	OnFailure exchange.Disposition
+	// Admit resolves and serializes access to this attempt's target
+	// before a fork is requested (D35, D10): ordinary and delegated work
+	// sharing one target queue here instead of racing for forks while
+	// blocked on each other. The returned release must run before the
+	// next retry's delay, never during it. nil admits unconditionally -
+	// callers with no shared target to protect need not supply one.
+	Admit func(ctx context.Context, h *Host) (release func(), err error)
 }
 
 // Host is one target of a play: its connection and the per-host variable
@@ -286,12 +293,19 @@ func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOut
 	attempts := 0
 	for {
 		attempts++
+		release, err := t.admit(ctx, &h)
+		if err != nil {
+			out.Err = err
+			return out
+		}
 		if err := sem.acquire(ctx); err != nil {
+			release()
 			out.Err = err
 			return out
 		}
 		skipped, err := t.attempt(ctx, &h, check, &out)
 		sem.release()
+		release()
 		if skipped || err != nil {
 			return out
 		}
@@ -311,6 +325,15 @@ func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOut
 		out.Result, out.Err = exchange.BuildResult(out.Request, out.Response)
 	}
 	return out
+}
+
+// admit resolves and locks this attempt's target ahead of fork
+// acquisition (D35), or no-ops when t.Admit is nil.
+func (t Task) admit(ctx context.Context, h *Host) (func(), error) {
+	if t.Admit == nil {
+		return func() {}, nil
+	}
+	return t.Admit(ctx, h)
 }
 
 // attempt runs one prepare/query/dispatch cycle into out, reporting

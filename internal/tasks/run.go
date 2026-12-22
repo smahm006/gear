@@ -16,6 +16,7 @@ import (
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/merge"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/templar"
 )
 
 // NoLiveHostsError reports every host in the play already failed before
@@ -117,12 +118,16 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 				banner()
 				return t.prepare(ctx, rs, h, targets[h.Name], item, sudo)
 			}
+			admit := func(ctx context.Context, h *engine.Host) (func(), error) {
+				return t.admit(ctx, rs, h, targets[h.Name], item, sudo)
+			}
 			steps = append(steps, engine.Task{
 				Name:      t.Name,
 				Role:      role,
 				Module:    module,
 				Save:      t.Save,
 				Prepare:   prepare,
+				Admit:     admit,
 				Retries:   retries,
 				Delay:     delay,
 				OnFailure: onFailure,
@@ -132,14 +137,18 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 	return steps, nil
 }
 
-// prepare runs after the previous result has been saved on this host.
-// Skip before dialing when the host does not meet the condition.
-func (t *Task) prepare(ctx context.Context, rs *state.RunState, h *engine.Host, target *connection.Target, item any, sudo string) (bool, error) {
+// resolveVars builds one attempt's variable map and reports whether
+// with.condition still lets it run. admit and prepare each call this
+// independently, every attempt - it is pure and does no I/O, so
+// recomputing it twice costs nothing and keeps the two phases decoupled
+// (D35): admit never needs to hand prepare anything beyond the target it
+// already locked.
+func (t *Task) resolveVars(rs *state.RunState, host string, item any, sudo string) (map[string]any, bool, error) {
 	var defaults map[string]any
 	if t.scope != nil {
 		defaults = t.scope.defaults
 	}
-	vars := rs.TaskVariables(h.Name, defaults)
+	vars := rs.TaskVariables(host, defaults)
 	if t.items() != nil {
 		vars["item"] = merge.Copy(item)
 	}
@@ -147,8 +156,65 @@ func (t *Task) prepare(ctx context.Context, rs *state.RunState, h *engine.Host, 
 	if t.condition != nil {
 		ok, err := t.condition.Eval(vars)
 		if !ok || err != nil {
-			return false, err
+			return vars, false, err
 		}
+	}
+	return vars, true, nil
+}
+
+// resolveTarget picks which connection.Target this attempt drives: own -
+// h's cached target - unless with.delegate_to names another inventory
+// host, literal or rendered against vars (D10). Resolution reaches the
+// whole inventory, including hosts excluded from this play, localhost
+// and local aliases - never just the play's live host set - and never
+// dials; Connect happens afterward, outside any lock this picks up.
+func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars map[string]any) (target *connection.Target, delegate string, err error) {
+	if t.With == nil || t.With.DelegateTo == "" {
+		return own, "", nil
+	}
+	name, err := templar.Render(t.With.DelegateTo, vars)
+	if err != nil {
+		return nil, "", err
+	}
+	host, ok := rs.Inventory.LookupHost(name)
+	if !ok {
+		return nil, "", &UnknownDelegateError{Name: name}
+	}
+	return rs.ConnectionCache.For(host), name, nil
+}
+
+// admit resolves this attempt's target and serializes it against any
+// other ordinary or delegated work sharing it (D35, D10), before a fork
+// is ever requested. A false condition or a target no delegate needs
+// locking yet (resolveVars declined) admits nothing - prepare will reach
+// the same conclusion and skip without ever having contended for a lock.
+func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any, sudo string) (func(), error) {
+	vars, ok, err := t.resolveVars(rs, h.Name, item, sudo)
+	if err != nil || !ok {
+		return func() {}, nil
+	}
+	target, _, err := t.resolveTarget(rs, own, vars)
+	if err != nil {
+		return nil, err
+	}
+	return target.Admit(ctx)
+}
+
+// prepare runs after the previous result has been saved on this host and
+// after admit has already serialized access to whichever target this
+// attempt resolves to. Skip before dialing when the host does not meet
+// the condition.
+func (t *Task) prepare(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any, sudo string) (bool, error) {
+	vars, ok, err := t.resolveVars(rs, h.Name, item, sudo)
+	if err != nil || !ok {
+		return false, err
+	}
+	target, delegate, err := t.resolveTarget(rs, own, vars)
+	if err != nil {
+		return false, err
+	}
+	if delegate != "" {
+		vars["gear_delegate_host"] = delegate
 	}
 	conn, err := target.Connect(ctx, sudo)
 	if err != nil {
@@ -156,6 +222,16 @@ func (t *Task) prepare(ctx context.Context, rs *state.RunState, h *engine.Host, 
 	}
 	h.Conn, h.Vars = conn, vars
 	return true, nil
+}
+
+// UnknownDelegateError reports with.delegate_to naming a host absent
+// from the whole inventory (D10) - not just this play's selected hosts.
+type UnknownDelegateError struct {
+	Name string
+}
+
+func (e *UnknownDelegateError) Error() string {
+	return fmt.Sprintf("delegate_to: unknown host %q", e.Name)
 }
 
 type connectError struct{ error }

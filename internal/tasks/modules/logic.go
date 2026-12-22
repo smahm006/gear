@@ -13,17 +13,24 @@ import (
 
 // With carries a task's execution modifiers: the per-host condition
 // that decides whether it runs at all, the user to sudo as, the items to
-// fan out over, the tags that select it for --tags, and the handler
-// bookkeeping fields. subscribe/notify are validated in package tasks,
-// since handlers are deferred (D11); delegate_to is parsed but not yet
-// implemented.
+// fan out over, the tags that select it for --tags, the inventory host
+// (literal or templated) this task's connection delegates to (D10), and
+// the handler bookkeeping fields. subscribe/notify are validated in
+// package tasks, since handlers are deferred (D11).
 type With struct {
-	Condition  string     `yaml:"condition"`
-	Sudo       string     `yaml:"sudo"`
-	Items      *ItemsSpec `yaml:"items"`
-	Tags       []string   `yaml:"tags"`
-	DelegateTo string     `yaml:"delegate_to"`
-	Subscribe  string     `yaml:"subscribe"`
+	Condition string     `yaml:"condition"`
+	Sudo      string     `yaml:"sudo"`
+	Items     *ItemsSpec `yaml:"items"`
+	Tags      []string   `yaml:"tags"`
+	// DelegateTo is delegate_to (D10): a literal or per-host templated
+	// inventory host name this task's connection, including localhost
+	// and local transport aliases, runs against instead of the task's
+	// own host - no extra flag required for either case. A templated
+	// value resolved from remote-derived data can therefore steer a
+	// command onto the controller itself; callers choosing what feeds
+	// this template carry that risk.
+	DelegateTo string `yaml:"delegate_to"`
+	Subscribe  string `yaml:"subscribe"`
 }
 
 // ErrorPolicy names and.errors (D13): what happens to a host once a

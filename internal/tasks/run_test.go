@@ -50,14 +50,21 @@ func (s *collectSink) events() []events.Event {
 // can use more than one "localhost".
 func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state.RunState {
 	t.Helper()
-	rs := state.NewRunState(&cli.Flags{Forks: 10}, &cli.Config{}, inventory.NewInventory(), sink)
-	t.Cleanup(rs.Stop)
-
+	inv := inventory.NewInventory()
 	hosts := make(map[string]*inventory.Host, len(hostNames))
 	for _, name := range hostNames {
 		h := inventory.NewHost(name)
 		h.Variables["gear_connection"] = "local"
 		hosts[name] = h
+		inv.Hosts[name] = h
+	}
+	// rs.Inventory holds every declared host, status.Hosts only this
+	// play's live subset - delegate_to (D10) must resolve against the
+	// former even when a test's play only selects some of them.
+	rs := state.NewRunState(&cli.Flags{Forks: 10}, &cli.Config{}, inv, sink)
+	t.Cleanup(rs.Stop)
+
+	for _, name := range hostNames {
 		rs.Runtime[name] = make(map[string]interface{})
 	}
 	rs.Status = state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
