@@ -35,6 +35,7 @@ Gear is built on four ideas.
   - [Command line](#command-line)
   - [Terminal UI (coming soon)](#terminal-ui-coming-soon)
 - [Learn more](#learn-more)
+- [Development](#development)
 - [Uninstall](#uninstall)
 - [License](#license)
 
@@ -231,6 +232,13 @@ A terminal user interface for following playbook runs is planned.
 ## Learn more
 
 See the [examples](examples/) for roles, variables and conditions.
+
+## Development
+
+`make test` runs the dependency-free unit suite. `make test-integration` and
+`make test-system` add real SSH and VM proofs and need Docker or Vagrant
+respectively. See [tests/README.md](tests/README.md) for what each level
+covers.
 
 ## Uninstall
 

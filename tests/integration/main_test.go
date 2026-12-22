@@ -1,6 +1,8 @@
 //go:build integration
 
-package engine_test
+// Package integration_test drives Gear against real Debian SSH containers.
+// Build with -tags=integration; it never runs under plain "go test ./...".
+package integration_test
 
 import (
 	"bufio"
@@ -9,12 +11,9 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/smahm006/gear/internal/cli"
 )
 
 // TestMain keeps Docker ownership in the parent. A panic in a test goroutine
@@ -40,7 +39,7 @@ func docker(args ...string) (string, error) {
 }
 
 func runWithSSHD() (err error) {
-	image, err := docker("build", "-q", "../../docker")
+	image, err := docker("build", "-q", ".")
 	if err != nil {
 		return err
 	}
@@ -81,34 +80,4 @@ func waitForSSHD(addr string) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return fmt.Errorf("timed out waiting for sshd at %s", addr)
-}
-
-func TestSSHConvergence(t *testing.T) {
-	id, _ := os.LookupEnv("GEAR_TEST_CONTAINER")
-	run := func(args ...string) string {
-		t.Helper()
-		out, err := docker(args...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
-	addr := run("port", id, "22/tcp")
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	key := filepath.Join(dir, "id_ed25519")
-	run("cp", id+":/home/gear/.ssh/id_ed25519", key)
-	known := filepath.Join(dir, "known_hosts")
-	public := run("exec", id, "cat", "/etc/ssh/ssh_host_ed25519_key.pub")
-	if err := os.WriteFile(known, []byte("["+host+"]:"+port+" "+public+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := &cli.Config{SSHUser: "gear", SSHPort: port, SSHKeyPath: key, KnownHostsPath: known}
-	const path = "/home/gear/marker"
-	proveConvergence(t, cfg, host, path, cli.StrategyLockstep, func() {
-		run("exec", id, "chmod", "0600", path)
-	})
 }
