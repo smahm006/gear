@@ -22,6 +22,9 @@ var functionNames = map[string]any{
 	"eq": true, "ne": true, "lt": true, "le": true, "gt": true, "ge": true,
 	"and": true, "or": true, "not": true,
 	"defined": true, "contains": true,
+	"int": true, "float": true, "bool": true, "string": true,
+	"add": true, "sub": true, "mul": true, "div": true, "mod": true,
+	"min": true, "max": true, "ceil": true, "floor": true, "round": true,
 }
 
 // templateFuncs returns the two helpers that are not genuine text/template
@@ -32,10 +35,14 @@ var functionNames = map[string]any{
 // the name to its own builtin rather than a FuncMap override, so those
 // three must never be added here.
 func templateFuncs(vars map[string]interface{}) map[string]any {
-	return map[string]any{
+	fns := map[string]any{
 		"defined":  Func(definedFunc(vars)),
 		"contains": Func(containsFuncVariadic),
 	}
+	for name, fn := range numericFuncs() {
+		fns[name] = fn
+	}
+	return fns
 }
 
 // resolveFuncs returns the full whitelist for Resolve's native evaluator,
@@ -44,13 +51,17 @@ func templateFuncs(vars map[string]interface{}) map[string]any {
 // and/or are still dispatched through evalShortCircuit for laziness; their
 // entries here only satisfy the identifier-exists check in evalCommand.
 func resolveFuncs(vars map[string]interface{}) map[string]any {
-	return map[string]any{
+	fns := map[string]any{
 		"eq": Func(eqFunc), "ne": Func(neFunc),
 		"lt": Func(ltFunc), "le": Func(leFunc), "gt": Func(gtFunc), "ge": Func(geFunc),
 		"and": Func(andFunc), "or": Func(orFunc), "not": Func(notFunc),
 		"defined":  Func(definedFunc(vars)),
 		"contains": Func(containsFuncVariadic),
 	}
+	for name, fn := range numericFuncs() {
+		fns[name] = fn
+	}
+	return fns
 }
 
 // IncompatibleComparisonError reports an eq/ne/lt/le/gt/ge call whose
