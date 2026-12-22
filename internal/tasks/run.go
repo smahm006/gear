@@ -64,6 +64,12 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	failed := engine.Run(ctx, hosts, steps, opts, func(out engine.TaskOutcome) {
 		if out.Response != nil {
 			maps.Copy(status.HostVariables[out.Host], out.Response.Save)
+			// Persist alongside the play-local view so a later play sees
+			// this host's saved values too (D19). Each host's runtime map
+			// is only ever touched by that host's own worker.
+			if runtime, ok := rs.Runtime[out.Host]; ok {
+				maps.Copy(runtime, out.Response.Save)
+			}
 		}
 		if out.Failed() {
 			mu.Lock()

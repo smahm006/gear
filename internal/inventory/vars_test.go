@@ -4,7 +4,8 @@ import "testing"
 
 // TestResolveHostVariablesAllTiers sets one variable at every tier of
 // gear's precedence ladder and asserts extra-vars wins, as documented:
-// extra-vars > play vars > vars_files > host vars > group vars > defaults.
+// extra-vars > runtime > play vars > vars_files > host vars > group vars >
+// defaults.
 func TestResolveHostVariablesAllTiers(t *testing.T) {
 	yaml := `
 servers:
@@ -30,19 +31,25 @@ servers:
 	defaults := map[string]interface{}{"x": "defaults-value"}
 	varsFiles := map[string]interface{}{"x": "vars-files-value"}
 	playVars := map[string]interface{}{"x": "play-value"}
+	runtime := map[string]interface{}{"x": "runtime-value"}
 	extraVars := map[string]interface{}{"x": "extra-value"}
 
-	resolved := inv.ResolveHostVariables(host, varsFiles, playVars, extraVars, defaults)
+	resolved := inv.ResolveHostVariables(host, varsFiles, playVars, runtime, extraVars, defaults)
 	if resolved.Values["x"] != "extra-value" {
 		t.Fatalf("resolved x = %v, want %q (extra-vars is strongest)", resolved.Values["x"], "extra-value")
 	}
 
-	resolved = inv.ResolveHostVariables(host, varsFiles, playVars, nil, defaults)
+	resolved = inv.ResolveHostVariables(host, varsFiles, playVars, runtime, nil, defaults)
+	if resolved.Values["x"] != "runtime-value" {
+		t.Fatalf("resolved x = %v, want %q (runtime beats play vars)", resolved.Values["x"], "runtime-value")
+	}
+
+	resolved = inv.ResolveHostVariables(host, varsFiles, playVars, nil, nil, defaults)
 	if resolved.Values["x"] != "play-value" {
 		t.Fatalf("resolved x = %v, want %q (play vars beat vars_files)", resolved.Values["x"], "play-value")
 	}
 
-	resolved = inv.ResolveHostVariables(host, varsFiles, nil, nil, defaults)
+	resolved = inv.ResolveHostVariables(host, varsFiles, nil, nil, nil, defaults)
 	if resolved.Values["x"] != "vars-files-value" {
 		t.Fatalf("resolved x = %v, want %q (vars_files beat host vars)", resolved.Values["x"], "vars-files-value")
 	}
@@ -53,7 +60,7 @@ func TestResolveHostVariablesWarnsAcrossTiers(t *testing.T) {
 	host.Variables = map[string]interface{}{"x": "host-value"}
 	inv := NewInventory()
 
-	resolved := inv.ResolveHostVariables(host, nil, map[string]interface{}{"x": "play-value"}, nil, nil)
+	resolved := inv.ResolveHostVariables(host, nil, map[string]interface{}{"x": "play-value"}, nil, nil, nil)
 	if len(resolved.Warnings) == 0 {
 		t.Fatal("expected a duplicate-tier warning for \"x\"")
 	}
@@ -68,7 +75,7 @@ func TestResolveHostVariablesWithoutOverlapHasNoWarning(t *testing.T) {
 	host.Variables = map[string]interface{}{"a": 1}
 	inv := NewInventory()
 
-	resolved := inv.ResolveHostVariables(host, nil, map[string]interface{}{"b": 2}, nil, nil)
+	resolved := inv.ResolveHostVariables(host, nil, map[string]interface{}{"b": 2}, nil, nil, nil)
 	if len(resolved.Warnings) != 0 {
 		t.Fatalf("expected no warnings, got %v", resolved.Warnings)
 	}
@@ -90,7 +97,7 @@ func TestResolveHostVariablesPreservesSiblingKeys(t *testing.T) {
 		"server": map[string]interface{}{"port": 443},
 	}
 
-	resolved := inv.ResolveHostVariables(host, varsFiles, nil, nil, nil)
+	resolved := inv.ResolveHostVariables(host, varsFiles, nil, nil, nil, nil)
 
 	server, ok := resolved.Values["server"].(map[string]interface{})
 	if !ok {

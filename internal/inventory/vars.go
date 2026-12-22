@@ -12,11 +12,11 @@ import (
 )
 
 // VarTier names one tier of gear's variable precedence ladder:
-// extra-vars > play vars > play vars_files > host vars > group vars >
-// defaults, nearest group winning over its parents within the group-vars
-// tier. inventory only knows about group vars and host vars; play vars,
-// vars_files, extra-vars and a role's defaults are supplied by callers that
-// do know about plays and roles.
+// extra-vars > runtime (!set/save) > play vars > play vars_files > host
+// vars > group vars > defaults, nearest group winning over its parents
+// within the group-vars tier. inventory only knows about group vars and
+// host vars; play vars, vars_files, runtime, extra-vars and a role's
+// defaults are supplied by callers that do know about plays and roles.
 type VarTier int
 
 const (
@@ -25,6 +25,7 @@ const (
 	TierHostVars
 	TierVarsFiles
 	TierPlayVars
+	TierRuntime
 	TierExtraVars
 )
 
@@ -40,6 +41,8 @@ func (t VarTier) String() string {
 		return "vars_files"
 	case TierPlayVars:
 		return "play vars"
+	case TierRuntime:
+		return "runtime"
 	case TierExtraVars:
 		return "extra-vars"
 	default:
@@ -127,15 +130,16 @@ type ResolvedVariables struct {
 }
 
 // ResolveHostVariables layers defaults, host (already resolved against
-// groups), play vars_files, play vars and extra-vars onto host, in that
-// order of increasing precedence (D17). Any of defaults, varsFiles, playVars
-// or extraVars may be nil.
-func (i *Inventory) ResolveHostVariables(host *Host, varsFiles, playVars, extraVars, defaults map[string]interface{}) *ResolvedVariables {
+// groups), play vars_files, play vars, this host's runtime values and
+// extra-vars onto host, in that order of increasing precedence (D17). Any
+// of defaults, varsFiles, playVars, runtime or extraVars may be nil.
+func (i *Inventory) ResolveHostVariables(host *Host, varsFiles, playVars, runtime, extraVars, defaults map[string]interface{}) *ResolvedVariables {
 	layers := newVarLayers()
 	layers.apply(defaults, TierDefaults, "defaults")
 	layers.apply(host.Variables, TierHostVars, fmt.Sprintf("host %q", host.Name))
 	layers.apply(varsFiles, TierVarsFiles, "vars_files")
 	layers.apply(playVars, TierPlayVars, "play vars")
+	layers.apply(runtime, TierRuntime, "runtime")
 	layers.apply(extraVars, TierExtraVars, "extra-vars")
 
 	return &layers.ResolvedVariables

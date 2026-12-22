@@ -58,8 +58,9 @@ func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state
 		h := inventory.NewHost(name)
 		h.Variables["gear_connection"] = "local"
 		hosts[name] = h
+		rs.Runtime[name] = make(map[string]interface{})
 	}
-	rs.Status = state.NewRunStatus(hosts, rs.Inventory, nil, nil, nil)
+	rs.Status = state.NewRunStatus(hosts, rs.Inventory, nil, nil, nil, rs.Runtime)
 	return rs
 }
 

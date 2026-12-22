@@ -38,14 +38,17 @@ type RunStatus struct {
 
 // NewRunStatus resolves hosts' effective variables once for the play, using
 // inv's per-host group/host precedence as the base and layering varsFiles,
-// playVars and extraVars - all optional - on top with increasing precedence.
-func NewRunStatus(hosts map[string]*inventory.Host, inv *inventory.Inventory, varsFiles, playVars, extraVars map[string]interface{}) *RunStatus {
+// playVars, each host's persisted runtime values and extraVars - all
+// optional - on top with increasing precedence (D17, D19). runtime is
+// RunState.Runtime; a host missing from it (never seen before in this run)
+// resolves as if it had none.
+func NewRunStatus(hosts map[string]*inventory.Host, inv *inventory.Inventory, varsFiles, playVars, extraVars map[string]interface{}, runtime map[string]map[string]interface{}) *RunStatus {
 	play_vars := merge.Layer(merge.Layer(varsFiles, playVars), extraVars)
 
 	host_vars := make(map[string]map[string]interface{}, len(hosts))
 	var warnings []inventory.DuplicateVarWarning
 	for _, name := range slices.Sorted(maps.Keys(hosts)) {
-		resolved := inv.ResolveHostVariables(hosts[name], varsFiles, playVars, extraVars, nil)
+		resolved := inv.ResolveHostVariables(hosts[name], varsFiles, playVars, runtime[name], extraVars, nil)
 		host_vars[name] = resolved.Values
 		warnings = append(warnings, resolved.Warnings...)
 	}

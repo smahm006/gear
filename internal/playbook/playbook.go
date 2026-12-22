@@ -145,7 +145,7 @@ func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
 		if err := validateHosts(collected_hosts, play); err != nil {
 			return err
 		}
-		run_state.Status = state.NewRunStatus(collected_hosts, run_state.Inventory, play.varsFiles, play.Variables, extra_vars)
+		run_state.Status = state.NewRunStatus(collected_hosts, run_state.Inventory, play.varsFiles, play.Variables, extra_vars, run_state.Runtime)
 		run_state.Status.PlaySudo = play.Sudo
 		run_state.Status.PlayExecutionOrder = play.executionOrder
 		for _, warning := range run_state.Status.Warnings {
