@@ -71,7 +71,7 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 			lastFailure = out.Task
 			mu.Unlock()
 		}
-		publishOutcome(rs.Bus, out, opts.CheckMode)
+		publishOutcome(rs.Bus, out)
 	})
 	for name := range failed {
 		status.FailedHosts[name] = status.Hosts[name]
@@ -152,6 +152,10 @@ func (t *Task) resolveVars(rs *state.RunState, host string, item any, sudo strin
 		vars["item"] = merge.Copy(item)
 	}
 	vars["gear_sudo"] = sudo
+	// gear_check_mode is bound in both modes (D38), not only under
+	// --check, so a condition or template never has to guess whether the
+	// variable exists at all.
+	vars["gear_check_mode"] = rs.ParsedFlags.CheckMode
 	if t.condition != nil {
 		ok, err := t.condition.Eval(vars)
 		if !ok || err != nil {
@@ -190,7 +194,7 @@ func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars ma
 func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any) (func(), error) {
 	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, rs.Status.Hosts[h.Name])
 	vars, ok, err := t.resolveVars(rs, h.Name, item, sudo)
-	if err != nil || !ok {
+	if err != nil || !ok || engine.Passive(t.Module) {
 		return func() {}, nil
 	}
 	target, _, err := t.resolveTarget(rs, own, vars)
@@ -209,6 +213,13 @@ func (t *Task) prepare(ctx context.Context, rs *state.RunState, h *engine.Host, 
 	vars, ok, err := t.resolveVars(rs, h.Name, item, sudo)
 	if err != nil || !ok {
 		return false, err
+	}
+	if engine.Passive(t.Module) {
+		// Connection-free work (D2): never dial, even for a host whose
+		// target would otherwise fail - there is nothing here that needs
+		// one.
+		h.Conn, h.Vars = connection.NewAbsent(), vars
+		return true, nil
 	}
 	target, delegate, err := t.resolveTarget(rs, own, vars)
 	if err != nil {

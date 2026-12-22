@@ -27,9 +27,12 @@ func (e *UnknownVerdictError) Error() string {
 
 // RunTask queries m, then dispatches on the verdict: Create, Modify,
 // Remove or Execute, exactly one of which runs. Query may read a host; it
-// never writes to one. In check mode, dispatch is skipped entirely - the
-// returned response is synthesised from the verdict alone - so check mode
-// is safe by construction, not by care.
+// never writes to one. In check mode, dispatch is skipped entirely for an
+// ordinary module - the returned response is synthesised from the verdict
+// alone - so check mode is safe by construction, not by care. A
+// PassiveModule (D2, D38) is dispatched in full regardless: it never
+// touches a managed remote host, so there is nothing for check mode to
+// protect by skipping its write.
 //
 // RunTask returns the Query result alongside the response so callers can
 // report the verdict and the differing fields even when no write
@@ -39,7 +42,7 @@ func RunTask(ctx context.Context, conn connection.Connection, m Module, vars map
 	if err != nil {
 		return nil, nil, err
 	}
-	if checkMode {
+	if checkMode && !Passive(m) {
 		return req, checkResponse(req, true), nil
 	}
 	resp, err := dispatch(ctx, conn, m, req, vars)

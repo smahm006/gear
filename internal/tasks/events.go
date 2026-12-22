@@ -11,7 +11,7 @@ import (
 // publishOutcome turns one engine.TaskOutcome into the event it describes -
 // the one place a Query/act result becomes something a Sink can render,
 // instead of a bare print from inside the run loop.
-func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome, checkMode bool) {
+func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 	var failure *connectError
 	if errors.As(outcome.Err, &failure) {
 		bus.Publish(events.HostConnectFailed{Role: outcome.Role, Task: outcome.Task, Host: outcome.Host, Err: failure.error})
@@ -21,7 +21,17 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome, checkMode bool)
 		bus.Publish(events.TaskFailed{Role: outcome.Role, Host: outcome.Host, Task: outcome.Task, Message: outcome.Err.Error()})
 		return
 	}
-	if checkMode && outcome.Request != nil {
+
+	resp := outcome.Response
+	if resp == nil {
+		bus.Publish(events.TaskFailed{Role: outcome.Role, Host: outcome.Host, Task: outcome.Task, Message: "module returned no response"})
+		return
+	}
+	// resp.CheckMode, not the run's global --check flag, decides whether
+	// this is a genuine preview (D38): a passive module dispatches in
+	// full even under --check (D2), so its response never carries
+	// CheckMode even though the whole run did.
+	if resp.CheckMode && outcome.Request != nil {
 		bus.Publish(events.TaskCheckStatus{
 			Role:    outcome.Role,
 			Host:    outcome.Host,
@@ -29,12 +39,6 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome, checkMode bool)
 			Verdict: checkVerdictFromRequest(outcome.Request.Type),
 			Changes: outcome.Request.Changes,
 		})
-		return
-	}
-
-	resp := outcome.Response
-	if resp == nil {
-		bus.Publish(events.TaskFailed{Role: outcome.Role, Host: outcome.Host, Task: outcome.Task, Message: "module returned no response"})
 		return
 	}
 	cmd, stdout, stderr, rc := commandFields(resp)

@@ -159,6 +159,13 @@ type reportPolicy struct {
 	report *Report
 }
 
+// Passive forwards to the wrapped module so engine.Passive still sees
+// through the wrapper (D38) - report.changed/failed does not change
+// whether a module needs a connection.
+func (p *reportPolicy) Passive() bool {
+	return engine.Passive(p.Module)
+}
+
 func (p *reportPolicy) call(vars map[string]interface{}, fn func() (*exchange.TaskResponse, error)) (*exchange.TaskResponse, error) {
 	resp, err := fn()
 	if err != nil {

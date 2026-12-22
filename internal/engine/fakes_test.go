@@ -20,6 +20,7 @@ type fakeModule struct {
 	calls    []string
 	verdict  exchange.Request
 	changes  []string
+	observed map[string]interface{}
 	respType exchange.Response
 	failWith error
 	onQuery  func(ctx context.Context) error
@@ -46,7 +47,7 @@ func (m *fakeModule) Query(ctx context.Context, conn connection.Connection, vars
 			return nil, err
 		}
 	}
-	return &exchange.TaskRequest{Type: m.verdict, Changes: m.changes}, nil
+	return &exchange.TaskRequest{Type: m.verdict, Changes: m.changes, Observed: m.observed}, nil
 }
 
 func (m *fakeModule) act(method string) (*exchange.TaskResponse, error) {
@@ -74,6 +75,15 @@ func (m *fakeModule) Remove(ctx context.Context, conn connection.Connection, req
 func (m *fakeModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	return m.act("Execute")
 }
+
+// passiveFakeModule is a fakeModule that also opts into PassiveModule, so a
+// test can prove the engine dispatches it in full under --check instead of
+// short-circuiting the way an ordinary connection-requiring module would.
+type passiveFakeModule struct {
+	fakeModule
+}
+
+func (m *passiveFakeModule) Passive() bool { return true }
 
 // perHostModule fails its write call for exactly one named host, so tests
 // can assert that only the failing host leaves the play.

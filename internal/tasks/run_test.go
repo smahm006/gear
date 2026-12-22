@@ -439,7 +439,7 @@ func TestWrappedConnectFailure(t *testing.T) {
 	bus.Subscribe(sink)
 	cause := errors.New("dial")
 	var failure error = &connectError{cause}
-	publishOutcome(bus, engine.TaskOutcome{Err: fmt.Errorf("prepare: %w", failure)}, false)
+	publishOutcome(bus, engine.TaskOutcome{Err: fmt.Errorf("prepare: %w", failure)})
 	bus.Close()
 	bus.Run()
 	got := sink.events()

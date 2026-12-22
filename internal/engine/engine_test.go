@@ -107,6 +107,111 @@ func TestRunTask_CheckModeIsMatchedReportsValidated(t *testing.T) {
 	}
 }
 
+// TestRunTask_CheckModePreviewCarriesObservedFieldsUnchanged proves the engine's
+// drift prediction (D38): whatever Query already observed about the real
+// host is republished verbatim as the preview's Fields, with no extra call
+// and no alteration - the same snapshot, not a re-derived one.
+func TestRunTask_CheckModePreviewCarriesObservedFieldsUnchanged(t *testing.T) {
+	observed := map[string]interface{}{"mode": "0600", "owner": "root"}
+	m := &fakeModule{verdict: exchange.NeedsModification, changes: []string{"mode"}, observed: observed}
+	conn := connection.NewAbsent()
+
+	_, resp, err := RunTask(context.Background(), conn, m, nil, true)
+
+	if err != nil {
+		t.Fatalf("RunTask returned error: %v", err)
+	}
+	if len(resp.Fields) != len(observed) || resp.Fields["mode"] != "0600" || resp.Fields["owner"] != "root" {
+		t.Fatalf("resp.Fields = %#v, want the same observed snapshot %#v", resp.Fields, observed)
+	}
+}
+
+// TestRunTask_CheckModeExecutePreviewInventsNoCommandResult proves shell's
+// half of D38: a module with nothing to observe before running (Execute
+// verdict, no Observed data) gets no fabricated rc/out/err in its preview -
+// "would run" is all check mode can honestly say.
+func TestRunTask_CheckModeExecutePreviewInventsNoCommandResult(t *testing.T) {
+	m := &fakeModule{verdict: exchange.Execute}
+	conn := connection.NewAbsent()
+
+	_, resp, err := RunTask(context.Background(), conn, m, nil, true)
+
+	if err != nil {
+		t.Fatalf("RunTask returned error: %v", err)
+	}
+	if resp.CommandResult != nil {
+		t.Fatalf("resp.CommandResult = %#v, want nil - a skipped shell never invents a command result", resp.CommandResult)
+	}
+	if resp.Fields != nil {
+		t.Fatalf("resp.Fields = %#v, want nil - Query observed nothing to preview", resp.Fields)
+	}
+	if resp.SkipReason != exchange.SkipCheckMode {
+		t.Fatalf("resp.SkipReason = %v, want SkipCheckMode", resp.SkipReason)
+	}
+}
+
+// TestRunTask_PassiveModuleDispatchesEvenUnderCheckMode proves the other
+// half of D38/D2: a connection-free control module has no managed remote
+// state for check mode to protect, so the engine calls its write method in
+// full - the opposite of TestRunTask_CheckModeNeverCallsAWriteMethod,
+// which covers the connection-requiring case.
+func TestRunTask_PassiveModuleDispatchesEvenUnderCheckMode(t *testing.T) {
+	cases := []struct {
+		name      string
+		verdict   exchange.Request
+		wantCalls []string
+	}{
+		{name: "needs creation still dispatches Create", verdict: exchange.NeedsCreation, wantCalls: []string{"Query", "Create"}},
+		{name: "needs modification still dispatches Modify", verdict: exchange.NeedsModification, wantCalls: []string{"Query", "Modify"}},
+		{name: "needs removal still dispatches Remove", verdict: exchange.NeedsRemoval, wantCalls: []string{"Query", "Remove"}},
+		{name: "execute still dispatches Execute", verdict: exchange.Execute, wantCalls: []string{"Query", "Execute"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &passiveFakeModule{fakeModule{verdict: tc.verdict, respType: exchange.Modified}}
+			conn := connection.NewAbsent()
+
+			_, resp, err := RunTask(context.Background(), conn, m, nil, true)
+
+			if err != nil {
+				t.Fatalf("RunTask returned error: %v", err)
+			}
+			if got := m.Calls(); len(got) != len(tc.wantCalls) || got[0] != tc.wantCalls[0] || got[1] != tc.wantCalls[1] {
+				t.Fatalf("calls = %v, want %v - a passive module must run under --check", got, tc.wantCalls)
+			}
+			if resp.Type != exchange.Modified {
+				t.Fatalf("resp.Type = %v, want the module's own real response, not a synthesised preview", resp.Type)
+			}
+			if resp.CheckMode {
+				t.Fatal("resp.CheckMode = true, want false - this response is real, not a preview")
+			}
+		})
+	}
+}
+
+// TestRunTask_PassiveModuleMatchedNeedsNoWriteEitherMode proves a passive
+// module's IsMatched verdict still short-circuits to no write - passivity
+// only changes whether check mode itself suppresses a differing verdict,
+// never the ordinary matched case.
+func TestRunTask_PassiveModuleMatchedNeedsNoWriteEitherMode(t *testing.T) {
+	for _, checkMode := range []bool{false, true} {
+		m := &passiveFakeModule{fakeModule{verdict: exchange.IsMatched}}
+		conn := connection.NewAbsent()
+
+		_, resp, err := RunTask(context.Background(), conn, m, nil, checkMode)
+
+		if err != nil {
+			t.Fatalf("checkMode=%v: RunTask returned error: %v", checkMode, err)
+		}
+		if got := m.Calls(); len(got) != 1 || got[0] != "Query" {
+			t.Fatalf("checkMode=%v: calls = %v, want only Query", checkMode, got)
+		}
+		if resp.Type != exchange.Validated {
+			t.Fatalf("checkMode=%v: resp.Type = %v, want Validated", checkMode, resp.Type)
+		}
+	}
+}
+
 func TestRunTask_QueryErrorStopsBeforeAnyWrite(t *testing.T) {
 	boom := errors.New("boom")
 	m := &fakeModule{
