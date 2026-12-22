@@ -44,6 +44,10 @@ type Shell struct {
 // at load time rather than on whichever host happens to run it first. An
 // empty failedWhen or changedWhen falls back to the shell defaults.
 func NewShell(cmd, save, failedWhen, changedWhen string) (*Shell, error) {
+	if cmd == "" {
+		return nil, &MissingCmdError{}
+	}
+
 	failedCond, err := templar.ParseCondition(cmp.Or(failedWhen, defaultFailedWhen))
 	if err != nil {
 		return nil, err

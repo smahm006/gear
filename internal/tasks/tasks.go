@@ -4,13 +4,56 @@
 package tasks
 
 import (
+	"errors"
+	"fmt"
 	"os"
+	"strings"
 
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templar"
 	"github.com/smahm006/gear/internal/yamlx"
 )
+
+// ErrMissingModuleTag reports a task value with no module tag at all - a
+// plain mapping or scalar never names which module to run (D20). Distinct
+// from decodeModule's "unknown module" error, which does have a tag, just
+// not one gear recognises.
+var ErrMissingModuleTag = errors.New("task has no module tag, e.g. !shell")
+
+// hasModuleTag reports whether tag names an explicit module, as opposed to
+// a node's default resolved tag ("!!map", "!!str", "!!null", ...), which
+// the YAML library always prefixes with "!!".
+func hasModuleTag(tag string) bool {
+	return tag != "" && !strings.HasPrefix(tag, "!!")
+}
+
+// normalizeTaskNode accepts a task's raw node in the two shapes D20
+// requires: an ordinary mapping, or a genuinely bare tagged scalar such as
+// "!facts" or "!facts {}" with nothing else on the line. Both forms must
+// carry an explicit module tag; everything else - an untagged mapping, an
+// arbitrary scalar, a sequence - is rejected here, before splitTaskNode
+// ever runs, so the resulting diagnostic names the actual problem instead
+// of an incidental strict-decode failure further down.
+func normalizeTaskNode(value *yamlx.Node) (*yamlx.Node, error) {
+	switch value.Kind {
+	case yamlx.MappingNode:
+		if !hasModuleTag(value.Tag) {
+			return nil, ErrMissingModuleTag
+		}
+		return value, nil
+	case yamlx.ScalarNode:
+		if !hasModuleTag(value.Tag) {
+			return nil, ErrMissingModuleTag
+		}
+		if value.Value != "" {
+			return nil, fmt.Errorf("task !%s: expected a mapping, got scalar %q", yamlx.NodeTag(value), value.Value)
+		}
+		return &yamlx.Node{Kind: yamlx.MappingNode, Tag: value.Tag, Line: value.Line, Column: value.Column}, nil
+	default:
+		return nil, errors.New("expected a task mapping")
+	}
+}
 
 type Task struct {
 	scope  *scope
@@ -46,10 +89,11 @@ func splitTaskNode(value *yamlx.Node) (task, module *yamlx.Node) {
 // carry line and column but not a file path or source caret; Load's own
 // top-level decode does carry all four.
 func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
-	if value.Kind != yamlx.MappingNode {
-		return yamlx.NewError(value, "expected a task mapping")
+	normalized, err := normalizeTaskNode(value)
+	if err != nil {
+		return err
 	}
-	taskNode, moduleNode := splitTaskNode(value)
+	taskNode, moduleNode := splitTaskNode(normalized)
 
 	var fields struct {
 		Name string        `yaml:"name"`

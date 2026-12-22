@@ -34,3 +34,11 @@ type InvalidItemsVariableError struct {
 func (e *InvalidItemsVariableError) Error() string {
 	return fmt.Sprintf("items: variable %q is not a list", e.Name)
 }
+
+// MissingCmdError reports a shell task with no cmd - a bare !shell names
+// the module but not what to run (D20).
+type MissingCmdError struct{}
+
+func (e *MissingCmdError) Error() string {
+	return "shell: cmd is required"
+}
