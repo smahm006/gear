@@ -48,6 +48,7 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome, checkMode bool)
 			Stdout:  stdout,
 			Stderr:  stderr,
 			RC:      rc,
+			Ignored: resp.Disposition == exchange.Ignore,
 		})
 		return
 	}

@@ -30,6 +30,7 @@ type line struct {
 	RC       *int                         `json:"rc,omitempty"`
 	Message  string                       `json:"message,omitempty"`
 	Error    string                       `json:"error,omitempty"`
+	Ignored  bool                         `json:"ignored,omitempty"`
 	Counts   map[string]events.HostCounts `json:"counts,omitempty"`
 }
 
@@ -99,6 +100,7 @@ func (j *JSONL) Handle(env events.Envelope) {
 		l.Stdout = e.Stdout
 		l.Stderr = e.Stderr
 		l.RC = &e.RC
+		l.Ignored = e.Ignored
 	case events.HostConnectFailed:
 		l.Kind = "host_connect_failed"
 		l.Role = e.Role

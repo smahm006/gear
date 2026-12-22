@@ -92,6 +92,18 @@ func TestPlainFailureRendersFullAtEveryLevel(t *testing.T) {
 	}
 }
 
+func TestPlainIgnoredFailureIsMarkedDistinctlyFromFatal(t *testing.T) {
+	fatal := renderEvents(t, 0, events.TaskFailed{Host: "h1", Message: "boom"})
+	if !strings.Contains(fatal, "FAILED:") || strings.Contains(fatal, "ignored") {
+		t.Errorf("a fatal failure must render plain FAILED, not ignored: %q", fatal)
+	}
+
+	ignored := renderEvents(t, 0, events.TaskFailed{Host: "h1", Message: "boom", Ignored: true})
+	if !strings.Contains(ignored, "FAILED") || !strings.Contains(ignored, "ignored") {
+		t.Errorf("an ignored failure must still say FAILED and mark itself ignored: %q", ignored)
+	}
+}
+
 func TestPlainSummary(t *testing.T) {
 	out := renderEvents(t, 0, events.Summary{
 		Counts: map[string]events.HostCounts{

@@ -155,6 +155,51 @@ func (m *alwaysFailModule) Execute(ctx context.Context, conn connection.Connecti
 	return nil, m.failErr
 }
 
+// dispositionModule fails its write call for exactly one named host,
+// stamping the failure with a fixed exchange.Disposition - used to prove
+// the scheduler treats and.errors: ignore and and.errors: abort
+// differently from the plain "fail" case (D13). survivorDelay lets a test
+// give the failing host a head start on cancelling the context before any
+// surviving host would otherwise reach a later task.
+type dispositionModule struct {
+	failHost      string
+	disposition   exchange.Disposition
+	survivorDelay time.Duration
+}
+
+func (m *dispositionModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+}
+
+func (m *dispositionModule) act(vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	host, _ := vars["host"].(string)
+	resp := exchange.NewTaskResponse()
+	if host == m.failHost {
+		resp.Type = exchange.Failed
+		resp.Disposition = m.disposition
+		resp.Message = "boom"
+		return resp, nil
+	}
+	if m.survivorDelay > 0 {
+		time.Sleep(m.survivorDelay)
+	}
+	resp.Type = exchange.Executed
+	return resp, nil
+}
+
+func (m *dispositionModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(vars)
+}
+func (m *dispositionModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(vars)
+}
+func (m *dispositionModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(vars)
+}
+func (m *dispositionModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(vars)
+}
+
 // countingModule records how many times each of its methods was called,
 // with no other behaviour - used to assert a task list step is never
 // reached (e.g. after every host has failed, or after a host has left

@@ -22,4 +22,4 @@
     sudo: root
     tags: ["converge", "sudo"]
   and:
-    ignore_errors: true
+    errors: ignore

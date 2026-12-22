@@ -4,6 +4,8 @@
 package modules
 
 import (
+	"fmt"
+
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -22,12 +24,68 @@ type With struct {
 	Subscribe  string     `yaml:"subscribe"`
 }
 
+// ErrorPolicy names and.errors (D13): what happens to a host once a
+// failing attempt has exhausted its retries. The empty string is the
+// unparsed zero value; Policy resolves it to the fail default.
+type ErrorPolicy string
+
+const (
+	// ErrorsFail drops the failing host for the current play - the
+	// default when and.errors is omitted.
+	ErrorsFail ErrorPolicy = "fail"
+	// ErrorsIgnore keeps the failure visible in save, events and summary
+	// but continues execution on every host.
+	ErrorsIgnore ErrorPolicy = "ignore"
+	// ErrorsAbort cancels the playbook across every host and prevents
+	// later plays from starting.
+	ErrorsAbort ErrorPolicy = "abort"
+)
+
+// InvalidErrorsValueError reports and.errors set to something other than
+// fail, ignore or abort (D13).
+type InvalidErrorsValueError struct {
+	Value string
+}
+
+func (e *InvalidErrorsValueError) Error() string {
+	return fmt.Sprintf("and.errors must be one of fail, ignore, abort, got %q", e.Value)
+}
+
 // And carries a task's error-handling modifiers.
 type And struct {
-	IgnoreErrors bool   `yaml:"ignore_errors"`
-	Retry        int    `yaml:"retry"`
-	Delay        int    `yaml:"delay"`
-	Notify       string `yaml:"notify"`
+	Errors ErrorPolicy `yaml:"errors"`
+	Retry  int         `yaml:"retry"`
+	Delay  int         `yaml:"delay"`
+	Notify string      `yaml:"notify"`
+}
+
+// UnmarshalYAML decodes And under strict known-field rules - ignore_errors,
+// retired by D13, is no longer a field this struct declares, so a
+// playbook still using it fails to load with an unknown-field error - and
+// validates errors against its three accepted values, rejecting anything
+// else at load time rather than at the first failing host.
+func (a *And) UnmarshalYAML(value *yamlx.Node) error {
+	type rawAnd And
+	var decoded rawAnd
+	if err := yamlx.Decode(value, &decoded); err != nil {
+		return err
+	}
+	switch decoded.Errors {
+	case "", ErrorsFail, ErrorsIgnore, ErrorsAbort:
+	default:
+		return &InvalidErrorsValueError{Value: string(decoded.Errors)}
+	}
+	*a = And(decoded)
+	return nil
+}
+
+// Policy resolves a's effective error policy, defaulting an omitted
+// and.errors to fail (D13). Safe on a nil *And.
+func (a *And) Policy() ErrorPolicy {
+	if a == nil || a.Errors == "" {
+		return ErrorsFail
+	}
+	return a.Errors
 }
 
 // ItemsSpec is with.items (D28): either an inline list, decoded as-is, or

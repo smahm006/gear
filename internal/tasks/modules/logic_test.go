@@ -2,6 +2,7 @@ package modules
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/yamlx"
@@ -93,5 +94,58 @@ func TestItemsSpecResolveNilIsOneEmptyItem(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != "" {
 		t.Fatalf("Resolve() on nil spec = %v, want one empty-string item", got)
+	}
+}
+
+func decodeAnd(t *testing.T, doc string) (*And, error) {
+	t.Helper()
+	var holder struct {
+		And *And `yaml:"and"`
+	}
+	err := yamlx.Unmarshal("", []byte(doc), &holder)
+	return holder.And, err
+}
+
+func TestAndErrorsAcceptsEachDocumentedValue(t *testing.T) {
+	for _, value := range []ErrorPolicy{ErrorsFail, ErrorsIgnore, ErrorsAbort} {
+		and, err := decodeAnd(t, "and:\n  errors: "+string(value)+"\n")
+		if err != nil {
+			t.Fatalf("and.errors: %s: %v", value, err)
+		}
+		if and.Errors != value {
+			t.Fatalf("Errors = %q, want %q", and.Errors, value)
+		}
+	}
+}
+
+func TestAndErrorsOmittedDefaultsToFail(t *testing.T) {
+	and, err := decodeAnd(t, "and:\n  retry: 1\n")
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got := and.Policy(); got != ErrorsFail {
+		t.Fatalf("Policy() = %q, want fail", got)
+	}
+}
+
+func TestAndErrorsRejectsUnknownValue(t *testing.T) {
+	_, err := decodeAnd(t, "and:\n  errors: retry\n")
+	want := (&InvalidErrorsValueError{Value: "retry"}).Error()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Unmarshal(errors: retry) = %v, want it to contain %q", err, want)
+	}
+}
+
+func TestAndRejectsRetiredIgnoreErrorsKey(t *testing.T) {
+	_, err := decodeAnd(t, "and:\n  ignore_errors: true\n")
+	if err == nil {
+		t.Fatal("expected and.ignore_errors to be rejected as an unknown field - it was retired by D13 in favour of and.errors")
+	}
+}
+
+func TestNilAndPolicyDefaultsToFail(t *testing.T) {
+	var and *And
+	if got := and.Policy(); got != ErrorsFail {
+		t.Fatalf("Policy() on nil And = %q, want fail", got)
 	}
 }

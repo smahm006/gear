@@ -295,6 +295,89 @@ func TestRun_AllHostsFailingAborts(t *testing.T) {
 	}
 }
 
+func TestRun_IgnoredFailureStaysInThePlayAndIsReportedFailed(t *testing.T) {
+	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
+		t.Run(strategy.String(), func(t *testing.T) {
+			hosts := newHosts("good", "bad")
+			first := &dispositionModule{failHost: "bad", disposition: exchange.Ignore}
+			second := &countingModule{}
+			tasks := []Task{
+				{Name: "first", Module: first},
+				{Name: "second", Module: second},
+			}
+			var mu sync.Mutex
+			var results []TaskOutcome
+
+			failed := Run(context.Background(), hosts, tasks, Options{Forks: 2, Strategy: strategy}, collectResults(&results, &mu))
+
+			if len(failed) != 0 {
+				t.Fatalf("failed = %v, want none - an ignored failure must not drop its host", failed)
+			}
+			if got := second.Count(); got != 2 {
+				t.Fatalf("second task ran %d times, want 2 - both hosts, including the one that failed, must continue", got)
+			}
+			var badFirst *TaskOutcome
+			for i := range results {
+				if results[i].Host == "bad" && results[i].Task == "first" {
+					badFirst = &results[i]
+				}
+			}
+			if badFirst == nil {
+				t.Fatal("no outcome recorded for bad/first")
+			}
+			if badFirst.Response.Type != exchange.Failed {
+				t.Fatalf("bad/first response type = %v, want Failed - ignore keeps the failure visible", badFirst.Response.Type)
+			}
+		})
+	}
+}
+
+// Task order has an explicit round barrier between tasks, so the next
+// round can never start until the aborting host's cancellation has
+// already happened - this assertion is exact, not timing-dependent.
+func TestRun_AbortDropsEveryHostAndStopsFurtherTasks_TaskOrder(t *testing.T) {
+	hosts := newHosts("good", "bad")
+	first := &dispositionModule{failHost: "bad", disposition: exchange.Abort}
+	second := &countingModule{}
+	tasks := []Task{
+		{Name: "first", Module: first},
+		{Name: "second", Module: second},
+	}
+
+	failed := Run(context.Background(), hosts, tasks, Options{Forks: 2, Strategy: TaskOrder}, func(TaskOutcome) {})
+
+	if len(failed) != len(hosts) {
+		t.Fatalf("failed = %v, want all %d hosts dropped by the abort", failed, len(hosts))
+	}
+	if got := second.Count(); got != 0 {
+		t.Fatalf("second task ran %d times, want 0 - abort must prevent every later task on every host", got)
+	}
+}
+
+// Host order has no round barrier - a surviving host races the aborting
+// one into its next task. survivorDelay gives cancellation a wide head
+// start, so in practice the surviving host observes it before trying to
+// start "second"; D35 only promises "where supported", not an airtight
+// guarantee.
+func TestRun_AbortDropsEveryHostAndStopsFurtherTasks_HostOrder(t *testing.T) {
+	hosts := newHosts("good", "bad")
+	first := &dispositionModule{failHost: "bad", disposition: exchange.Abort, survivorDelay: 50 * time.Millisecond}
+	second := &countingModule{}
+	tasks := []Task{
+		{Name: "first", Module: first},
+		{Name: "second", Module: second},
+	}
+
+	failed := Run(context.Background(), hosts, tasks, Options{Forks: 2, Strategy: HostOrder}, func(TaskOutcome) {})
+
+	if len(failed) != len(hosts) {
+		t.Fatalf("failed = %v, want all %d hosts dropped by the abort", failed, len(hosts))
+	}
+	if got := second.Count(); got != 0 {
+		t.Fatalf("second task ran %d times, want 0 - abort must prevent every later task on every host", got)
+	}
+}
+
 func TestRun_ContextCancellationStopsRunners(t *testing.T) {
 	hosts := numberedHosts(4)
 	module := &blockingModule{release: make(chan struct{})}

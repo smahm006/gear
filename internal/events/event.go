@@ -149,6 +149,9 @@ func (TaskStatus) event() {}
 
 // TaskFailed reports a task failure on one host. Rendered in full at every
 // verbosity level - a failure is never the thing to hide behind -v.
+// Ignored reports and.errors: ignore (D13): the host still carries this
+// failure in events, saves and totals, but it was not dropped from the
+// play.
 type TaskFailed struct {
 	Role    string
 	Host    string
@@ -158,6 +161,7 @@ type TaskFailed struct {
 	Stdout  string
 	Stderr  string
 	RC      int
+	Ignored bool
 }
 
 func (TaskFailed) event() {}

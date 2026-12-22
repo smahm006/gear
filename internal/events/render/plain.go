@@ -77,7 +77,11 @@ func (p *Plain) handleStatus(e events.TaskStatus) {
 }
 
 func (p *Plain) handleFailed(e events.TaskFailed) {
-	fmt.Fprintf(p.w, "  %s: FAILED: %s\n", p.label(e.Host, e.Role, e.Task), e.Message)
+	label := "FAILED"
+	if e.Ignored {
+		label = "FAILED (ignored)"
+	}
+	fmt.Fprintf(p.w, "  %s: %s: %s\n", p.label(e.Host, e.Role, e.Task), label, e.Message)
 	if e.Command != "" {
 		fmt.Fprintf(p.w, "    $ %s\n", e.Command)
 	}

@@ -76,6 +76,13 @@ func (e *taskFailedError) Error() string {
 	return fmt.Sprintf("task %q failed on host %q", e.Task, e.Host)
 }
 
+// abortedError reports a host dropped by and.errors: abort (D13) firing
+// somewhere else in this play - distinct from taskFailedError, since this
+// host's own task may never have run.
+type abortedError struct{}
+
+func (e *abortedError) Error() string { return "playbook aborted" }
+
 // Run executes every task in tasks, in order, against every host in
 // hosts, under opts.Strategy and bounded to opts.Forks concurrent task
 // executions. onResult is called for every (host, task) outcome; it must
@@ -91,8 +98,12 @@ func (e *taskFailedError) Error() string {
 // byte-identical transcript every run. Every other combination of forks
 // and strategy makes no ordering promise.
 func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResult func(TaskOutcome)) map[string]error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	var mu sync.Mutex
 	failed := make(map[string]error)
+	aborted := false
 
 	runOne := func(h *Host, t Task) bool {
 		outcome := t.run(ctx, *h, opts.CheckMode)
@@ -106,6 +117,10 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 		}
 		mu.Lock()
 		failed[h.Name] = err
+		if outcome.Response != nil && outcome.Response.Disposition == exchange.Abort {
+			aborted = true
+			cancel()
+		}
 		mu.Unlock()
 		return false
 	}
@@ -115,7 +130,19 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 	case HostOrder:
 		runHostOrder(ctx, hosts, tasks, forks, runOne)
 	default:
-		runTaskOrder(hosts, tasks, failed, forks, runOne)
+		runTaskOrder(ctx, hosts, tasks, failed, forks, runOne)
+	}
+
+	if aborted {
+		// Every host still live when the abort fired - including one
+		// never dispatched for this task round - drops from the play too,
+		// so no later task or play sees a host that survived only because
+		// it was never reached (D13, D35).
+		for _, h := range hosts {
+			if _, ok := failed[h.Name]; !ok {
+				failed[h.Name] = &abortedError{}
+			}
+		}
 	}
 
 	return failed
@@ -127,8 +154,15 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 // failed is read here without Run's mutex and written under it by the
 // workers. That is safe only because runBounded joins every worker before
 // returning, so each task's writes happen-before the next task's reads.
-func runTaskOrder(hosts []*Host, tasks []Task, failed map[string]error, forks int, runOne func(*Host, Task) bool) {
+// ctx is checked between rounds, not just within one: an abort fired by
+// any host partway through a round must stop the next task entirely, even
+// for a host that finished that same round with no failure of its own
+// (D13).
+func runTaskOrder(ctx context.Context, hosts []*Host, tasks []Task, failed map[string]error, forks int, runOne func(*Host, Task) bool) {
 	for _, t := range tasks {
+		if ctx.Err() != nil {
+			return
+		}
 		live := make([]*Host, 0, len(hosts))
 		for _, h := range hosts {
 			if failed[h.Name] == nil {
@@ -171,6 +205,10 @@ func runHostOrder(ctx context.Context, hosts []*Host, tasks []Task, forks int, r
 	for _, h := range hosts {
 		wg.Go(func() {
 			for _, t := range tasks {
+				if ctx.Err() != nil {
+					runOne(h, t) // Record cancellation for this host.
+					return
+				}
 				select {
 				case slots <- struct{}{}:
 				case <-ctx.Done():
@@ -188,9 +226,15 @@ func runHostOrder(ctx context.Context, hosts []*Host, tasks []Task, forks int, r
 	wg.Wait()
 }
 
-// Failed reports whether this outcome drops its host from the play.
+// Failed reports whether this outcome drops its host from the play - the
+// scheduling disposition, kept distinct from whether the result reads as
+// failed in a save, event or total (D13). A Go error is always fatal; a
+// Failed response is too, unless and.errors: ignore stamped it otherwise.
 func (o TaskOutcome) Failed() bool {
-	return o.Err != nil || (o.Response != nil && o.Response.Type == exchange.Failed)
+	if o.Err != nil {
+		return true
+	}
+	return o.Response != nil && o.Response.Type == exchange.Failed && o.Response.Disposition != exchange.Ignore
 }
 
 func (t Task) run(ctx context.Context, h Host, check bool) TaskOutcome {

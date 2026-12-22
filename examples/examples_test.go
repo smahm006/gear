@@ -56,7 +56,7 @@ func TestExamplePlaybookRunsToCompletion(t *testing.T) {
 	marker := filepath.Join(dir, "marker")
 	retry_marker := filepath.Join(dir, "retry marker")
 
-	// Exercise ignore_errors without invoking the machine's sudo.
+	// Exercise and.errors: ignore without invoking the machine's sudo.
 	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}

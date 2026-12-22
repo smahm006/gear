@@ -21,6 +21,25 @@ const (
 	Failed
 )
 
+// Disposition reports what a Failed response should do to its host once
+// and.errors has been applied (D13) - kept distinct from Type so the
+// reported verdict (visible in saves, events and totals) never changes
+// just because the host is allowed to keep going. The zero value, Drop,
+// is also the only disposition a non-Failed response ever carries.
+type Disposition int32
+
+const (
+	// Drop removes the host from the remaining play - the "fail" policy,
+	// and the only disposition a plain Go error from a module ever
+	// implies.
+	Drop Disposition = iota
+	// Ignore keeps the host in the play despite a Failed response.
+	Ignore
+	// Abort cancels every host in the current play and prevents later
+	// plays from starting.
+	Abort
+)
+
 // SkipReason names why a task produced no result from its module (D38).
 // Reserved as a result field name alongside the other envelope keys.
 type SkipReason string
@@ -61,6 +80,9 @@ type TaskResponse struct {
 	// level as the common result fields once saved. Nil for a module with
 	// nothing of its own to report.
 	Fields map[string]interface{}
+	// Disposition is meaningful only when Type is Failed (D13); see its
+	// own doc comment.
+	Disposition Disposition
 }
 
 // NewTaskResponse returns a zero-value response. Callers that run a

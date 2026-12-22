@@ -105,3 +105,36 @@ func TestRoleTagsSelectAcrossRoleFileAndPlayEntry(t *testing.T) {
 		}
 	}
 }
+
+// TestAndErrorsAbortPreventsLaterPlays proves D13's "prevent later plays":
+// an and.errors: abort failure in the first play's only task must stop the
+// playbook before the second play ever starts, rather than merely dropping
+// the failing host from the first play.
+func TestAndErrorsAbortPreventsLaterPlays(t *testing.T) {
+	base := t.TempDir()
+	marker := filepath.Join(base, "marker")
+	playbookYAML := "" +
+		"- groups: [web]\n" +
+		"  pre:\n" +
+		"    - !shell {name: boom, cmd: \"exit 1\", and: {errors: abort}}\n" +
+		"- groups: [web]\n" +
+		"  pre:\n" +
+		"    - !shell {name: touch, cmd: \"touch " + marker + "\"}\n"
+	path := filepath.Join(base, "site.yml")
+	if err := os.WriteFile(path, []byte(playbookYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	rs := buildRunState(t, path)
+	var p Playbook
+	if err := p.Load(rs.ParsedFlags, &cli.Config{}, rs.Inventory); err != nil {
+		t.Fatalf("Playbook.Load: %v", err)
+	}
+	if err := p.Run(t.Context(), rs); err == nil {
+		t.Fatal("expected Playbook.Run to propagate the abort as an error")
+	}
+
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("second play ran (marker exists, stat error = %v) - abort must prevent later plays", err)
+	}
+}

@@ -90,19 +90,79 @@ func TestRetryModuleWaitsDelayBetweenAttempts(t *testing.T) {
 	}
 }
 
-func TestIgnoreErrorsModuleConvertsFailureToSkipped(t *testing.T) {
-	inner := &alwaysFailModule{failErr: errors.New("boom")}
-	m := decorateModule(inner, &modules.And{IgnoreErrors: true}, nil)
+// failingResponseModule fails its write call with a Failed response rather
+// than a Go error - the only shape and.errors is allowed to reclassify
+// (D13); a Go error from the module call itself is always one of the fatal
+// classes (connection, template, validation, internal) and and.errors
+// never touches it.
+type failingResponseModule struct {
+	message string
+}
+
+func (m *failingResponseModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+}
+func (m *failingResponseModule) act() (*exchange.TaskResponse, error) {
+	resp := exchange.NewTaskResponse()
+	resp.Type = exchange.Failed
+	resp.Message = m.message
+	return resp, nil
+}
+func (m *failingResponseModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
+func (m *failingResponseModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
+func (m *failingResponseModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
+func (m *failingResponseModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
+
+func TestErrorsIgnoreKeepsFailedResponseVisibleButMarksItIgnored(t *testing.T) {
+	inner := &failingResponseModule{message: "boom"}
+	m := decorateModule(inner, &modules.And{Errors: modules.ErrorsIgnore}, nil)
 
 	resp, err := m.Execute(context.Background(), nil, nil, nil)
 	if err != nil {
-		t.Fatalf("Execute returned an error, ignore_errors should have swallowed it: %v", err)
+		t.Fatalf("Execute returned an error, and.errors: ignore must still report success to the caller: %v", err)
 	}
-	if resp.Type != exchange.Skipped {
-		t.Fatalf("resp.Type = %v, want Skipped", resp.Type)
+	if resp.Type != exchange.Failed {
+		t.Fatalf("resp.Type = %v, want Failed - ignore keeps the failure visible, it does not hide it", resp.Type)
 	}
-	if resp.Message == "" {
-		t.Fatal("expected the original failure message to survive in resp.Message")
+	if resp.Disposition != exchange.Ignore {
+		t.Fatalf("resp.Disposition = %v, want Ignore", resp.Disposition)
+	}
+	if resp.Message != "boom" {
+		t.Fatalf("resp.Message = %q, want the original failure message preserved", resp.Message)
+	}
+}
+
+func TestErrorsAbortMarksTheResponseAbort(t *testing.T) {
+	inner := &failingResponseModule{message: "boom"}
+	m := decorateModule(inner, &modules.And{Errors: modules.ErrorsAbort}, nil)
+
+	resp, err := m.Execute(context.Background(), nil, nil, nil)
+	if err != nil {
+		t.Fatalf("Execute returned an error: %v", err)
+	}
+	if resp.Type != exchange.Failed {
+		t.Fatalf("resp.Type = %v, want Failed", resp.Type)
+	}
+	if resp.Disposition != exchange.Abort {
+		t.Fatalf("resp.Disposition = %v, want Abort", resp.Disposition)
+	}
+}
+
+func TestErrorsIgnoreDoesNotMaskAGoErrorFromTheModule(t *testing.T) {
+	inner := &alwaysFailModule{failErr: errors.New("boom")}
+	m := decorateModule(inner, &modules.And{Errors: modules.ErrorsIgnore}, nil)
+
+	_, err := m.Execute(context.Background(), nil, nil, nil)
+	if err == nil {
+		t.Fatal("expected the Go error to stay fatal even under and.errors: ignore (D13)")
 	}
 }
 

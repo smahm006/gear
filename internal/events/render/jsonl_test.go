@@ -84,6 +84,23 @@ func TestJSONLHostConnectFailedCarriesError(t *testing.T) {
 	}
 }
 
+func TestJSONLTaskFailedCarriesIgnored(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSONL(&buf, "run-1", time.Unix(0, 0))
+	j.Handle(events.Envelope{
+		Time:  time.Unix(0, 0),
+		Event: events.TaskFailed{Host: "h1", Message: "boom", Ignored: true},
+	})
+
+	lines := parseLines(t, &buf)
+	if len(lines) != 1 {
+		t.Fatalf("got %d lines, want 1", len(lines))
+	}
+	if !lines[0].Ignored {
+		t.Error("Ignored = false, want true - and.errors: ignore must be visible in the log line")
+	}
+}
+
 type errString string
 
 func (e errString) Error() string { return string(e) }

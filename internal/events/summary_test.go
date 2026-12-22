@@ -22,6 +22,20 @@ func TestTallyArithmetic(t *testing.T) {
 	}
 }
 
+// TestTallyCountsIgnoredFailuresAsFailed proves and.errors: ignore (D13)
+// still counts toward the failed total - ignoring keeps a host in the
+// play, it does not make the failure disappear from the summary.
+func TestTallyCountsIgnoredFailuresAsFailed(t *testing.T) {
+	tally := NewTally()
+	tally.Handle(Envelope{Event: TaskFailed{Host: "h1", Ignored: true}})
+	tally.Handle(Envelope{Event: TaskFailed{Host: "h1", Ignored: false}})
+
+	want := map[string]HostCounts{"h1": {Failed: 2}}
+	if got := tally.Counts(); !reflect.DeepEqual(got, want) {
+		t.Errorf("Counts() = %#v, want %#v", got, want)
+	}
+}
+
 func TestTallySummaryEvent(t *testing.T) {
 	tally := NewTally()
 	tally.Record("h1", VerdictOK)
