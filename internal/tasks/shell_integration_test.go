@@ -67,10 +67,10 @@ func TestShellSaveIsPerHostAndDoesNotLeak(t *testing.T) {
 }
 
 // TestShellRunsUnderBothStrategies runs the same shell task across two
-// hosts under lockstep and then independent, asserting both complete
+// hosts under task order and then host order, asserting both complete
 // with the command's real exit code either way.
 func TestShellRunsUnderBothStrategies(t *testing.T) {
-	for _, strategy := range []engine.Strategy{engine.Lockstep, engine.Independent} {
+	for _, strategy := range []engine.Strategy{engine.TaskOrder, engine.HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			sink := &collectSink{}
 			rs := newTestRunState(t, sink, "alpha", "beta")

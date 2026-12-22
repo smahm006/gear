@@ -1,5 +1,5 @@
 // A play submits its full task sequence to the engine in one call. This
-// lets independent hosts cross role boundaries without waiting for peers.
+// lets host-order hosts cross role boundaries without waiting for peers.
 // Each host saves its results before preparing its next task.
 
 package tasks
@@ -32,7 +32,7 @@ func (t *Task) Run(ctx context.Context, rs *state.RunState) error {
 	return Tasks{t}.Run(ctx, rs)
 }
 
-// Run submits the entire play so only the lockstep scheduler inserts
+// Run submits the entire play so only the task-order scheduler inserts
 // barriers. Each worker owns its host's saved variables until Run returns.
 func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	if len(ts) == 0 {

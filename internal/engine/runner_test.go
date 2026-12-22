@@ -37,7 +37,7 @@ func collectResults(results *[]TaskOutcome, mu *sync.Mutex) func(TaskOutcome) {
 }
 
 func TestRun_BothStrategiesExecuteEveryTaskOnEveryHost(t *testing.T) {
-	for _, strategy := range []Strategy{Lockstep, Independent} {
+	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			hosts := numberedHosts(3)
 			tasks := []Task{
@@ -72,8 +72,8 @@ func TestRun_BothStrategiesExecuteEveryTaskOnEveryHost(t *testing.T) {
 	}
 }
 
-// timelineEntry records when one host executed one task, so the lockstep
-// and independent tests can assert the presence or absence of a barrier
+// timelineEntry records when one host executed one task, so the task-order
+// and host-order tests can assert the presence or absence of a barrier
 // between task rounds without racing on a side channel of their own.
 type timelineEntry struct {
 	task       int
@@ -160,7 +160,7 @@ func (m *timedModule) Execute(ctx context.Context, conn connection.Connection, r
 	return resp, nil
 }
 
-func TestRun_LockstepNeverStartsNextTaskBeforeEveryHostFinishes(t *testing.T) {
+func TestRun_TaskOrderNeverStartsNextTaskBeforeEveryHostFinishes(t *testing.T) {
 	tl := &timeline{}
 	hosts := newHosts("slow", "fast")
 	tasks := []Task{
@@ -168,7 +168,7 @@ func TestRun_LockstepNeverStartsNextTaskBeforeEveryHostFinishes(t *testing.T) {
 		{Name: "one", Module: &timedModule{index: 1, tl: tl}},
 	}
 
-	failed := Run(context.Background(), hosts, tasks, Options{Forks: 2, Strategy: Lockstep}, func(TaskOutcome) {})
+	failed := Run(context.Background(), hosts, tasks, Options{Forks: 2, Strategy: TaskOrder}, func(TaskOutcome) {})
 
 	if len(failed) != 0 {
 		t.Fatalf("failed = %v, want none", failed)
@@ -176,11 +176,11 @@ func TestRun_LockstepNeverStartsNextTaskBeforeEveryHostFinishes(t *testing.T) {
 	taskZeroEnd := tl.latestEnd(0)
 	taskOneStart := tl.earliestStart(1)
 	if taskOneStart.Before(taskZeroEnd) {
-		t.Fatalf("task 1 started at %v before task 0's slowest host finished at %v - lockstep must insert a barrier", taskOneStart, taskZeroEnd)
+		t.Fatalf("task 1 started at %v before task 0's slowest host finished at %v - task order must insert a barrier", taskOneStart, taskZeroEnd)
 	}
 }
 
-func TestRun_IndependentDoesNotBarrier(t *testing.T) {
+func TestRun_HostOrderDoesNotBarrier(t *testing.T) {
 	tl := &timeline{}
 	hosts := newHosts("slow", "fast")
 	tasks := []Task{
@@ -188,7 +188,7 @@ func TestRun_IndependentDoesNotBarrier(t *testing.T) {
 		{Name: "one", Module: &timedModule{index: 1, tl: tl}},
 	}
 
-	failed := Run(context.Background(), hosts, tasks, Options{Forks: 2, Strategy: Independent}, func(TaskOutcome) {})
+	failed := Run(context.Background(), hosts, tasks, Options{Forks: 2, Strategy: HostOrder}, func(TaskOutcome) {})
 
 	if len(failed) != 0 {
 		t.Fatalf("failed = %v, want none", failed)
@@ -196,12 +196,12 @@ func TestRun_IndependentDoesNotBarrier(t *testing.T) {
 	taskZeroSlowEnd := tl.latestEnd(0)
 	taskOneStart := tl.earliestStart(1)
 	if !taskOneStart.Before(taskZeroSlowEnd) {
-		t.Fatalf("expected the fast host to start task 1 (at %v) before the slow host finished task 0 (at %v) - independent must not barrier", taskOneStart, taskZeroSlowEnd)
+		t.Fatalf("expected the fast host to start task 1 (at %v) before the slow host finished task 0 (at %v) - host order must not barrier", taskOneStart, taskZeroSlowEnd)
 	}
 }
 
 func TestRun_ForksCapIsNeverExceeded(t *testing.T) {
-	for _, strategy := range []Strategy{Lockstep, Independent} {
+	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			const forks = 3
 			const hostCount = 10
@@ -244,7 +244,7 @@ func TestRun_ForksCapIsNeverExceeded(t *testing.T) {
 }
 
 func TestRun_FailedHostReceivesNoFurtherTasks(t *testing.T) {
-	for _, strategy := range []Strategy{Lockstep, Independent} {
+	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			hosts := newHosts("good", "bad")
 			first := &perHostModule{verdict: exchange.NeedsCreation, failHost: "bad", failErr: fmt.Errorf("boom"), succeeded: exchange.Created}
@@ -285,7 +285,7 @@ func TestRun_AllHostsFailingAborts(t *testing.T) {
 		{Name: "second", Module: second},
 	}
 
-	failed := Run(context.Background(), hosts, tasks, Options{Forks: 3, Strategy: Lockstep}, func(TaskOutcome) {})
+	failed := Run(context.Background(), hosts, tasks, Options{Forks: 3, Strategy: TaskOrder}, func(TaskOutcome) {})
 
 	if len(failed) != len(hosts) {
 		t.Fatalf("failed = %v, want all %d hosts", failed, len(hosts))
@@ -303,7 +303,7 @@ func TestRun_ContextCancellationStopsRunners(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan map[string]error, 1)
 	go func() {
-		done <- Run(ctx, hosts, tasks, Options{Forks: 4, Strategy: Independent}, func(TaskOutcome) {})
+		done <- Run(ctx, hosts, tasks, Options{Forks: 4, Strategy: HostOrder}, func(TaskOutcome) {})
 	}()
 
 	module.waitUntilAllBlocked(t, len(hosts))

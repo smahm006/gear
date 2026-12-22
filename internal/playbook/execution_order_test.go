@@ -40,10 +40,10 @@ func TestExecutionOrderPrecedence(t *testing.T) {
 		cliExplicit    bool
 		wantedStrategy engine.Strategy
 	}{
-		{name: "omitted everywhere defaults to task", wantedStrategy: engine.Lockstep},
-		{name: "play alone selects host", playOrder: "host", wantedStrategy: engine.Independent},
-		{name: "explicit cli host overrides omitted play", cliOrder: "host", cliExplicit: true, wantedStrategy: engine.Independent},
-		{name: "explicit cli task overrides play host", playOrder: "host", cliOrder: "task", cliExplicit: true, wantedStrategy: engine.Lockstep},
+		{name: "omitted everywhere defaults to task", wantedStrategy: engine.TaskOrder},
+		{name: "play alone selects host", playOrder: "host", wantedStrategy: engine.HostOrder},
+		{name: "explicit cli host overrides omitted play", cliOrder: "host", cliExplicit: true, wantedStrategy: engine.HostOrder},
+		{name: "explicit cli task overrides play host", playOrder: "host", cliOrder: "task", cliExplicit: true, wantedStrategy: engine.TaskOrder},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

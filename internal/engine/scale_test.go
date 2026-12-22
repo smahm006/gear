@@ -24,7 +24,7 @@ func TestFiftyHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, strategy := range []engine.Strategy{engine.Lockstep, engine.Independent} {
+	for _, strategy := range []engine.Strategy{engine.TaskOrder, engine.HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				hosts := make([]*engine.Host, 50)

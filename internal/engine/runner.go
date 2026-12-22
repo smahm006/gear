@@ -1,6 +1,6 @@
 // Both schedulers bound work from task preparation through result delivery.
-// Lockstep waits for a whole task round to finish. Independent hosts compete
-// for a free slot again before each task.
+// Task order waits for a whole task round to finish. Host order hosts
+// compete for a free slot again before each task.
 
 package engine
 
@@ -104,22 +104,22 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 
 	forks := max(1, opts.Forks)
 	switch opts.Strategy {
-	case Independent:
-		runIndependent(ctx, hosts, tasks, forks, runOne)
+	case HostOrder:
+		runHostOrder(ctx, hosts, tasks, forks, runOne)
 	default:
-		runLockstep(hosts, tasks, failed, forks, runOne)
+		runTaskOrder(hosts, tasks, failed, forks, runOne)
 	}
 
 	return failed
 }
 
-// runLockstep runs every task across every still-live host before moving
+// runTaskOrder runs every task across every still-live host before moving
 // to the next task, so task N+1 never starts anywhere until task N has
 // finished everywhere it is still running.
 // failed is read here without Run's mutex and written under it by the
 // workers. That is safe only because runBounded joins every worker before
 // returning, so each task's writes happen-before the next task's reads.
-func runLockstep(hosts []*Host, tasks []Task, failed map[string]error, forks int, runOne func(*Host, Task) bool) {
+func runTaskOrder(hosts []*Host, tasks []Task, failed map[string]error, forks int, runOne func(*Host, Task) bool) {
 	for _, t := range tasks {
 		live := make([]*Host, 0, len(hosts))
 		for _, h := range hosts {
@@ -154,9 +154,9 @@ func runBounded(hosts []*Host, forks int, fn func(*Host)) {
 	wg.Wait()
 }
 
-// runIndependent runs each host through its full task list on its own
+// runHostOrder runs each host through its full task list on its own
 // schedule - one host can be on task 3 while another is still on task 1.
-func runIndependent(ctx context.Context, hosts []*Host, tasks []Task, forks int, runOne func(*Host, Task) bool) {
+func runHostOrder(ctx context.Context, hosts []*Host, tasks []Task, forks int, runOne func(*Host, Task) bool) {
 	// Release the slot after each task so slower hosts can make progress.
 	slots := make(chan struct{}, forks)
 	var wg sync.WaitGroup

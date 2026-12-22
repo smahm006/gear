@@ -51,9 +51,9 @@ func resolveExecutionOrder(flags *cli.Flags, play *Play) (engine.Strategy, error
 	}
 	switch order {
 	case "", cli.ExecutionOrderTask:
-		return engine.Lockstep, nil
+		return engine.TaskOrder, nil
 	case cli.ExecutionOrderHost:
-		return engine.Independent, nil
+		return engine.HostOrder, nil
 	default:
 		return 0, &PlayValidationError{
 			Name: play.Name,

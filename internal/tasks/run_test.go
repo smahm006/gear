@@ -270,10 +270,10 @@ func (m barrierModule) Query(ctx context.Context, _ connection.Connection, vars 
 	return &exchange.TaskRequest{Type: exchange.IsMatched}, m.query(ctx, vars)
 }
 
-func TestIndependentCrossesRoleBoundary(t *testing.T) {
+func TestHostOrderCrossesRoleBoundary(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "slow", "fast")
-	rs.Status.PlayExecutionOrder = engine.Independent
+	rs.Status.PlayExecutionOrder = engine.HostOrder
 	rs.Status.HostVariables["slow"]["slow"] = true
 	advanced := make(chan struct{})
 	first := barrierModule{query: func(ctx context.Context, vars map[string]any) error {
@@ -346,19 +346,19 @@ func TestAllConnectionsFail(t *testing.T) {
 	}
 }
 
-// TestLockstepForksOneIsDeterministic is the ordering contract TICKET-016
+// TestTaskOrderForksOneIsDeterministic is the ordering contract TICKET-016
 // states: --forks 1 --execution-order task has no concurrency at all, so the
 // rendered transcript of the same play against the same hosts must be
 // byte-identical across repeated runs, regardless of map iteration order
 // anywhere in the host or variable plumbing.
-func TestLockstepForksOneIsDeterministic(t *testing.T) {
+func TestTaskOrderForksOneIsDeterministic(t *testing.T) {
 	var first string
 	for i := 0; i < 100; i++ {
 		var buf bytes.Buffer
 		plain := render.NewPlain(&buf, &buf, 0)
 		rs := newTestRunState(t, plain, "127.0.0.2", "localhost")
 		rs.ParsedFlags.Forks = 1
-		rs.Status.PlayExecutionOrder = engine.Lockstep
+		rs.Status.PlayExecutionOrder = engine.TaskOrder
 
 		task := &Task{Name: "deploy", Module: matchedModule{}}
 		if err := task.Run(t.Context(), rs); err != nil {
