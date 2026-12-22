@@ -109,7 +109,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 			}
 			rs.Bus.Publish(events.TaskBanner{Task: t.Name, Role: role})
 		})
-		module := decorateModule(t.Module, t.And)
+		module := decorateModule(t.Module, t.And, t.Report)
 		sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With)
 		for _, item := range items {
 			prepare := func(ctx context.Context, h *engine.Host) (bool, error) {

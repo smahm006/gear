@@ -1,14 +1,12 @@
 // Shell commands have no state to compare. Query renders the command for
-// preview, and Execute evaluates failure and change conditions against
-// the actual exit code and output.
+// preview, and Execute runs it and reports its exit code as the default
+// verdict - a universal report override (D12) can reclassify that verdict,
+// but shell itself no longer decides whether a result counts as a failure.
 
 package modules
 
 import (
-	"cmp"
 	"context"
-	"fmt"
-	"maps"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/tasks/exchange"
@@ -16,54 +14,20 @@ import (
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
-// defaultFailedWhen and defaultChangedWhen are the conditions shell runs
-// against rc/out when failed_when/changed_when are not set: a command
-// that exits non-zero failed, and any command that ran at all counts as
-// changed.
-const (
-	defaultFailedWhen  = "ne .rc 0"
-	defaultChangedWhen = "true"
-)
-
 // Shell runs a command unconditionally - it has no state to query, so
-// Query always answers Execute. failed_when and changed_when are
-// whitelisted conditions (M0-06) evaluated against rc and out; save is a
-// task-level keyword (D1), not shell's own.
+// Query always answers Execute. save is a task-level keyword (D1), not
+// shell's own.
 type Shell struct {
-	Cmd         string `yaml:"cmd"`
-	FailedWhen  string `yaml:"failed_when"`
-	ChangedWhen string `yaml:"changed_when"`
-
-	failedWhen  *templar.Condition
-	changedWhen *templar.Condition
+	Cmd string `yaml:"cmd"`
 }
 
-// NewShell builds a Shell module with failedWhen/changedWhen parsed
-// and whitelist-validated up front (D12), so a malformed condition fails
-// at load time rather than on whichever host happens to run it first. An
-// empty failedWhen or changedWhen falls back to the shell defaults.
-func NewShell(cmd, failedWhen, changedWhen string) (*Shell, error) {
+// NewShell builds a Shell module, rejecting an empty command up front
+// (D20) rather than letting it reach Execute.
+func NewShell(cmd string) (*Shell, error) {
 	if cmd == "" {
 		return nil, &MissingCmdError{}
 	}
-
-	failedCond, err := templar.ParseCondition(cmp.Or(failedWhen, defaultFailedWhen))
-	if err != nil {
-		return nil, err
-	}
-
-	changedCond, err := templar.ParseCondition(cmp.Or(changedWhen, defaultChangedWhen))
-	if err != nil {
-		return nil, err
-	}
-
-	return &Shell{
-		Cmd:         cmd,
-		FailedWhen:  failedWhen,
-		ChangedWhen: changedWhen,
-		failedWhen:  failedCond,
-		changedWhen: changedCond,
-	}, nil
+	return &Shell{Cmd: cmd}, nil
 }
 
 func (s *Shell) UnmarshalYAML(value *yamlx.Node) error {
@@ -72,7 +36,7 @@ func (s *Shell) UnmarshalYAML(value *yamlx.Node) error {
 	if err := yamlx.Decode(value, &fields); err != nil {
 		return err
 	}
-	shell, err := NewShell(fields.Cmd, fields.FailedWhen, fields.ChangedWhen)
+	shell, err := NewShell(fields.Cmd)
 	if err != nil {
 		return err
 	}
@@ -100,6 +64,10 @@ func (s *Shell) Remove(ctx context.Context, conn connection.Connection, req *exc
 	return nil, &UnsupportedVerdictError{Module: "shell", Method: "Remove"}
 }
 
+// Execute runs cmd and reports the shell default (D12): a nonzero exit
+// fails, and any command that ran at all otherwise counts as changed. rc,
+// out and err are always published so a report expression or a saved
+// result can inspect them regardless of which verdict wins.
 func (s *Shell) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	cmd, err := templar.Render(s.Cmd, vars)
 	if err != nil {
@@ -110,45 +78,13 @@ func (s *Shell) Execute(ctx context.Context, conn connection.Connection, req *ex
 	}
 
 	resp := conn.Execute(ctx, cmd)
-	condVars := shellConditionVars(vars, resp.CommandResult)
-
-	failed, err := s.failedWhen.Eval(condVars)
-	if err != nil {
-		resp.Error = err
-		resp.Type = exchange.Failed
-		return resp, err
+	if resp.Type != exchange.Failed {
+		resp.Type = exchange.Executed
 	}
-	if failed {
-		resp.Type = exchange.Failed
-		resp.Message = fmt.Sprintf("failed_when matched (rc=%d)", resp.CommandResult.RC)
-	} else {
-		changed, err := s.changedWhen.Eval(condVars)
-		if err != nil {
-			resp.Error = err
-			resp.Type = exchange.Failed
-			return resp, err
-		}
-		resp.Type = exchange.Validated
-		if changed {
-			resp.Type = exchange.Executed
-		}
-	}
-
 	resp.Fields = map[string]interface{}{
 		"rc":  resp.CommandResult.RC,
 		"out": resp.CommandResult.Out,
 		"err": resp.CommandResult.Err,
 	}
 	return resp, nil
-}
-
-// shellConditionVars layers rc and out, straight from result, over a copy
-// of vars - a copy so evaluating failed_when/changed_when never mutates
-// the map callers share with the rest of this host's task.
-func shellConditionVars(vars map[string]interface{}, result *exchange.CommandResult) map[string]interface{} {
-	merged := make(map[string]interface{}, len(vars)+2)
-	maps.Copy(merged, vars)
-	merged["rc"] = result.RC
-	merged["out"] = result.Out
-	return merged
 }

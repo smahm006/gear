@@ -20,7 +20,7 @@ func TestFiftyHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shell, err := modules.NewShell("true", "", "")
+	shell, err := modules.NewShell("true")
 	if err != nil {
 		t.Fatal(err)
 	}

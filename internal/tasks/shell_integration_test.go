@@ -13,7 +13,7 @@ import (
 // known to parse.
 func shellModule(t *testing.T, cmd string) *modules.Shell {
 	t.Helper()
-	m, err := modules.NewShell(cmd, "", "")
+	m, err := modules.NewShell(cmd)
 	if err != nil {
 		t.Fatalf("NewShell: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestShellRunsUnderBothStrategies(t *testing.T) {
 
 			task := &Task{Name: "run under " + strategy.String(), Module: shellModule(t, "exit 7")}
 			if err := task.Run(t.Context(), rs); err == nil {
-				t.Fatal("expected Task.Run to report both hosts failed (rc=7, default failed_when)")
+				t.Fatal("expected Task.Run to report both hosts failed (rc=7, the shell default)")
 			}
 			if len(rs.Status.FailedHosts) != 2 {
 				t.Fatalf("FailedHosts = %v, want both alpha and beta", rs.Status.FailedHosts)

@@ -40,7 +40,7 @@ func TestShellSudoOnCachedTransport(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 	rs := newTestRunState(t, &collectSink{}, "localhost")
-	m, err := modules.NewShell("printf plain", "", "")
+	m, err := modules.NewShell("printf plain")
 	if err != nil {
 		t.Fatal(err)
 	}

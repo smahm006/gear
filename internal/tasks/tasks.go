@@ -65,6 +65,9 @@ type Task struct {
 	// task's result is bound under once it finalises. A module never owns
 	// this itself.
 	Save string `yaml:"save"`
+	// Report is report.changed/report.failed (D12), universal across every
+	// module rather than owned by shell alone.
+	Report *Report `yaml:"report"`
 	// condition is with.condition, parsed and whitelist-validated once at
 	// load time (D12) rather than reparsed for every host on every run.
 	condition *templar.Condition
@@ -79,7 +82,7 @@ func splitTaskNode(value *yamlx.Node) (task, module *yamlx.Node) {
 	for i := 0; i+1 < len(value.Content); i += 2 {
 		key, val := value.Content[i], value.Content[i+1]
 		switch key.Value {
-		case "name", "with", "and", "save":
+		case "name", "with", "and", "save", "report":
 			task.Content = append(task.Content, key, val)
 		default:
 			module.Content = append(module.Content, key, val)
@@ -100,10 +103,11 @@ func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
 	taskNode, moduleNode := splitTaskNode(normalized)
 
 	var fields struct {
-		Name string        `yaml:"name"`
-		With *modules.With `yaml:"with"`
-		And  *modules.And  `yaml:"and"`
-		Save string        `yaml:"save"`
+		Name   string        `yaml:"name"`
+		With   *modules.With `yaml:"with"`
+		And    *modules.And  `yaml:"and"`
+		Save   string        `yaml:"save"`
+		Report *Report       `yaml:"report"`
 	}
 	if err := yamlx.Decode(taskNode, &fields); err != nil {
 		return err
@@ -112,6 +116,7 @@ func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
 	t.With = fields.With
 	t.And = fields.And
 	t.Save = fields.Save
+	t.Report = fields.Report
 	if t.With != nil && t.With.Condition != "" {
 		condition, err := templar.ParseCondition(t.With.Condition)
 		if err != nil {

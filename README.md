@@ -106,7 +106,8 @@ then prints the file size in bytes.
     - !shell
       name: Check that the directory is writable
       cmd: test -w .
-      changed_when: "false"
+      report:
+        changed: false
   roles:
     - role: private_log
       vars:
@@ -115,7 +116,8 @@ then prints the file size in bytes.
     - !shell
       name: Check the log size
       cmd: wc -c < deploy.log
-      changed_when: "false"
+      report:
+        changed: false
 ```
 
 ### 3. Define the role
@@ -148,7 +150,8 @@ reuse this role by passing a different `log_path`.
     if [ "$(stat -c %a -- "$log" 2>/dev/null)" != 600 ]; then
       touch -- "$log" && chmod 0600 -- "$log" && echo updated
     fi
-  changed_when: eq .out "updated\n"
+  report:
+    changed: eq .out "updated\n"
 ```
 
 ### 4. Preview the run
@@ -169,7 +172,7 @@ gear -i inventory.yml -p playbook.yml -vvv
 
 Run the same command again. The summary should show `changed=0`. Gear leaves
 the file alone when its permissions match. Both shell checks run every time.
-Setting `changed_when: "false"` keeps them out of the change count.
+Setting `report: {changed: false}` keeps them out of the change count.
 
 ## Write an inventory
 

@@ -11,8 +11,13 @@ import (
 )
 
 // Only writes are retried. Ignore errors after the final attempt so
-// ignore_errors never suppresses a retry.
-func decorateModule(m engine.Module, and *modules.And) engine.Module {
+// ignore_errors never suppresses a retry. report wraps innermost, so a
+// retried attempt reevaluates its own report override before the policy
+// above it decides whether that attempt succeeded.
+func decorateModule(m engine.Module, and *modules.And, report *Report) engine.Module {
+	if report != nil {
+		m = &reportPolicy{Module: m, report: report}
+	}
 	if and == nil || (and.Retry <= 0 && !and.IgnoreErrors) {
 		return m
 	}

@@ -4,8 +4,10 @@
     - !shell
       name: probe
       cmd: 'exit {{ .code }}'
-      changed_when: "false"
+      report:
+        changed: false
     - !shell
       name: survivors
       cmd: "true"
-      changed_when: "false"
+      report:
+        changed: false

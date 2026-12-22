@@ -14,9 +14,9 @@ import (
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
-func mustShell(t *testing.T, cmd, failedWhen, changedWhen string) *Shell {
+func mustShell(t *testing.T, cmd string) *Shell {
 	t.Helper()
-	m, err := NewShell(cmd, failedWhen, changedWhen)
+	m, err := NewShell(cmd)
 	if err != nil {
 		t.Fatalf("NewShell: %v", err)
 	}
@@ -24,7 +24,7 @@ func mustShell(t *testing.T, cmd, failedWhen, changedWhen string) *Shell {
 }
 
 func TestShellQueryAlwaysReportsExecute(t *testing.T) {
-	m := mustShell(t, "echo {{ .greeting }}", "", "")
+	m := mustShell(t, "echo {{ .greeting }}")
 	req, err := m.Query(context.Background(), localTestConnection(), map[string]interface{}{"greeting": "hi"})
 	if err != nil {
 		t.Fatalf("Query: %v", err)
@@ -38,7 +38,7 @@ func TestShellQueryAlwaysReportsExecute(t *testing.T) {
 }
 
 func TestShellCheckModeNeverRunsTheCommand(t *testing.T) {
-	m := mustShell(t, "echo should-not-run", "", "")
+	m := mustShell(t, "echo should-not-run")
 	conn := localTestConnection()
 
 	req, resp, err := engine.RunTask(t.Context(), conn, m, nil, true)
@@ -57,7 +57,7 @@ func TestShellCheckModeNeverRunsTheCommand(t *testing.T) {
 }
 
 func TestShellExitCode42Propagates(t *testing.T) {
-	m := mustShell(t, "exit 42", "", "")
+	m := mustShell(t, "exit 42")
 	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -66,12 +66,12 @@ func TestShellExitCode42Propagates(t *testing.T) {
 		t.Fatalf("RC = %d, want 42", resp.CommandResult.RC)
 	}
 	if resp.Type != exchange.Failed {
-		t.Fatalf("Type = %v, want Failed under the default failed_when (rc != 0)", resp.Type)
+		t.Fatalf("Type = %v, want Failed under the shell default (rc != 0)", resp.Type)
 	}
 }
 
 func TestShellStdoutAndStderrAreDistinct(t *testing.T) {
-	m := mustShell(t, "echo out-marker; echo err-marker 1>&2", "", "")
+	m := mustShell(t, "echo out-marker; echo err-marker 1>&2")
 	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -85,7 +85,7 @@ func TestShellStdoutAndStderrAreDistinct(t *testing.T) {
 }
 
 func TestShellOutputRetainedOnFailure(t *testing.T) {
-	m := mustShell(t, "echo kept-on-failure; exit 1", "", "")
+	m := mustShell(t, "echo kept-on-failure; exit 1")
 	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -98,45 +98,8 @@ func TestShellOutputRetainedOnFailure(t *testing.T) {
 	}
 }
 
-func TestShellFailedWhenEvaluatedAgainstRealValues(t *testing.T) {
-	cases := []struct {
-		name       string
-		cmd        string
-		failedWhen string
-		wantType   exchange.Response
-	}{
-		{name: "default fails on non-zero rc", cmd: "exit 7", failedWhen: "", wantType: exchange.Failed},
-		{name: "default matches on rc==0", cmd: "exit 0", failedWhen: "", wantType: exchange.Executed},
-		{name: "custom failed_when overrides the default", cmd: "exit 7", failedWhen: "false", wantType: exchange.Executed},
-		{name: "custom failed_when inspects out", cmd: `echo nope`, failedWhen: `contains .out "nope"`, wantType: exchange.Failed},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			m := mustShell(t, tc.cmd, tc.failedWhen, "")
-			resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
-			if err != nil {
-				t.Fatalf("Execute: %v", err)
-			}
-			if resp.Type != tc.wantType {
-				t.Fatalf("Type = %v, want %v (rc=%d out=%q)", resp.Type, tc.wantType, resp.CommandResult.RC, resp.CommandResult.Out)
-			}
-		})
-	}
-}
-
-func TestShellChangedWhenFalseSuppressesChanged(t *testing.T) {
-	m := mustShell(t, "true", "", "false")
-	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if resp.Type != exchange.Validated {
-		t.Fatalf("Type = %v, want Validated - changed_when: \"false\" must suppress the changed count", resp.Type)
-	}
-}
-
-func TestShellChangedWhenDefaultsToChanged(t *testing.T) {
-	m := mustShell(t, "true", "", "")
+func TestShellDefaultChangedOnSuccessfulExit(t *testing.T) {
+	m := mustShell(t, "true")
 	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -147,7 +110,7 @@ func TestShellChangedWhenDefaultsToChanged(t *testing.T) {
 }
 
 func TestShellFieldsPopulatesRcOutAndErr(t *testing.T) {
-	m := mustShell(t, "echo saved-output 1>&2", "", "")
+	m := mustShell(t, "echo saved-output 1>&2")
 	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -167,7 +130,7 @@ func TestShellFieldsPopulatedEvenWithoutSave(t *testing.T) {
 	// save is a task-level keyword (D1), not shell's own - shell always
 	// reports its own fields and leaves whether anything is bound under a
 	// name to the task envelope.
-	m := mustShell(t, "true", "", "")
+	m := mustShell(t, "true")
 	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -178,7 +141,7 @@ func TestShellFieldsPopulatedEvenWithoutSave(t *testing.T) {
 }
 
 func TestShellOutputTruncatedAtCap(t *testing.T) {
-	m := mustShell(t, "yes a | head -c "+strconv.Itoa(64*1024+1), "", "")
+	m := mustShell(t, "yes a | head -c "+strconv.Itoa(64*1024+1))
 	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -198,7 +161,7 @@ func TestShellHostileEnvironmentIsQuoted(t *testing.T) {
 	host.Environment["GREETING"] = "hi; touch /tmp/should-not-exist"
 	conn := connection.NewTaskConnection(connection.NewLocal(host), "")
 
-	m := mustShell(t, "echo $GREETING", "", "")
+	m := mustShell(t, "echo $GREETING")
 	resp, err := m.Execute(context.Background(), conn, &exchange.TaskRequest{Type: exchange.Execute}, nil)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -209,7 +172,7 @@ func TestShellHostileEnvironmentIsQuoted(t *testing.T) {
 }
 
 func TestShellCmdIsTemplated(t *testing.T) {
-	m := mustShell(t, "echo {{ .name }}", "", "")
+	m := mustShell(t, "echo {{ .name }}")
 	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, map[string]interface{}{"name": "templated-value"})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
@@ -220,7 +183,7 @@ func TestShellCmdIsTemplated(t *testing.T) {
 }
 
 func TestShellCreateModifyRemoveAreUnsupported(t *testing.T) {
-	m := mustShell(t, "true", "", "")
+	m := mustShell(t, "true")
 	conn := localTestConnection()
 	req := &exchange.TaskRequest{Type: exchange.Execute}
 
@@ -237,18 +200,6 @@ func TestShellCreateModifyRemoveAreUnsupported(t *testing.T) {
 	}
 }
 
-func TestShellMalformedFailedWhenErrorsAtConstruction(t *testing.T) {
-	if _, err := NewShell("true", "if .rc", ""); err == nil {
-		t.Fatal("NewShell with a disallowed construct in failed_when: want an error, got nil")
-	}
-}
-
-func TestShellMalformedChangedWhenErrorsAtConstruction(t *testing.T) {
-	if _, err := NewShell("true", "", "range .rc"); err == nil {
-		t.Fatal("NewShell with a disallowed construct in changed_when: want an error, got nil")
-	}
-}
-
 func TestShellUnmarshalYAMLRejectsSaveAsAModuleField(t *testing.T) {
 	// save moved to the task envelope (D1) - shell itself must not accept
 	// it as one of its own fields.
@@ -259,22 +210,13 @@ func TestShellUnmarshalYAMLRejectsSaveAsAModuleField(t *testing.T) {
 	}
 }
 
-func TestShellUnmarshalYAMLAppliesDefaultsAndValidatesConditions(t *testing.T) {
+func TestShellUnmarshalYAMLRejectsReportAsAModuleField(t *testing.T) {
+	// report moved to the task envelope (D12) - shell itself must not
+	// accept it as one of its own fields.
 	var shell Shell
-	doc := "cmd: echo hi\n"
-	if err := yamlx.Unmarshal("", []byte(doc), &shell); err != nil {
-		t.Fatalf("Unmarshal: %v", err)
-	}
-	if shell.Cmd != "echo hi" {
-		t.Fatalf("Cmd = %q, want echo hi", shell.Cmd)
-	}
-
-	resp, err := shell.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if resp.Type != exchange.Executed {
-		t.Fatalf("Type = %v, want Executed under the default conditions", resp.Type)
+	err := yamlx.Unmarshal("", []byte("cmd: echo hi\nreport:\n  changed: false\n"), &shell)
+	if err == nil {
+		t.Fatal("Unmarshal with report: want a strict-decode error, got nil")
 	}
 }
 
@@ -308,7 +250,7 @@ func TestShellSudoReachesConnectionUnwrapped(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			spy := &transportSpy{}
 			conn := connection.NewTaskConnection(spy, tc.sudo)
-			m := mustShell(t, "true", "", "")
+			m := mustShell(t, "true")
 			vars := map[string]any{"gear_sudo": "ignored"}
 
 			if _, err := m.Execute(context.Background(), conn, &exchange.TaskRequest{Type: exchange.Execute}, vars); err != nil {
@@ -321,18 +263,6 @@ func TestShellSudoReachesConnectionUnwrapped(t *testing.T) {
 				t.Fatalf("command passed to conn.Execute = %v, want [\"true\"] (bare, unwrapped)", spy.commands)
 			}
 		})
-	}
-}
-
-func TestShellUnmarshalYAMLRejectsMalformedCondition(t *testing.T) {
-	var shell Shell
-	doc := "cmd: echo hi\nfailed_when: \"if .rc\"\n"
-	err := yamlx.Unmarshal("", []byte(doc), &shell)
-	if err == nil {
-		t.Fatal("Unmarshal with a disallowed construct in failed_when: want an error, got nil")
-	}
-	if !strings.Contains(err.Error(), "if is not allowed in a condition") {
-		t.Fatalf("err = %v, want it to surface the condition whitelist's own message", err)
 	}
 }
 

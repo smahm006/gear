@@ -30,7 +30,7 @@ func TestLoadValidatesRoleAndFiltersAcrossSections(t *testing.T) {
   pre: [!shell {name: other, cmd: echo}]
 `)
 	write("roles/db/role.yml", "tasks: [main.yml]")
-	write("roles/db/tasks/main.yml", "- !shell {cmd: echo, failed_when: 'if .rc'}")
+	write("roles/db/tasks/main.yml", "- !shell {cmd: echo, report: {failed: 'if .rc'}}")
 	inv := inventory.NewInventory()
 	inv.Groups["web"] = inventory.NewGroup("web")
 	flags := &cli.Flags{PlaybookPath: filepath.Join(dir, "site.yml"), Tags: "one"}

@@ -4,4 +4,5 @@
     - !shell
       name: whoami
       cmd: hostname
-      changed_when: "false"
+      report:
+        changed: false

@@ -13,7 +13,8 @@
         else
           touch -- "{{ .marker }}" && chmod 0644 -- "{{ .marker }}" && echo updated
         fi
-      changed_when: eq .out "updated\n"
+      report:
+        changed: eq .out "updated\n"
     - !shell
       name: read the marker's mode back over the same connection
       cmd: "stat -c %a {{ .marker }}"

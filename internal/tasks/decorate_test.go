@@ -50,7 +50,7 @@ func (m *failNTimesModule) Execute(ctx context.Context, conn connection.Connecti
 
 func TestRetryModuleRetriesUpToLimitThenSucceeds(t *testing.T) {
 	inner := &failNTimesModule{fails: 2}
-	m := decorateModule(inner, &modules.And{Retry: 2})
+	m := decorateModule(inner, &modules.And{Retry: 2}, nil)
 
 	resp, err := m.Execute(context.Background(), nil, nil, nil)
 	if err != nil {
@@ -66,7 +66,7 @@ func TestRetryModuleRetriesUpToLimitThenSucceeds(t *testing.T) {
 
 func TestRetryModuleGivesUpAfterRetriesExhausted(t *testing.T) {
 	inner := &failNTimesModule{fails: 10}
-	m := decorateModule(inner, &modules.And{Retry: 2})
+	m := decorateModule(inner, &modules.And{Retry: 2}, nil)
 
 	_, err := m.Execute(context.Background(), nil, nil, nil)
 	if err == nil {
@@ -79,7 +79,7 @@ func TestRetryModuleGivesUpAfterRetriesExhausted(t *testing.T) {
 
 func TestRetryModuleWaitsDelayBetweenAttempts(t *testing.T) {
 	inner := &failNTimesModule{fails: 1}
-	m := decorateModule(inner, &modules.And{Retry: 1, Delay: 1})
+	m := decorateModule(inner, &modules.And{Retry: 1, Delay: 1}, nil)
 
 	start := time.Now()
 	if _, err := m.Execute(context.Background(), nil, nil, nil); err != nil {
@@ -92,7 +92,7 @@ func TestRetryModuleWaitsDelayBetweenAttempts(t *testing.T) {
 
 func TestIgnoreErrorsModuleConvertsFailureToSkipped(t *testing.T) {
 	inner := &alwaysFailModule{failErr: errors.New("boom")}
-	m := decorateModule(inner, &modules.And{IgnoreErrors: true})
+	m := decorateModule(inner, &modules.And{IgnoreErrors: true}, nil)
 
 	resp, err := m.Execute(context.Background(), nil, nil, nil)
 	if err != nil {
@@ -108,8 +108,8 @@ func TestIgnoreErrorsModuleConvertsFailureToSkipped(t *testing.T) {
 
 func TestDecorateModuleWithNoModifiersReturnsSameModule(t *testing.T) {
 	inner := &failNTimesModule{}
-	if decorateModule(inner, nil) != engine.Module(inner) {
-		t.Fatal("decorateModule(m, nil) should return m unwrapped")
+	if decorateModule(inner, nil, nil) != engine.Module(inner) {
+		t.Fatal("decorateModule(m, nil, nil) should return m unwrapped")
 	}
 }
 
