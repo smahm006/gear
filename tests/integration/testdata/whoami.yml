@@ -1,0 +1,7 @@
+- name: whoami
+  groups: [targets]
+  pre:
+    - !shell
+      name: whoami
+      cmd: hostname
+      changed_when: "false"
