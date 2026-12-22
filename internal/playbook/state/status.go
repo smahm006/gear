@@ -10,6 +10,7 @@ import (
 
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/inventory"
+	"github.com/smahm006/gear/internal/merge"
 )
 
 // RunStatus holds the hosts and variables of one play.
@@ -17,11 +18,12 @@ type RunStatus struct {
 	Hosts       map[string]*inventory.Host
 	FailedHosts map[string]*inventory.Host
 	// HostVariables holds each host's own effective variable map, resolved
-	// once per play: extra-vars > play vars > host vars > group vars.
+	// once per play: extra-vars > play vars > vars_files > host vars >
+	// group vars (D17).
 	HostVariables map[string]map[string]interface{}
-	// PlayVariables is extra-vars layered over play vars, with no
-	// per-host component - used for play-scoped templating that is not
-	// run against a particular host.
+	// PlayVariables is extra-vars layered over play vars layered over
+	// vars_files, with no per-host component - used for play-scoped
+	// templating that is not run against a particular host.
 	PlayVariables map[string]interface{}
 	// PlaySudo is the current play's sudo: value, the middle tier of the
 	// CLI/play/task sudo precedence (D27).
@@ -35,17 +37,15 @@ type RunStatus struct {
 }
 
 // NewRunStatus resolves hosts' effective variables once for the play, using
-// inv's per-host group/host precedence as the base and layering playVars and
-// extraVars - both optional - on top with higher precedence.
-func NewRunStatus(hosts map[string]*inventory.Host, inv *inventory.Inventory, playVars, extraVars map[string]interface{}) *RunStatus {
-	play_vars := make(map[string]interface{}, len(playVars)+len(extraVars))
-	maps.Copy(play_vars, playVars)
-	maps.Copy(play_vars, extraVars)
+// inv's per-host group/host precedence as the base and layering varsFiles,
+// playVars and extraVars - all optional - on top with increasing precedence.
+func NewRunStatus(hosts map[string]*inventory.Host, inv *inventory.Inventory, varsFiles, playVars, extraVars map[string]interface{}) *RunStatus {
+	play_vars := merge.Layer(merge.Layer(varsFiles, playVars), extraVars)
 
 	host_vars := make(map[string]map[string]interface{}, len(hosts))
 	var warnings []inventory.DuplicateVarWarning
 	for _, name := range slices.Sorted(maps.Keys(hosts)) {
-		resolved := inv.ResolveHostVariables(hosts[name], playVars, extraVars, nil)
+		resolved := inv.ResolveHostVariables(hosts[name], varsFiles, playVars, extraVars, nil)
 		host_vars[name] = resolved.Values
 		warnings = append(warnings, resolved.Warnings...)
 	}

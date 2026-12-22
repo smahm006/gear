@@ -139,6 +139,76 @@ func TestRoleLoadUnionsSpecTagsAndRoleFileTags(t *testing.T) {
 	}
 }
 
+// TestScopedDefaultsRecursivelyMergesFallbackTiers proves (D17-D18) that
+// scopedDefaults merges play defaults, role defaults, role.yml vars and the
+// invocation's own vars recursively, in increasing precedence, preserving
+// sibling keys at every tier rather than replacing a nested dict wholesale.
+func TestScopedDefaultsRecursivelyMergesFallbackTiers(t *testing.T) {
+	base := t.TempDir()
+	writeRoleFile(t, base, "r", `name: r
+tasks: []
+defaults: {server: {port: 8080, timeout: 30}}
+vars: {server: {port: 9090}}
+`)
+	role := NewRole("r", map[string]any{"server": map[string]any{"port": 443}}, nil)
+	if err := role.Load([]string{base}); err != nil {
+		t.Fatalf("Role.Load: %v", err)
+	}
+	playDefaults := map[string]any{"server": map[string]any{"name": "web"}}
+
+	got := role.scopedDefaults(playDefaults)
+
+	server, ok := got["server"].(map[string]any)
+	if !ok {
+		t.Fatalf("scopedDefaults()[server] = %#v, want a map", got["server"])
+	}
+	if server["port"] != 443 {
+		t.Errorf("server[port] = %v, want the invocation's own vars (rank 7) to win", server["port"])
+	}
+	if server["timeout"] != 30 {
+		t.Errorf("server[timeout] = %v, want role defaults' sibling key preserved", server["timeout"])
+	}
+	if server["name"] != "web" {
+		t.Errorf("server[name] = %v, want the play defaults' sibling key preserved", server["name"])
+	}
+	if role.definition.Defaults["server"].(map[string]any)["port"] != 8080 {
+		t.Fatal("scopedDefaults mutated the role's own loaded definition")
+	}
+}
+
+// TestScopedDefaultsDoesNotLeakBetweenInvocations proves two invocations of
+// the same role, with different invocation vars, do not alias each other's
+// merged defaults (D17: "role invocation isolation").
+func TestScopedDefaultsDoesNotLeakBetweenInvocations(t *testing.T) {
+	base := t.TempDir()
+	writeRoleFile(t, base, "r", `name: r
+tasks: []
+defaults: {server: {port: 8080}}
+`)
+
+	first := NewRole("r", map[string]any{"server": map[string]any{"site": "a"}}, nil)
+	if err := first.Load([]string{base}); err != nil {
+		t.Fatalf("Role.Load(first): %v", err)
+	}
+	second := NewRole("r", map[string]any{"server": map[string]any{"site": "b"}}, nil)
+	if err := second.Load([]string{base}); err != nil {
+		t.Fatalf("Role.Load(second): %v", err)
+	}
+
+	firstDefaults := first.scopedDefaults(nil)
+	secondDefaults := second.scopedDefaults(nil)
+
+	if firstDefaults["server"].(map[string]any)["site"] != "a" {
+		t.Fatalf("first invocation's scopedDefaults = %v, want site %q", firstDefaults, "a")
+	}
+	if secondDefaults["server"].(map[string]any)["site"] != "b" {
+		t.Fatalf("second invocation's scopedDefaults = %v, want site %q", secondDefaults, "b")
+	}
+	if role := first.definition.Defaults["server"].(map[string]any); role["port"] != 8080 {
+		t.Fatal("an invocation's scopedDefaults mutated the shared role definition")
+	}
+}
+
 func TestRoleLoadHandlerMissingSubscribeFailsAtLoadTime(t *testing.T) {
 	base := t.TempDir()
 	dir := filepath.Join(base, "withhandler")

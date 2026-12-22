@@ -59,7 +59,7 @@ func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state
 		h.Variables["gear_connection"] = "local"
 		hosts[name] = h
 	}
-	rs.Status = state.NewRunStatus(hosts, rs.Inventory, nil, nil)
+	rs.Status = state.NewRunStatus(hosts, rs.Inventory, nil, nil, nil)
 	return rs
 }
 
@@ -317,6 +317,50 @@ func TestHostOrderCrossesRoleBoundary(t *testing.T) {
 	}
 	if banners != 2 {
 		t.Errorf("banners = %d, want 2", banners)
+	}
+}
+
+// TestPrepareRecursivelyMergesScopeDefaultsWithHostVars proves (D17-D18) a
+// task sees scope defaults recursively merged with its host's resolved
+// variables: a host value overrides only the colliding nested key, its
+// untouched siblings and the host's own unrelated top-level keys survive,
+// and the original maps are left untouched for the next host or task.
+func TestPrepareRecursivelyMergesScopeDefaultsWithHostVars(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "only")
+	rs.Status.HostVariables["only"]["server"] = map[string]any{"host": "host-value", "port": 22}
+	rs.Status.HostVariables["only"]["untouched"] = "from-host"
+
+	var captured map[string]any
+	module := barrierModule{query: func(ctx context.Context, vars map[string]any) error {
+		captured = vars
+		return nil
+	}}
+	defaults := map[string]any{"server": map[string]any{"port": 2222, "note": "from-role"}}
+	list := Tasks{{Name: "check", Module: module}}.Scoped("db", defaults, nil)
+	if err := list.Run(t.Context(), rs); err != nil {
+		t.Fatal(err)
+	}
+	rs.Stop()
+
+	server, ok := captured["server"].(map[string]any)
+	if !ok {
+		t.Fatalf("vars[server] = %#v, want a map", captured["server"])
+	}
+	if server["host"] != "host-value" {
+		t.Errorf("server[host] = %v, want host vars to win over absent role key", server["host"])
+	}
+	if server["port"] != 22 {
+		t.Errorf("server[port] = %v, want host vars (22) to beat role defaults (2222)", server["port"])
+	}
+	if server["note"] != "from-role" {
+		t.Errorf("server[note] = %v, want the role-only sibling key preserved", server["note"])
+	}
+	if captured["untouched"] != "from-host" {
+		t.Errorf("vars[untouched] = %v, want the host-only top-level key preserved", captured["untouched"])
+	}
+	if defaults["server"].(map[string]any)["port"] != 2222 {
+		t.Fatal("merging into vars mutated the scope's own defaults map")
 	}
 }
 

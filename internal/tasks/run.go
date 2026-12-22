@@ -14,6 +14,7 @@ import (
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/merge"
 	"github.com/smahm006/gear/internal/playbook/state"
 )
 
@@ -124,11 +125,11 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 // prepare runs after the previous result has been saved on this host.
 // Skip before dialing when the host does not meet the condition.
 func (t *Task) prepare(ctx context.Context, h *engine.Host, target *connection.Target, item any, sudo string) (bool, error) {
-	vars := make(map[string]any)
+	var defaults map[string]any
 	if t.scope != nil {
-		maps.Copy(vars, t.scope.defaults)
+		defaults = t.scope.defaults
 	}
-	maps.Copy(vars, h.Vars)
+	vars := merge.Layer(defaults, h.Vars)
 	vars["item"] = item
 	vars["gear_sudo"] = sudo
 	if t.condition != nil {

@@ -4,10 +4,10 @@
 package roles
 
 import (
-	"maps"
 	"path/filepath"
 	"slices"
 
+	"github.com/smahm006/gear/internal/merge"
 	"github.com/smahm006/gear/internal/tasks"
 	"github.com/smahm006/gear/internal/yamlx"
 )
@@ -38,14 +38,23 @@ func NewRole(name string, vars map[string]any, tags []string) *Role {
 	return &Role{Name: name, vars: vars, tags: tags}
 }
 
-// ScopedTasks binds the role's four fallback tiers before host variables apply.
+// ScopedTasks binds the role's four fallback tiers before host variables
+// apply, recursively merging each in increasing precedence so a role
+// invocation can override a single nested key without discarding its
+// siblings (D17-D18). This invocation's own vars isolate it from any other
+// invocation of the same role in this playbook.
 func (r *Role) ScopedTasks(play_defaults map[string]any) tasks.Tasks {
-	defaults := make(map[string]any)
-	maps.Copy(defaults, play_defaults)
-	maps.Copy(defaults, r.definition.Defaults)
-	maps.Copy(defaults, r.definition.Vars)
-	maps.Copy(defaults, r.vars)
-	return r.loaded.Scoped(r.Name, defaults, r.Tags())
+	return r.loaded.Scoped(r.Name, r.scopedDefaults(play_defaults), r.Tags())
+}
+
+// scopedDefaults merges play defaults, role defaults, role.yml vars and this
+// invocation's own vars, weakest to strongest (D17 ranks 10-7), returning a
+// fresh map that aliases none of its inputs.
+func (r *Role) scopedDefaults(play_defaults map[string]any) map[string]any {
+	defaults := merge.Layer(play_defaults, r.definition.Defaults)
+	defaults = merge.Layer(defaults, r.definition.Vars)
+	defaults = merge.Layer(defaults, r.vars)
+	return defaults
 }
 
 // Load finds r in searchPath and reads its role.yml. Every

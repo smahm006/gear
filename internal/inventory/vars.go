@@ -7,19 +7,23 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/smahm006/gear/internal/merge"
 )
 
 // VarTier names one tier of gear's variable precedence ladder:
-// extra-vars > play vars > host vars > group vars > defaults, nearest group
-// winning over its parents within the group-vars tier. inventory only knows
-// about group vars and host vars; play vars, extra-vars and a role's
-// defaults are supplied by callers that do know about plays and roles.
+// extra-vars > play vars > play vars_files > host vars > group vars >
+// defaults, nearest group winning over its parents within the group-vars
+// tier. inventory only knows about group vars and host vars; play vars,
+// vars_files, extra-vars and a role's defaults are supplied by callers that
+// do know about plays and roles.
 type VarTier int
 
 const (
 	TierDefaults VarTier = iota
 	TierGroupVars
 	TierHostVars
+	TierVarsFiles
 	TierPlayVars
 	TierExtraVars
 )
@@ -32,6 +36,8 @@ func (t VarTier) String() string {
 		return "group vars"
 	case TierHostVars:
 		return "host vars"
+	case TierVarsFiles:
+		return "vars_files"
 	case TierPlayVars:
 		return "play vars"
 	case TierExtraVars:
@@ -77,9 +83,9 @@ func (l *varLayers) apply(vars map[string]any, tier VarTier, location string) {
 		if prev, exists := l.origins[key]; exists && prev.tier != tier {
 			l.Warnings = append(l.Warnings, DuplicateVarWarning{Key: key, Losing: prev.location, Winning: location})
 		}
-		l.Values[key] = vars[key]
 		l.origins[key] = varOrigin{tier: tier, location: location}
 	}
+	l.Values = merge.Layer(l.Values, vars)
 }
 
 // resolveInventoryVariables resolves each host's group-vars and host-vars
@@ -113,20 +119,22 @@ func (i *Inventory) resolveInventoryVariables() []DuplicateVarWarning {
 }
 
 // ResolvedVariables is a host's effective variables for one play, plus any
-// duplicate-tier warnings found while layering playVars and extraVars on top
-// of its already-resolved group/host variables.
+// duplicate-tier warnings found while layering varsFiles, playVars and
+// extraVars on top of its already-resolved group/host variables.
 type ResolvedVariables struct {
 	Values   map[string]interface{}
 	Warnings []DuplicateVarWarning
 }
 
 // ResolveHostVariables layers defaults, host (already resolved against
-// groups), play vars and extra-vars onto host, in that order of increasing
-// precedence. Any of defaults, playVars or extraVars may be nil.
-func (i *Inventory) ResolveHostVariables(host *Host, playVars, extraVars, defaults map[string]interface{}) *ResolvedVariables {
+// groups), play vars_files, play vars and extra-vars onto host, in that
+// order of increasing precedence (D17). Any of defaults, varsFiles, playVars
+// or extraVars may be nil.
+func (i *Inventory) ResolveHostVariables(host *Host, varsFiles, playVars, extraVars, defaults map[string]interface{}) *ResolvedVariables {
 	layers := newVarLayers()
 	layers.apply(defaults, TierDefaults, "defaults")
 	layers.apply(host.Variables, TierHostVars, fmt.Sprintf("host %q", host.Name))
+	layers.apply(varsFiles, TierVarsFiles, "vars_files")
 	layers.apply(playVars, TierPlayVars, "play vars")
 	layers.apply(extraVars, TierExtraVars, "extra-vars")
 

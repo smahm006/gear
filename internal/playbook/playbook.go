@@ -23,12 +23,18 @@ type Play struct {
 	// executionOrder is play.ExecutionOrder resolved against a CLI
 	// override and defaulted to task, computed once at Load time (D32-D33).
 	executionOrder engine.Strategy
-	Name           string                 `yaml:"name"`
-	Groups         []string               `yaml:"groups"`
-	Variables      map[string]interface{} `yaml:"vars"`
+	// varsFiles holds VarsFiles already loaded and recursively merged in
+	// file order, computed once at Load time (D17-D18).
+	varsFiles map[string]interface{}
+	Name      string                 `yaml:"name"`
+	Groups    []string               `yaml:"groups"`
+	Variables map[string]interface{} `yaml:"vars"`
 	// Defaults is the weakest tier - a role run inside this play falls back
 	// to it only for keys the role's own defaults leave unset.
 	Defaults map[string]interface{} `yaml:"defaults"`
+	// VarsFiles is an ordered list of explicit, untemplated paths relative
+	// to the playbook, later files overriding earlier ones (D17).
+	VarsFiles []string `yaml:"vars_files"`
 	// Sudo is the play tier of the CLI/play/task sudo precedence (D27).
 	Sudo string `yaml:"sudo"`
 	// A node distinguishes an omitted order from explicit null or empty input.
@@ -92,6 +98,11 @@ func (play *Play) prepare(flags *cli.Flags, inv *inventory.Inventory, search_pat
 		return err
 	}
 	play.executionOrder = order
+	varsFiles, err := loadVarsFiles(flags.PlaybookPath, play.VarsFiles)
+	if err != nil {
+		return err
+	}
+	play.varsFiles = varsFiles
 	if err := tasks.Validate(play.PreTasks, false); err != nil {
 		return err
 	}
@@ -134,7 +145,7 @@ func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
 		if err := validateHosts(collected_hosts, play); err != nil {
 			return err
 		}
-		run_state.Status = state.NewRunStatus(collected_hosts, run_state.Inventory, play.Variables, extra_vars)
+		run_state.Status = state.NewRunStatus(collected_hosts, run_state.Inventory, play.varsFiles, play.Variables, extra_vars)
 		run_state.Status.PlaySudo = play.Sudo
 		run_state.Status.PlayExecutionOrder = play.executionOrder
 		for _, warning := range run_state.Status.Warnings {
