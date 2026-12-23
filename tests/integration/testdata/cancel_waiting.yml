@@ -6,7 +6,7 @@
       cmd: echo done
     - !shell
       name: waiting
-      cmd: touch {{ .dir }}/started; echo attempt >> {{ .dir }}/attempts; exit 1
+      cmd: echo attempt >> {{ .dir }}/attempts; touch {{ .dir }}/started; exit 1
       and:
         retry: 1
         delay: 60

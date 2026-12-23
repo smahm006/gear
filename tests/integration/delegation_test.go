@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/tasks"
 )
 
 // TestSharedTargetExclusion runs the shared target's own task and both
@@ -62,7 +63,8 @@ func TestSharedTargetExclusion(t *testing.T) {
 func TestDelegatedResultsBelongToSource(t *testing.T) {
 	forBothOrdersShared(t, func(t *testing.T, c coordination) {
 		got, err := c.try(t, "testdata/ownership.yml")
-		if err == nil || errors.Is(err, t.Context().Err()) {
+		var stopped *tasks.NoLiveHostsError
+		if !errors.As(err, &stopped) || stopped.Task != "stop" {
 			t.Fatalf("Run = %v, want the abort to end the playbook", err)
 		}
 

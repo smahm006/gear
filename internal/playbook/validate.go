@@ -26,6 +26,9 @@ func (e *PlayValidationError) Error() string {
 }
 
 func validateGroups(inventory *inventory.Inventory, play *Play) error {
+	if len(play.Groups) == 0 {
+		return &PlayValidationError{Name: play.Name, Err: fmt.Errorf("groups must contain at least one group")}
+	}
 	all := false
 	for _, group_name := range play.Groups {
 		if group_name == "all" {

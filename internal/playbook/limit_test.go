@@ -2,12 +2,13 @@ package playbook
 
 import (
 	"errors"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/expression"
 	"github.com/smahm006/gear/internal/inventory"
-	"github.com/smahm006/gear/internal/playbook/state"
 )
 
 // buildInventory makes a small inventory with two groups - web: {a, b},
@@ -27,16 +28,8 @@ func buildInventory() (*inventory.Inventory, *Play) {
 	return inv, play
 }
 
-func runState(t *testing.T, inv *inventory.Inventory) *state.RunState {
-	t.Helper()
-	rs := state.NewRunState(&cli.Flags{}, &cli.Config{}, inv)
-	t.Cleanup(rs.Stop)
-	return rs
-}
-
-func TestLookupHostsGivenLimit(t *testing.T) {
+func TestResolveLimit(t *testing.T) {
 	inv, play := buildInventory()
-	st := runState(t, inv)
 
 	tests := []struct {
 		name  string
@@ -54,27 +47,21 @@ func TestLookupHostsGivenLimit(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := getHostsGivenLimit(tc.limit, st, play)
+			got, err := resolveLimit(tc.limit, inv, play)
 			if err != nil {
-				t.Fatalf("getHostsGivenLimit(%q): %v", tc.limit, err)
+				t.Fatalf("resolveLimit(%q): %v", tc.limit, err)
 			}
-			if len(got) != len(tc.want) {
-				t.Fatalf("getHostsGivenLimit(%q) = %v, want %v", tc.limit, got, tc.want)
-			}
-			for _, name := range tc.want {
-				if _, ok := got[name]; !ok {
-					t.Errorf("getHostsGivenLimit(%q): missing host %q", tc.limit, name)
-				}
+			if !slices.Equal(slices.Sorted(maps.Keys(got)), tc.want) {
+				t.Fatalf("resolveLimit(%q) = %v, want %v", tc.limit, got, tc.want)
 			}
 		})
 	}
 }
 
-func TestLookupHostsGivenLimitUnknownNameIsError(t *testing.T) {
+func TestResolveLimitUnknownNameIsError(t *testing.T) {
 	inv, play := buildInventory()
-	st := runState(t, inv)
 
-	_, err := getHostsGivenLimit("nope", st, play)
+	_, err := resolveLimit("nope", inv, play)
 	if err == nil {
 		t.Fatal("expected an error for an unknown name")
 	}
@@ -85,5 +72,39 @@ func TestLookupHostsGivenLimitUnknownNameIsError(t *testing.T) {
 	var unknown *expression.UnknownNameError
 	if !errors.As(limitErr.Err, &unknown) {
 		t.Fatalf("expected *expression.UnknownNameError, got %T: %v", limitErr.Err, limitErr.Err)
+	}
+}
+
+func TestPlaybookLimitSelection(t *testing.T) {
+	for _, tc := range []struct {
+		limit string
+		want  string
+	}{
+		{limit: "ga AND NOT b", want: "a"},
+		{limit: "gc"},
+	} {
+		t.Run(tc.limit, func(t *testing.T) {
+			path := writeSite(t, t.TempDir(), "- groups: [ga, gb]\n")
+			rs := buildThreeHostRunState(t, path, nil)
+			rs.ParsedFlags.Limit = tc.limit
+			book := NewPlaybook()
+			if err := book.Load(rs.ParsedFlags, &cli.Config{}, rs.Inventory); err != nil {
+				t.Fatal(err)
+			}
+			err := book.Run(t.Context(), rs)
+			if tc.want == "" {
+				var invalid *PlayValidationError
+				if !errors.As(err, &invalid) {
+					t.Errorf("Run() = %v, want empty selection error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if hosts := rs.Status.Hosts; len(hosts) != 1 || hosts[tc.want] == nil {
+				t.Errorf("selected hosts = %v, want only %q", hosts, tc.want)
+			}
+		})
 	}
 }

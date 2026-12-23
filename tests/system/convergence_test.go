@@ -3,7 +3,6 @@
 package system_test
 
 import (
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -164,13 +163,11 @@ func assertPreview(t *testing.T, got outcome) {
 			t.Errorf("%s verdicts = %q, want %q", task, verdicts[task], want)
 		}
 	}
-	notified := map[string]bool{}
-	for _, r := range got.ofKind("notification_preview") {
-		notified[r.Task] = r.Potential
-	}
-	want := map[string]bool{"configuration file": true, "configuration content": true}
-	if !maps.Equal(notified, want) {
-		t.Errorf("notification previews (task: potential) = %v, want %v", notified, want)
+	notifications := got.ofKind("notification_preview")
+	if len(notifications) != 2 ||
+		notifications[0].Task != "configuration file" || !notifications[0].Potential ||
+		notifications[1].Task != "configuration content" || !notifications[1].Potential {
+		t.Errorf("notification previews = %+v, want two potential notifications", notifications)
 	}
 	for _, r := range got.records {
 		if r.Stdout != "" || r.Stderr != "" || r.RC != nil {

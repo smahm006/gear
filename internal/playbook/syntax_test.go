@@ -22,6 +22,10 @@ func TestLoadRejectsStaticErrors(t *testing.T) {
 		flags cli.Flags
 		want  []string
 	}{
+		{name: "empty playbook", book: "[]", want: []string{"site.yml", "at least one play"}},
+		{name: "second document", book: play + "---\n- groups: [nope]\n", want: []string{"site.yml:3:", "single YAML document"}},
+		{name: "missing groups", book: "- name: site", want: []string{"site.yml", `play "site"`, "groups"}},
+		{name: "empty groups", book: "- groups: []", want: []string{"site.yml", "groups"}},
 		{name: "unknown group", book: "- name: site\n  groups: [nope]\n", want: []string{`play "site"`, "(nope)"}},
 		{name: "unknown group after all", book: "- name: site\n  groups: [all, nope]\n", want: []string{"(nope)"}},
 		{name: "missing vars file", book: play + "  vars_files: [gone.yml]\n", want: []string{"site.yml", `play "site"`, "gone.yml"}},
@@ -45,6 +49,7 @@ func TestLoadRejectsStaticErrors(t *testing.T) {
 		{name: "debug template", book: play + "  pre: [!debug {msg: '{{'}]\n", want: []string{"msg:"}},
 		{name: "fail template", book: play + "  pre: [!fail {msg: '{{'}]\n", want: []string{"msg:"}},
 		{name: "assert template", book: play + "  pre: [!assert {that: 'true', msg: '{{'}]\n", want: []string{"msg:"}},
+		{name: "non-string set key", book: play + "  pre: [!set {vars: {a: {1: '{{'}}}]\n", want: []string{"vars.a:", "dictionary keys must be strings"}},
 		{name: "nested set template", book: play + "  pre: [!set {vars: {a: {b: ['{{']}}}]\n", want: []string{"vars.a:"}},
 		{name: "set assignment", book: play + "  pre: [!set {vars: {a: '{{ $x := 1 }}'}}]\n", want: []string{"vars.a:", "variable assignment"}},
 		{name: "delegate template", book: play + "  pre: [!shell {name: d, cmd: ok, with: {delegate_to: '{{'}}]\n", want: []string{`"d"`, "with.delegate_to"}},

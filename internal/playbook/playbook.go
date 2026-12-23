@@ -21,7 +21,8 @@ import (
 )
 
 type Play struct {
-	sequence tasks.Tasks
+	sequence     tasks.Tasks
+	limitedHosts map[string]*inventory.Host // nil only when --limit is omitted.
 	// executionOrder is play.ExecutionOrder resolved against a CLI
 	// override and defaulted to task, computed once at Load time (D32-D33).
 	executionOrder engine.Strategy
@@ -76,6 +77,9 @@ func (p *Playbook) Load(flags *cli.Flags, cfg *cli.Config, inventory *inventory.
 	if err := yamlx.Unmarshal(flags.PlaybookPath, yaml_data, p); err != nil {
 		return err
 	}
+	if len(*p) == 0 {
+		return &yamlx.Error{Path: flags.PlaybookPath, Line: 1, Column: 1, Msg: "playbook must contain at least one play"}
+	}
 	extra_vars, err := parseExtraVars(flags.ExtraVars)
 	if err != nil {
 		return err
@@ -89,7 +93,8 @@ func (p *Playbook) Load(flags *cli.Flags, cfg *cli.Config, inventory *inventory.
 		}
 		play.extraVars = extra_vars
 		if flags.Limit != "" {
-			if _, err := resolveLimit(flags.Limit, inventory, play); err != nil {
+			play.limitedHosts, err = resolveLimit(flags.Limit, inventory, play)
+			if err != nil {
 				return err
 			}
 		}
@@ -114,11 +119,11 @@ func (p *Playbook) Load(flags *cli.Flags, cfg *cli.Config, inventory *inventory.
 // starts. No worker needs to mutate shared state when it enters a role.
 func (play *Play) prepare(flags *cli.Flags, inv *inventory.Inventory, search_path []string) error {
 	if err := validateGroups(inv, play); err != nil {
-		return err
+		return fmt.Errorf("%s: %w", flags.PlaybookPath, err)
 	}
 	order, err := resolveExecutionOrder(flags, play)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", flags.PlaybookPath, err)
 	}
 	play.executionOrder = order
 	files, err := loadVarsFiles(flags.PlaybookPath, play.VarsFiles)
@@ -172,10 +177,7 @@ func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
 		play := &(*p)[index]
 		run_state.Bus.Publish(events.PlayStart{Play: play.Name})
 
-		collected_hosts, err := collectHosts(run_state, play)
-		if err != nil {
-			return err
-		}
+		collected_hosts := play.collectHosts(run_state.Inventory)
 		if err := validateHosts(collected_hosts, play); err != nil {
 			return err
 		}

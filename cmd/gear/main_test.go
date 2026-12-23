@@ -129,8 +129,8 @@ func TestSyntaxCheckStaysOffline(t *testing.T) {
 
 func TestSyntaxCheckRequiresBothInputs(t *testing.T) {
 	for _, tt := range []struct{ flag, want string }{
-		{"-p", "no inventory path"},
-		{"-i", "no playbook path"},
+		{flag: "-p", want: "no inventory path"},
+		{flag: "-i", want: "no playbook path"},
 	} {
 		err := run([]string{tt.flag, "unused.yml", "--syntax-check"})
 		if err == nil || !strings.Contains(err.Error(), tt.want) {

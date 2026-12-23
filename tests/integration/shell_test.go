@@ -26,8 +26,8 @@ func TestShellContract(t *testing.T) {
 
 			bounded := one[events.TaskStatus](t, got, host, "bounded")
 			for name, want := range map[string]struct{ got, fill, note string }{
-				"stdout": {bounded.Stdout, "o", "\n... [truncated 34464 bytes]"},
-				"stderr": {bounded.Stderr, "e", "\n... [truncated 4464 bytes]"},
+				"stdout": {got: bounded.Stdout, fill: "o", note: "\n... [truncated 34464 bytes]"},
+				"stderr": {got: bounded.Stderr, fill: "e", note: "\n... [truncated 4464 bytes]"},
 			} {
 				if want.got != strings.Repeat(want.fill, 64*1024)+want.note {
 					t.Errorf("%s bounded %s: %d bytes ending %q", host, name, len(want.got), want.got[max(0, len(want.got)-40):])

@@ -10,7 +10,6 @@ import (
 
 	"github.com/smahm006/gear/internal/expression"
 	"github.com/smahm006/gear/internal/inventory"
-	"github.com/smahm006/gear/internal/playbook/state"
 )
 
 // LimitValidationError wraps a --limit expression error with the expression
@@ -61,8 +60,8 @@ func (r *hostResolver) All() (expression.Set, error) {
 	return expression.NewSet(hosts...), nil
 }
 
-// resolveLimit returns the names of play's hosts that limit selects.
-func resolveLimit(limit string, inv *inventory.Inventory, play *Play) (expression.Set, error) {
+// resolveLimit returns the hosts in play that limit selects.
+func resolveLimit(limit string, inv *inventory.Inventory, play *Play) (map[string]*inventory.Host, error) {
 	node, err := expression.Parse(limit)
 	if err != nil {
 		return nil, &LimitValidationError{Limit: limit, Err: err}
@@ -71,31 +70,22 @@ func resolveLimit(limit string, inv *inventory.Inventory, play *Play) (expressio
 	if err != nil {
 		return nil, &LimitValidationError{Limit: limit, Err: err}
 	}
-	return resolved, nil
-}
-
-func getHostsGivenLimit(limit string, run_state *state.RunState, play *Play) (map[string]*inventory.Host, error) {
-	resolved, err := resolveLimit(limit, run_state.Inventory, play)
-	if err != nil {
-		return nil, err
-	}
-
-	limited := make(map[string]*inventory.Host, len(resolved))
+	hosts := make(map[string]*inventory.Host, len(resolved))
 	for _, name := range resolved {
-		limited[name], _ = run_state.Inventory.LookupHost(name)
+		hosts[name] = inv.Hosts[name]
 	}
-	return limited, nil
+	return hosts, nil
 }
 
-func collectHosts(state *state.RunState, play *Play) (map[string]*inventory.Host, error) {
-	if limit := state.ParsedFlags.Limit; limit != "" {
-		return getHostsGivenLimit(limit, state, play)
+func (play *Play) collectHosts(inv *inventory.Inventory) map[string]*inventory.Host {
+	if play.limitedHosts != nil {
+		return play.limitedHosts
 	}
 	hosts := make(map[string]*inventory.Host)
 	for _, group := range play.Groups {
-		for _, name := range state.Inventory.GroupHostsMembership.GroupToHosts[group] {
-			hosts[name] = state.Inventory.Hosts[name]
+		for _, name := range inv.GroupHostsMembership.GroupToHosts[group] {
+			hosts[name] = inv.Hosts[name]
 		}
 	}
-	return hosts, nil
+	return hosts
 }

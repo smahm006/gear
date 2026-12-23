@@ -48,12 +48,10 @@ func (s *Set) UnmarshalYAML(value *yamlx.Node) error {
 	if len(fields.Vars) == 0 {
 		return &EmptyVarsError{}
 	}
-	for name := range fields.Vars {
+	for _, name := range slices.Sorted(maps.Keys(fields.Vars)) {
 		if name == "item" || strings.HasPrefix(name, "gear_") {
 			return &ReservedVarNameError{Name: name}
 		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(fields.Vars)) {
 		if err := validateSetValue(fields.Vars[name]); err != nil {
 			return fmt.Errorf("vars.%s: %w", name, err)
 		}
@@ -119,6 +117,10 @@ func validateSetValue(input any) error {
 				return err
 			}
 		}
+	case map[any]any:
+		// A non-string key makes YAML decode the entire dictionary as
+		// map[any]any, which Gear cannot resolve or publish as a dictionary.
+		return fmt.Errorf("dictionary keys must be strings")
 	case map[string]any:
 		for _, key := range slices.Sorted(maps.Keys(value)) {
 			if err := validateSetValue(value[key]); err != nil {

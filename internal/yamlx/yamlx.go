@@ -38,7 +38,16 @@ func Unmarshal(path string, data []byte, v any) error {
 		}
 		return wrap(path, data, err)
 	}
-	return nil
+	// Gear files contain one document. Stopping after the first would
+	// silently discard later declarations in both validation and execution.
+	var extra Node
+	if err := dec.Decode(&extra); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return wrap(path, data, err)
+	}
+	return newError(path, data, extra.Line, extra.Column, "expected a single YAML document")
 }
 
 // Decode decodes node into v with unknown fields rejected. It is for use

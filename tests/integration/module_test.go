@@ -49,25 +49,28 @@ func newFixture(t *testing.T, order string) fixture {
 	}
 	var hosts strings.Builder
 	hosts.WriteString("targets:\n  hosts:\n")
-	run := rand.Text()
 	for _, role := range sources {
 		tgt := env.find(t, role)
 		host, port, err := net.SplitHostPort(tgt.Addr)
 		if err != nil {
 			t.Fatal(err)
 		}
-		dir := fmt.Sprintf("/home/gear/%s/%s", role, run)
-		f.dirs[role] = dir
-		f.exec(t, role, "install", "-d", "-o", "gear", "-g", "gear", dir)
-		t.Cleanup(func() {
-			if _, err := docker("exec", tgt.ID, "rm", "-rf", dir); err != nil {
-				t.Errorf("removing fixture: %v", err)
-			}
-		})
+		dir := f.newDir(t, role)
 		fmt.Fprintf(&hosts, "    %s:\n      vars: {gear_ssh_hostname: %q, gear_ssh_port: %q, dir: %q}\n", role, host, port, dir)
 	}
 	f.hosts = hosts.String()
 	return f
+}
+
+func (f fixture) newDir(t *testing.T, role string) string {
+	t.Helper()
+	dir := fmt.Sprintf("/home/gear/%s/%s", role, rand.Text())
+	f.exec(t, role, "install", "-d", "-o", "gear", "-g", "gear", dir)
+	f.dirs[role] = dir
+	t.Cleanup(func() {
+		f.exec(t, role, "rm", "-rf", dir)
+	})
+	return dir
 }
 
 // exec observes or disturbs a target without going through Gear.
