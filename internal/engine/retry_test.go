@@ -1,8 +1,3 @@
-// Tests for D14/D35's retry lifecycle: the engine repeats preparation,
-// query and dispatch per attempt, releases its fork during a retry delay
-// so another eligible host can progress, and stamps and.errors only once
-// every attempt is exhausted.
-
 package engine
 
 import (
@@ -34,10 +29,6 @@ func TestRetryRepeatsQueryPerAttempt(t *testing.T) {
 	}
 }
 
-// TestRetryFreshQueryObservesAPartialChange proves a retry's Query call is
-// not just repeated but actually consulted: once Create partially applies
-// real state, the next attempt's fresh Query reports the task already
-// matched, so the engine never calls Create again.
 func TestRetryFreshQueryObservesAPartialChange(t *testing.T) {
 	m := &partialChangeModule{}
 	hosts := newHosts("solo")
@@ -171,9 +162,6 @@ func TestRetryAbortAfterExhaustionCancelsEveryHost(t *testing.T) {
 	}
 }
 
-// TestRetryNoIntermediateNotifications proves onResult - the sole place a
-// result becomes an event or a save - fires exactly once per host per
-// task, no matter how many attempts it took.
 func TestRetryNoIntermediateNotifications(t *testing.T) {
 	m := &failNTimesModule{fails: 3}
 	hosts := newHosts("solo")
@@ -192,8 +180,6 @@ func TestRetryNoIntermediateNotifications(t *testing.T) {
 	}
 }
 
-// TestRetryDelayIsCancellable proves a host waiting out and.delay is
-// released by context cancellation rather than sleeping it out in full.
 func TestRetryDelayIsCancellable(t *testing.T) {
 	m := &alwaysFailsModule{}
 	hosts := newHosts("solo")

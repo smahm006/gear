@@ -15,9 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// SSH drives a host over ssh, keeping one *ssh.Client warm across
-// however many commands it is asked to run (D17): a session is single-use,
-// so each Execute opens and closes its own.
+// SSH reuses one client across commands. Each command needs a fresh session.
 type SSH struct {
 	Host   *inventory.Host
 	Config *cli.Config

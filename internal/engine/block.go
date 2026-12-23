@@ -42,8 +42,7 @@ func blockOutcome(t Task, host string) TaskOutcome {
 	return TaskOutcome{Host: host, Task: t.Name, Role: t.Role, Save: t.Save, Aggregate: true}
 }
 
-// markPreview gives an aggregate the check_mode field its leaves carry, so
-// a predicted change stays distinguishable from a real one (D38).
+// markPreview distinguishes predicted aggregate changes from applied ones.
 func markPreview(result exchange.Result, previewed bool) {
 	if previewed {
 		result["check_mode"] = true

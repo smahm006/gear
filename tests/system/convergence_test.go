@@ -10,8 +10,6 @@ import (
 
 var orders = []string{"task", "host"}
 
-// TestDeploymentConverges takes one deployment through preview, apply,
-// repeat, drift, repair preview and repair.
 func TestDeploymentConverges(t *testing.T) {
 	for _, order := range orders {
 		t.Run(order, func(t *testing.T) {
@@ -85,8 +83,6 @@ func TestDeploymentConverges(t *testing.T) {
 	}
 }
 
-// TestDeploymentRecovers halts a deployment part way, checks what did and
-// did not happen, then converges it with a second run.
 func TestDeploymentRecovers(t *testing.T) {
 	for _, order := range orders {
 		t.Run(order, func(t *testing.T) {
@@ -176,7 +172,6 @@ func assertPreview(t *testing.T, got outcome) {
 	}
 }
 
-// TestSyntaxCheckRejects covers the failing side of offline validation.
 func TestSyntaxCheckRejects(t *testing.T) {
 	d := newDeployment(t)
 	got := gearRun(t, d.env, d.inventory, "testdata/invalid.yml", "--syntax-check")

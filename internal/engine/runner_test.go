@@ -354,11 +354,7 @@ func TestRun_AbortDropsEveryHostAndStopsFurtherTasks_TaskOrder(t *testing.T) {
 	}
 }
 
-// Host order has no round barrier - a surviving host races the aborting
-// one into its next task. survivorDelay gives cancellation a wide head
-// start, so in practice the surviving host observes it before trying to
-// start "second"; D35 only promises "where supported", not an airtight
-// guarantee.
+// Host order allows peers to advance before cancellation reaches them.
 func TestRun_AbortDropsEveryHostAndStopsFurtherTasks_HostOrder(t *testing.T) {
 	hosts := newHosts("good", "bad")
 	first := &dispositionModule{failHost: "bad", disposition: exchange.Abort, survivorDelay: 50 * time.Millisecond}

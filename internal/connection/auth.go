@@ -79,9 +79,8 @@ func sshAuth(ctx context.Context, host *inventory.Host, cfg *cli.Config) (ssh.Au
 	return ssh.Password(password), nil, nil
 }
 
-// hostKeyCheckingDisabled reports whether known_hosts verification should
-// be skipped for host: the --insecure-host-keys flag, or the host's own
-// gear_ssh_host_key_checking set to false (D14).
+// hostKeyCheckingDisabled checks the global flag and the host's verification
+// setting.
 func hostKeyCheckingDisabled(host *inventory.Host, cfg *cli.Config) bool {
 	if cfg.InsecureHostKeys {
 		return true

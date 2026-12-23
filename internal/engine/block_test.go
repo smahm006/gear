@@ -1,8 +1,3 @@
-// Tests for D8-D9's block scheduling: condition-gated entry, recursive
-// task-order barriers across a block's own children, host-order
-// independence, propagated failure handling at the block boundary, and
-// the saved aggregate's named, nested results (D16).
-
 package engine
 
 import (
@@ -142,11 +137,6 @@ func TestBlockEntryConditionGatesWholeSubtree(t *testing.T) {
 }
 
 func TestBlockTaskOrderSynchronisesChildrenAcrossHosts(t *testing.T) {
-	// One fork: with a genuine cross-host barrier, the second host's
-	// first child cannot start until every host's first child has
-	// finished - the same proof TestRun_TaskOrderNeverStartsNextTaskBeforeEveryHostFinishes
-	// already gives an ordinary top-level task, applied recursively to a
-	// block's own children (D34).
 	hosts := newHosts("a", "b")
 	var mu sync.Mutex
 	var order []string

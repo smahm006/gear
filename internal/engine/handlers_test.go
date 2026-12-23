@@ -1,8 +1,3 @@
-// handlers_test.go exercises immediate handler delivery (D3, D7, D34-D35)
-// at the engine's own scheduling level: Task.Handlers and Task.deliver,
-// independent of package tasks's loading and scope resolution, which
-// handlers_run_test.go in package tasks covers instead.
-
 package engine
 
 import (
@@ -93,12 +88,6 @@ func hostVarsAdmit() func(ctx context.Context, h *Host, item any) (func(), error
 	}
 }
 
-// TestHandlerStartsOnFastHostWhileSlowHostStillBlocked proves D34: an
-// immediate handler begins on a host as soon as that host's own
-// triggering task finishes, without waiting for a slower peer still
-// working on the same task - yet the play's own next-task barrier still
-// holds for every host (D7's "before the next ordinary task" bound is per
-// host, not a license to skip the barrier entirely).
 func TestHandlerStartsOnFastHostWhileSlowHostStillBlocked(t *testing.T) {
 	for _, kind := range []string{"task", "block"} {
 		t.Run(kind, func(t *testing.T) {
@@ -155,9 +144,6 @@ func TestHandlerStartsOnFastHostWhileSlowHostStillBlocked(t *testing.T) {
 	}
 }
 
-// TestHandlerFailureDropsHostAndSkipsOutstandingWork proves D7: an
-// unhandled handler failure uses the normal failure policy, dropping its
-// host from the rest of the play, so a later task never runs on it.
 func TestHandlerFailureDropsHostAndSkipsOutstandingWork(t *testing.T) {
 	hosts := newHosts("solo")
 	trigger := &fakeModule{verdict: exchange.Execute, respType: exchange.Executed}
@@ -183,10 +169,6 @@ func TestHandlerFailureDropsHostAndSkipsOutstandingWork(t *testing.T) {
 	}
 }
 
-// TestHandlerOneForkSameTargetReentryNeverDeadlocks proves D35: with a
-// single fork, a handler dispatched on the same host the triggering task
-// just ran on reacquires capacity cleanly instead of deadlocking against
-// a permit the triggering attempt never releases late.
 func TestHandlerOneForkSameTargetReentryNeverDeadlocks(t *testing.T) {
 	hosts := newHosts("solo")
 	trigger := &fakeModule{verdict: exchange.Execute, respType: exchange.Executed}
@@ -238,9 +220,8 @@ func (m *rendezvousModule) Execute(ctx context.Context, conn connection.Connecti
 	return m.recordingHandlerModule.Execute(ctx, conn, req, vars)
 }
 
-// A nested block that a host does not enter can be the last child of an
-// enclosing block. Its handlers must still run beside those of its peers
-// (D34), whether or not the peers entered.
+// A skipped last child can still complete its enclosing block and trigger its
+// handlers.
 func TestHandlersRunConcurrentlyAfterBypassedNestedBlock(t *testing.T) {
 	tests := []struct {
 		name  string

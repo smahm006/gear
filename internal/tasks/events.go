@@ -28,10 +28,8 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 		bus.Publish(events.TaskFailed{Role: outcome.Role, Host: outcome.Host, Task: outcome.Task, Message: "module returned no response"})
 		return
 	}
-	// resp.CheckMode, not the run's global --check flag, decides whether
-	// this is a genuine preview (D38): a passive module dispatches in
-	// full even under --check (D2), so its response never carries
-	// CheckMode even though the whole run did.
+	// Passive tasks run normally during a preview, so use the response's check
+	// flag.
 	if resp.CheckMode && outcome.Request != nil && resp.Type != exchange.Failed {
 		changed, _ := outcome.Result["changed"].(bool)
 		bus.Publish(events.TaskCheckStatus{

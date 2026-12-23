@@ -27,68 +27,38 @@ type Task struct {
 	Module Module
 	// Report classifies the raw result before retry and failure policy.
 	Report func(*TaskOutcome, map[string]any) error
-	// Save is this task's save: name (D1), opaque to the engine - it is
-	// copied onto every TaskOutcome purely for the caller to key its own
-	// variable write, same as Role.
+	// Save names the host variable the caller binds to the final outcome.
 	Save string
 	// Prepare binds task-local variables and a connection under the forks cap.
 	// It receives a copy of the host. Returning false skips the query.
 	Prepare func(context.Context, *Host) (bool, error)
-	// Retries is and.retry (D14): the number of attempts allowed beyond
-	// the first, per host and per item. Zero means a Failed response is
-	// final on the first attempt, subject only to OnFailure. Always zero
-	// for a block (D9) - rejected at load time.
+	// Retries counts extra attempts per host and item. Blocks cannot retry.
 	Retries int
 	// Delay is and.delay: how long a failed attempt waits, cancellably
 	// and without holding a fork, before the next one.
 	Delay time.Duration
-	// OnFailure is and.errors resolved to the disposition a response
-	// still Failed after every attempt is stamped with (D13) - the zero
-	// value, exchange.Drop, drops the host. For a block, this is the
-	// disposition an unhandled child failure propagated to the block
-	// boundary resolves to (D9), applied only when the child's own
-	// disposition was itself the default Drop.
+	// OnFailure applies after retries or when a child propagates a failure. The
+	// default drops the host.
 	OnFailure exchange.Disposition
-	// Admit resolves and serializes access to one attempt's target before
-	// a fork is requested (D35, D10): ordinary and delegated work sharing
-	// one target queue here instead of racing for forks while blocked on
-	// each other. item is the loop binding for this attempt, nil for an
-	// ordinary task. The returned release must run before the next
-	// retry's delay, never during it. nil admits unconditionally -
-	// callers with no shared target to protect need not supply one.
+	// Admit locks the target before acquiring a fork. Release it before retry
+	// delays or handler dispatch. A nil hook permits all attempts.
 	Admit func(ctx context.Context, h *Host, item any) (release func(), err error)
-	// Items resolves this host's ordered loop bindings once at task
-	// entry, before any attempt (D15) - snapshotted by the caller, never
-	// re-evaluated per item. nil for an ordinary, non-looping task.
-	// keyed reports whether the loop selected a key (with.key, or an
-	// automatic dictionary key); it is still meaningful for a
-	// zero-length result, which must still know which empty shape - an
-	// ordered list or a mapping - to save.
+	// Items snapshots the loop once per host. The keyed flag determines the result
+	// shape even for an empty loop.
 	Items func(ctx context.Context, h *Host) (items []LoopItem, keyed bool, err error)
-	// Children holds a block's own nested steps (D8-D9) - nil for an
-	// ordinary task. A block has no Module, Retries or Admit for a
-	// connection of its own: the scheduler recurses into Children
-	// instead of calling RunTask. A non-looping block's children
-	// synchronise across every host entering it, recursively, in task
-	// order (D34); a looping block, like an ordinary loop, runs each
-	// host's whole loop as one independent scheduling unit instead.
+	// Children holds a block's steps. Task order synchronizes each child unless a
+	// loop wraps the block.
 	Children []Task
-	// Enter resolves whether this block's own with.condition holds for h
-	// (D9) - evaluated once per entry, never per child, and once per
-	// item for a looping block - and leaves h.Vars set to whatever its
-	// children's own variable resolution reads back out. It never
-	// acquires a fork or a target: a block never connects, so capacity
-	// is released before any child runs (D35). nil for an ordinary task.
+	// Enter evaluates the block condition and prepares child variables once per
+	// host and iteration.
 	Enter func(ctx context.Context, h *Host, item any) (bool, error)
 	// Handlers resolves a successful change or potential preview once,
 	// after the trigger's save and before the next task on this host.
 	Handlers func(ctx context.Context, h *Host, trigger TaskOutcome) ([]Task, error)
 }
 
-// LoopItem is one loop iteration's entry-time binding (D15): Value is
-// bound as vars["item"] for every attempt of this iteration; Key is its
-// canonical saved-result key, meaningful only when the loop is keyed -
-// an unkeyed loop saves its results as an ordered list instead.
+// LoopItem binds Value to item across retries. Key identifies the saved result in
+// keyed loops.
 type LoopItem struct {
 	Value any
 	Key   string
@@ -123,18 +93,16 @@ type TaskOutcome struct {
 	Diagnostic bool
 	Request    *exchange.TaskRequest
 	Response   *exchange.TaskResponse
-	// Result is the D1 envelope built from Request and Response - nil
-	// when Err is set, since there is nothing to bind on a Go error.
+	// Result holds the saved fields unless Err is set.
 	Result exchange.Result
 	Err    error
 }
 
 // Options configures one play's run.
 type Options struct {
-	// Forks bounds the number of task executions in flight at once,
-	// across every host (D6).
+	// Forks limits concurrent attempts across all hosts.
 	Forks int
-	// Strategy selects the scheduler (D5).
+	// Strategy selects the scheduler.
 	Strategy Strategy
 	// CheckMode suppresses actions except for explicit passive modules.
 	CheckMode bool
@@ -152,9 +120,7 @@ func (e *taskFailedError) Error() string {
 	return fmt.Sprintf("task %q failed on host %q", e.Task, e.Host)
 }
 
-// abortedError reports a host dropped by and.errors: abort (D13) firing
-// somewhere else in this play - distinct from taskFailedError, since this
-// host's own task may never have run.
+// abortedError indicates that another host aborted the play.
 type abortedError struct{}
 
 func (e *abortedError) Error() string { return "playbook aborted" }
@@ -183,19 +149,10 @@ func (r *runner) finish(out TaskOutcome) bool {
 	return false
 }
 
-// Run executes every task in tasks, in order, against every host in
-// hosts, under opts.Strategy and bounded to opts.Forks concurrent task
-// executions. onResult is called for every (host, task) outcome,
-// including one for each of a block's own descendants at whatever depth
-// it is nested; it must be safe to call concurrently. Run returns every
-// host that failed, keyed by name, mapped to the error that dropped it
-// from the play (D7). A task failure removes that host from the
-// remaining play; zero live hosts aborts the run. ctx cancellation stops
-// dispatch of further tasks and marks any host not yet finished as
-// failed with ctx.Err().
-//
-// With one fork in task order, first attempts start in inventory order.
-// A sleeping retry lets the next host proceed before the retry finishes.
+// Run executes tasks in order per host and returns the errors that dropped hosts
+// from the play. The onResult callback must allow concurrent calls, including for
+// nested tasks. Cancellation fails unfinished hosts. In task order with one fork,
+// first attempts start in inventory order even when retries sleep.
 func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResult func(TaskOutcome)) map[string]error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -220,10 +177,7 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 	}
 
 	if _, aborted := context.Cause(ctx).(*abortedError); aborted {
-		// Every host still live when the abort fired - including one
-		// never dispatched for this task round - drops from the play too,
-		// so no later task or play sees a host that survived only because
-		// it was never reached (D13, D35).
+		// An abort also drops hosts that have yet to start this round.
 		for _, h := range hosts {
 			if _, ok := r.failed[h.Name]; !ok {
 				r.failed[h.Name] = &abortedError{}
@@ -276,11 +230,8 @@ func (r *runner) runTaskOrder(ctx context.Context, hosts []*orderedHost, tasks [
 	}
 }
 
-// startHosts gives every host its own worker and returns a function that
-// waits for them all. Target waiters must not occupy workers needed by
-// unrelated hosts, so capacity rather than worker count bounds the active
-// attempts. With one fork, each host starts only once the previous one has
-// finished or begun its first retry delay, which keeps host order stable.
+// startHosts gives each host a worker so target waiters cannot block unrelated
+// work. With one fork, a retry delay lets the next host start.
 func startHosts(hosts []*orderedHost, forks int, work func(h *orderedHost, onDelay func())) (wait func()) {
 	var wg sync.WaitGroup
 	for _, h := range hosts {
@@ -299,10 +250,7 @@ func startHosts(hosts []*orderedHost, forks int, work func(h *orderedHost, onDel
 	return wg.Wait
 }
 
-// runHostOrder runs each host through its full task list on its own
-// schedule - one host can be on task 3 while another is still on task 1.
-// A block, looping or not, needs no special case here: t.run already
-// dispatches its whole subtree for this one host alone (D34).
+// runHostOrder lets each host advance independently through the play.
 func runHostOrder(hosts []*Host, tasks []Task, runOne func(*Host, Task) bool) {
 	var wg sync.WaitGroup
 	for _, h := range hosts {
@@ -317,11 +265,8 @@ func runHostOrder(hosts []*Host, tasks []Task, runOne func(*Host, Task) bool) {
 	wg.Wait()
 }
 
-// runBlockTaskOrder gives each entering host a private child scope.
-// Finalize inside the last child's worker so a fast host can start its
-// handlers before slower peers finish. Never hold a fork across recursion.
-// A host that does not enter completes on its own worker too: it may be
-// finishing an enclosing block, whose handlers must not delay its peers.
+// runBlockTaskOrder finalizes each block on its last child's worker so handlers can
+// start before slower peers finish. Release capacity before recursion.
 func (r *runner) runBlockTaskOrder(ctx context.Context, hosts []*orderedHost, block Task, forks int, publish func(TaskOutcome)) {
 	block.abort = r.abort
 	var entered, bypassed []*orderedHost
@@ -357,10 +302,8 @@ func (r *runner) runBlockTaskOrder(ctx context.Context, hosts []*orderedHost, bl
 	wait()
 }
 
-// Failed reports whether this outcome drops its host from the play - the
-// scheduling disposition, kept distinct from whether the result reads as
-// failed in a save, event or total (D13). A Go error is always fatal; a
-// Failed response is too, unless and.errors: ignore stamped it otherwise.
+// Failed reports whether the host must stop. Ignored failures remain visible in the
+// result.
 func (o TaskOutcome) Failed() bool {
 	if o.Err != nil {
 		return true
@@ -391,20 +334,8 @@ func (t Task) runCore(ctx context.Context, h Host, check bool, sem capacity, pub
 	return t.runLoop(ctx, h, check, sem, items, keyed, publish)
 }
 
-// deliver dispatches t's own matching handlers immediately after out -
-// this task's single final outcome, whatever nesting produced it -
-// reports a successful, non-failed change (D3, D7): a Go error, a failed
-// host, an ignored failure and an unchanged or skipped result never
-// trigger anything. A check-mode preview that cannot prove its change
-// (out.Response.Potential, D6) still simulates delivery - every step
-// below runs under the same check flag, so nothing it reaches ever
-// mutates managed state regardless of whether the trigger was definite or
-// merely potential. By the time out is returned, every fork and target
-// lock this task's own attempts held is already released (D35), so a
-// handler reaching the same target never deadlocks. Each matching
-// handler runs in full, including its own retries, before the next;
-// a handler failure stops the remaining ones and applies the normal
-// failure policy, exactly like any other task (D7).
+// deliver runs matching handlers in order after the trigger releases its permits.
+// Check mode also simulates potential changes.
 func (t Task) deliver(ctx context.Context, h Host, check bool, sem capacity, publish func(TaskOutcome), out TaskOutcome) TaskOutcome {
 	// Publication commits the save and runtime updates before a dynamic
 	// notification or a subscriber can read them.
@@ -445,14 +376,8 @@ func (t Task) deliver(ctx context.Context, h Host, check bool, sem capacity, pub
 	return out
 }
 
-// runLoop drives one host through every item of a loop task, in order,
-// as one scheduling unit (D34). Each item gets its own condition
-// evaluation and attempt/retry cycle (D14-D15) through runAttempts,
-// unaffected by looping. An item left Failed and unhandled - and.errors
-// other than ignore - stops the loop, retaining every entry completed so
-// far; ignore continues to the next item. The returned aggregate rolls
-// every executed item's changed/failed/skipped verdict into one outcome,
-// so the caller's ordinary single-task host-drop logic applies unchanged.
+// runLoop runs the host's items as one scheduling unit and retains completed
+// results on early failure.
 func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, items []LoopItem, keyed bool, publish func(TaskOutcome)) TaskOutcome {
 	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module, Aggregate: true}
 	if len(items) == 0 {
@@ -530,12 +455,8 @@ func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, ite
 	return out
 }
 
-// aggregateVerdict rolls every executed item or child's verdict into the
-// single Response.Type a loop's or block's own aggregate outcome carries
-// (D15-D16): any failure, even one every item ignored, reports Failed so
-// the saved result and outcome.Failed's Disposition check see it;
-// outcome.Failed() itself still tells an ignored-only aggregate from one
-// that must drop its host.
+// aggregateVerdict preserves ignored failures in the result even when the host can
+// continue.
 func aggregateVerdict(changed, failed, allSkipped bool) exchange.Response {
 	switch {
 	case failed:
@@ -549,15 +470,8 @@ func aggregateVerdict(changed, failed, allSkipped bool) exchange.Response {
 	}
 }
 
-// runAttempts executes one item (or the task itself, when item is nil),
-// repeating preparation, query and dispatch for as many attempts as
-// and.retry allows (D14, D35): a fork is acquired fresh for each attempt
-// and released before any retry delay, so a host waiting out and.delay
-// never holds capacity another eligible host could use. Only a Failed
-// response - never a Go error, always one of the fatal classes D13
-// carves out - is eligible for another attempt. Exhausting every attempt
-// still Failed stamps t.OnFailure; nothing about an intermediate attempt
-// is ever reported to the caller.
+// runAttempts repeats preparation, query and action after a failed response.
+// Release capacity before sleeping. Go errors are terminal.
 func (t Task) runAttempts(ctx context.Context, h Host, check bool, sem capacity, item any) TaskOutcome {
 	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module}
 	for attempt := 1; ; attempt++ {
@@ -613,8 +527,7 @@ func (t Task) runAttempts(ctx context.Context, h Host, check bool, sem capacity,
 	}
 }
 
-// admit resolves and locks this attempt's target ahead of fork
-// acquisition (D35), or no-ops when t.Admit is nil.
+// admit locks the target before requesting a fork.
 func (t Task) admit(ctx context.Context, h *Host, item any) (func(), error) {
 	if t.Admit == nil {
 		return func() {}, nil

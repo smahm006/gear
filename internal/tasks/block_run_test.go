@@ -1,8 +1,3 @@
-// End-to-end tests for !block (D8-D9, D16) driven through Tasks.Run,
-// proving the YAML surface, scope inheritance and engine scheduling
-// described in block_test.go and engine's own block_test.go actually
-// compose correctly through the real load -> steps -> Run path.
-
 package tasks
 
 import (

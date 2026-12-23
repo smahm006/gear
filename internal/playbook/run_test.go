@@ -108,10 +108,6 @@ func TestRoleTagsSelectAcrossRoleFileAndPlayEntry(t *testing.T) {
 	}
 }
 
-// TestAndErrorsAbortPreventsLaterPlays proves D13's "prevent later plays":
-// an and.errors: abort failure in the first play's only task must stop the
-// playbook before the second play ever starts, rather than merely dropping
-// the failing host from the first play.
 func TestAndErrorsAbortPreventsLaterPlays(t *testing.T) {
 	base := t.TempDir()
 	marker := filepath.Join(base, "marker")

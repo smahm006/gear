@@ -5,12 +5,8 @@ import (
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
-// resolveSudo resolves one attempt's effective sudo user (D11): task,
-// then innermost to outermost enclosing block, then play, then host's
-// inventory gear_sudo, else cliSudo. host is the attempt's actual
-// execution target - the delegate named by with.delegate_to, when one
-// applies, rather than the originating host - so a delegated task falls
-// back to the delegate's own inventory setting instead of its origin's.
+// resolveSudo checks task, enclosing blocks, play, target inventory and CLI
+// settings in order.
 func resolveSudo(cliSudo string, playSudo modules.SudoSetting, with *modules.With, sc *scope, host *inventory.Host) string {
 	if with != nil {
 		if user, set := with.Sudo.Resolved(); set {
@@ -29,10 +25,7 @@ func resolveSudo(cliSudo string, playSudo modules.SudoSetting, with *modules.Wit
 	return cliSudo
 }
 
-// resolveInventorySudo reads host's gear_sudo var (D11): unset reports
-// set=false, boolean false (validated at inventory load time) disables
-// with an empty user, and anything else is the string username that load
-// validation already confirmed it to be.
+// resolveInventorySudo distinguishes an omitted host setting from explicit false.
 func resolveInventorySudo(host *inventory.Host) (user string, set bool) {
 	if host == nil {
 		return "", false

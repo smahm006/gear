@@ -18,9 +18,7 @@ import (
 // which env does not support.
 var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// Uname builds a command that prints the kernel name, kernel release and
-// machine architecture as one space-separated line, in that order - a
-// single read covers all three fields facts groups under one source (D21).
+// Uname reads the kernel name, release and architecture in one command.
 func Uname() (string, error) {
 	return build("uname -srm")
 }
@@ -35,9 +33,7 @@ func FQDN() (string, error) {
 	return build("hostname -f")
 }
 
-// OSRelease builds a command that prints /etc/os-release, the standard
-// machine-readable description of a Linux distribution - a single read
-// that facts parses as data for every os_* field (D21).
+// OSRelease reads /etc/os-release as data.
 func OSRelease() (string, error) {
 	return build("cat /etc/os-release")
 }

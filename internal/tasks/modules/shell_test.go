@@ -127,9 +127,6 @@ func TestShellFieldsPopulatesRcOutAndErr(t *testing.T) {
 }
 
 func TestShellFieldsPopulatedEvenWithoutSave(t *testing.T) {
-	// save is a task-level keyword (D1), not shell's own - shell always
-	// reports its own fields and leaves whether anything is bound under a
-	// name to the task envelope.
 	m := mustShell(t, "true")
 	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
 	if err != nil {
@@ -201,8 +198,6 @@ func TestShellCreateModifyRemoveAreUnsupported(t *testing.T) {
 }
 
 func TestShellUnmarshalYAMLRejectsSaveAsAModuleField(t *testing.T) {
-	// save moved to the task envelope (D1) - shell itself must not accept
-	// it as one of its own fields.
 	var shell Shell
 	err := yamlx.Unmarshal("", []byte("cmd: echo hi\nsave: foo\n"), &shell)
 	if err == nil {
@@ -211,8 +206,6 @@ func TestShellUnmarshalYAMLRejectsSaveAsAModuleField(t *testing.T) {
 }
 
 func TestShellUnmarshalYAMLRejectsReportAsAModuleField(t *testing.T) {
-	// report moved to the task envelope (D12) - shell itself must not
-	// accept it as one of its own fields.
 	var shell Shell
 	err := yamlx.Unmarshal("", []byte("cmd: echo hi\nreport:\n  changed: false\n"), &shell)
 	if err == nil {

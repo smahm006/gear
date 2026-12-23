@@ -2,10 +2,7 @@ package expression
 
 import "slices"
 
-// Set is an ordered, deduplicated collection of names. Every constructor and
-// operation returns a sorted Set so two evaluations of the same expression
-// against the same resolver always produce identical output - task and host
-// execution order must not depend on map iteration.
+// Set stores sorted, unique names for deterministic evaluation.
 type Set []string
 
 // NewSet builds a Set from items, sorting and removing duplicates.

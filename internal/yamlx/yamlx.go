@@ -50,12 +50,8 @@ func Unmarshal(path string, data []byte, v any) error {
 	return newError(path, data, extra.Line, extra.Column, "expected a single YAML document")
 }
 
-// Decode decodes node into v with unknown fields rejected. It is for use
-// inside a custom UnmarshalYAML implementation, where the library does not
-// otherwise carry strict mode down into nested nodes. A nested decode has
-// no access to the enclosing file's path or raw bytes, so the errors it
-// raises carry line and column alone; the outer Unmarshal fills in the path
-// and the source caret on the way back out.
+// Decode rejects unknown fields inside custom unmarshallers. The enclosing
+// Unmarshal supplies file context for errors.
 func Decode(node *Node, v any) error {
 	if err := node.Load(v, yaml.WithKnownFields()); err != nil {
 		return wrap("", nil, err)

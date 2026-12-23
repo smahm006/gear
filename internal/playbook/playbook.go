@@ -25,8 +25,7 @@ import (
 type Play struct {
 	sequence     tasks.Tasks
 	limitedHosts map[string]*inventory.Host // nil only when --limit is omitted.
-	// executionOrder is play.ExecutionOrder resolved against a CLI
-	// override and defaulted to task, computed once at Load time (D32-D33).
+	// executionOrder holds the CLI override, play setting or default task order.
 	executionOrder engine.Strategy
 	// variableFiles preserves the declaration order of loaded files.
 	variableFiles []inventory.VarsFile
@@ -37,20 +36,16 @@ type Play struct {
 	// Defaults is the weakest tier - a role run inside this play falls back
 	// to it only for keys the role's own defaults leave unset.
 	Defaults map[string]interface{} `yaml:"defaults"`
-	// VarsFiles is an ordered list of explicit, untemplated paths relative
-	// to the playbook, later files overriding earlier ones (D17).
+	// VarsFiles lists playbook-relative mappings in increasing precedence.
 	VarsFiles []string `yaml:"vars_files"`
-	// Sudo is the play tier of the CLI/inventory/play/task sudo
-	// precedence (D11).
+	// Sudo overrides inventory and CLI escalation for this play.
 	Sudo modules.SudoSetting `yaml:"sudo"`
 	// A node distinguishes an omitted order from explicit null or empty input.
 	ExecutionOrder yamlx.Node  `yaml:"execution_order"`
 	PreTasks       tasks.Tasks `yaml:"pre"`
 	PostTasks      tasks.Tasks `yaml:"post"`
-	// HandlersFiles is an ordered list of explicit paths, relative to the
-	// playbook, loaded before InlineHandlers (D4) - together they are
-	// this play's own handlers, visible to and.notify from pre, every
-	// role and post (D3).
+	// HandlersFiles lists playbook-relative task files loaded before inline
+	// handlers.
 	HandlersFiles  []string    `yaml:"handlers_files"`
 	InlineHandlers tasks.Tasks `yaml:"handlers"`
 	// handlers is HandlersFiles followed by InlineHandlers, validated and

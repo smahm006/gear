@@ -1,12 +1,7 @@
 package expression
 
-// Resolver supplies the domain-specific half of evaluation: turning a leaf
-// name into the set of things it denotes. limit resolves a name to hosts;
-// tags resolves a name to tasks. Resolve returns an error only when name is
-// not a recognized name at all - a typo. A recognized name that simply
-// matches nothing in the current context (a group outside the play, a tag
-// with no hits once combined with other filters) returns an empty Set with a
-// nil error, so an intersection against it is empty rather than a failure.
+// Resolver maps a name to hosts or tasks. Known names outside the current scope
+// return an empty set. Unknown names return an error.
 type Resolver interface {
 	Resolve(name string) (Set, error)
 	// All returns the resolver's universe, used as the left side of a

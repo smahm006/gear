@@ -42,8 +42,7 @@ func parseExtraVars(entries []string) (map[string]interface{}, error) {
 	return vars, nil
 }
 
-// VarsFileError wraps a problem loading or parsing one play vars_files
-// entry, naming the resolved path so the file context survives (D17).
+// VarsFileError identifies the play and variable file that failed to load.
 type VarsFileError struct {
 	Path string
 	Err  error
@@ -81,8 +80,7 @@ func loadVarsFiles(playbook_path string, files []string) ([]inventory.VarsFile, 
 	return vars, nil
 }
 
-// HandlersFileError wraps a problem loading one play handlers_files
-// entry, naming the resolved path (D4).
+// HandlersFileError identifies the play and handler file that failed to load.
 type HandlersFileError struct {
 	Path string
 	Err  error

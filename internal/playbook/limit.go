@@ -25,10 +25,8 @@ func (e *LimitValidationError) Error() string {
 
 func (e *LimitValidationError) Unwrap() error { return e.Err }
 
-// hostResolver resolves --limit names to hosts in inv, restricted to groups
-// that are actually part of play. A group or host that exists in inv but
-// falls outside play's groups is a known name that simply matches nothing
-// here - not an error. A name inv has never heard of is a typo.
+// hostResolver restricts inventory matches to the play. A known host outside it
+// matches nothing.
 type hostResolver struct {
 	inv  *inventory.Inventory
 	play *Play

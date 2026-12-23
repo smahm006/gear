@@ -1,10 +1,3 @@
-// items.go implements D15: with.items and with.key are resolved once per
-// host at task entry, against that host's current variables - including
-// values saved by earlier tasks - never against a single play-wide list,
-// since two hosts can see different previous results and therefore
-// different collections entirely. A fully literal source needs no host
-// at all and is validated the same way at load time, with vars nil.
-
 package tasks
 
 import (
@@ -29,8 +22,7 @@ func (e *UndefinedItemsVariableError) Error() string {
 	return fmt.Sprintf("items: variable %q is not defined", e.Name)
 }
 
-// InvalidItemsVariableError reports with.items naming a variable that
-// resolves to something other than a list or a mapping (D15).
+// InvalidItemsVariableError reports a loop variable that cannot be iterated.
 type InvalidItemsVariableError struct {
 	Name string
 }
@@ -39,8 +31,8 @@ func (e *InvalidItemsVariableError) Error() string {
 	return fmt.Sprintf("items: variable %q does not resolve to a list or a mapping", e.Name)
 }
 
-// RedundantKeySelectorError reports with.key set alongside a direct
-// dictionary source, which is already keyed by its own entries (D15).
+// RedundantKeySelectorError reports an explicit key for an already keyed
+// dictionary.
 type RedundantKeySelectorError struct{}
 
 func (e *RedundantKeySelectorError) Error() string {
@@ -57,8 +49,7 @@ func (e *MissingKeyFieldError) Error() string {
 	return fmt.Sprintf("key: item has no field %q", e.Key)
 }
 
-// NullKeyError reports a selected key whose value is explicitly null -
-// never a valid canonical key (D15).
+// NullKeyError reports a null loop key.
 type NullKeyError struct {
 	Key string
 }
@@ -67,8 +58,7 @@ func (e *NullKeyError) Error() string {
 	return fmt.Sprintf("key: %q is null", e.Key)
 }
 
-// CompositeKeyError reports a selected key whose value is a list or a
-// mapping - never a valid canonical key (D15).
+// CompositeKeyError reports a list or mapping used as a loop key.
 type CompositeKeyError struct {
 	Key string
 }
@@ -77,8 +67,7 @@ func (e *CompositeKeyError) Error() string {
 	return fmt.Sprintf("key: %q is not a scalar", e.Key)
 }
 
-// DuplicateItemKeyError reports two loop iterations resolving to the same
-// canonical key - never silently overwritten (D15).
+// DuplicateItemKeyError reports a collision after converting loop keys to strings.
 type DuplicateItemKeyError struct {
 	Key string
 }
@@ -87,9 +76,7 @@ func (e *DuplicateItemKeyError) Error() string {
 	return fmt.Sprintf("items: duplicate key %q", e.Key)
 }
 
-// loop reports whether t iterates with.items at all - an entirely
-// omitted with.items means an ordinary, non-looping task that runs once
-// (D15), distinct from an explicit, possibly empty, source.
+// loop distinguishes omitted items from an explicit empty loop.
 func (t *Task) loop() bool {
 	return t.items() != nil
 }
@@ -102,12 +89,7 @@ func (t *Task) key() string {
 	return t.With.Key
 }
 
-// resolveItems implements D15 for one host at task entry: t's source -
-// an inline list, an inline direct dictionary, or a variable (bare or
-// dotted) resolving to one of those shapes - snapshotted once against
-// vars. keyed reports whether the loop selected a key, automatically for
-// a dictionary or explicitly through with.key; it is still meaningful for
-// a zero-length result, which must still know which empty shape to save.
+// resolveItems snapshots the host's loop input at task entry.
 func (t *Task) resolveItems(vars map[string]any) (items []engine.LoopItem, keyed bool, err error) {
 	return resolveItems(t.items(), t.key(), vars)
 }
@@ -137,10 +119,7 @@ func resolveItems(spec *modules.ItemsSpec, key string, vars map[string]any) ([]e
 	}
 }
 
-// validateItemsLiteral checks a fully literal with.items source - one
-// decoded content, nothing left to resolve at run time - against every
-// D15 key rule at load time, before any host runs (missing, null,
-// composite and colliding canonical keys).
+// validateItemsLiteral rejects invalid literal keys before any host runs.
 func validateItemsLiteral(spec *modules.ItemsSpec, key string) error {
 	if spec == nil || spec.VarName != "" {
 		return nil
@@ -164,11 +143,7 @@ func lookupItemsSource(name string, vars map[string]any) (any, error) {
 	return value, nil
 }
 
-// resolveList builds one engine.LoopItem per element of list, in original
-// order, duplicates retained. An empty key leaves every item unkeyed -
-// the ordered-list shape (D15). key "item" selects the element's own
-// value as its canonical key; any other key expects every element to be
-// a dictionary carrying that field.
+// resolveList preserves list order and checks selected keys before iteration.
 func resolveList(list []interface{}, key string) ([]engine.LoopItem, bool, error) {
 	keyed := key != ""
 	items := make([]engine.LoopItem, len(list))
@@ -194,10 +169,7 @@ func resolveList(list []interface{}, key string) ([]engine.LoopItem, bool, error
 	return items, keyed, nil
 }
 
-// resolveDict builds one engine.LoopItem per entry of dict, in
-// lexicographical key order (D15): the binding is {key, value}, and the
-// canonical result key is always the entry's own key - with.key is
-// redundant here, since there is nothing left to select.
+// resolveDict orders dictionary entries lexicographically by key.
 func resolveDict(dict map[string]interface{}, key string) ([]engine.LoopItem, bool, error) {
 	if key != "" {
 		return nil, false, &RedundantKeySelectorError{}
@@ -231,8 +203,7 @@ func selectKey(raw any, key string) (string, error) {
 	return canonicalKey(value, key)
 }
 
-// canonicalKey turns a scalar value into gear's one consistent string
-// representation of it, rejecting null and composite values (D15).
+// canonicalKey converts scalar keys to strings for duplicate detection and lookup.
 func canonicalKey(value any, field string) (string, error) {
 	switch v := value.(type) {
 	case nil:

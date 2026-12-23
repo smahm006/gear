@@ -165,12 +165,8 @@ func (m *alwaysFailModule) Execute(ctx context.Context, conn connection.Connecti
 	return nil, m.failErr
 }
 
-// dispositionModule fails its write call for exactly one named host,
-// stamping the failure with a fixed exchange.Disposition - used to prove
-// the scheduler treats and.errors: ignore and and.errors: abort
-// differently from the plain "fail" case (D13). survivorDelay lets a test
-// give the failing host a head start on cancelling the context before any
-// surviving host would otherwise reach a later task.
+// dispositionModule fails one host. survivorDelay lets cancellation reach its peers
+// before they advance.
 type dispositionModule struct {
 	failHost      string
 	disposition   exchange.Disposition
@@ -390,11 +386,8 @@ func (m *failNTimesModule) Execute(ctx context.Context, conn connection.Connecti
 	return m.act(), nil
 }
 
-// partialChangeModule simulates a Create that partially applies real
-// remote state before failing: once applied, a fresh Query (as every
-// retry attempt runs) reports IsMatched instead of NeedsCreation, so the
-// engine's next attempt never calls Create again - proving retry reruns
-// Query rather than reusing the first attempt's verdict.
+// partialChangeModule creates the resource but reports failure, so a retry must
+// query again to see the change.
 type partialChangeModule struct {
 	mu      sync.Mutex
 	applied bool

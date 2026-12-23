@@ -1,23 +1,13 @@
-// block.go builds the one saved envelope a block task binds under its own
-// save name (D16): the rolled-up changed/failed/skipped verdict for every
-// executed direct child, alongside a "results" map keyed by each child's
-// own save name - only for a saved block, and only the children that
-// declared one themselves.
-
 package exchange
 
-// BlockChildEntry is one block's direct child contribution to its own
-// saved aggregate (D16): Save names the key this child's Result appears
-// under in the block's "results" map.
+// BlockChildEntry pairs a direct child's save name with its result.
 type BlockChildEntry struct {
 	Save   string
 	Result Result
 }
 
-// BuildBlockAggregate assembles one block's saved result. entries holds
-// only the children that declared their own save name; save reports
-// whether the block itself has one - an unsaved block never needs the
-// "results" map at all, however many of its children saved their own.
+// BuildBlockAggregate includes only named children in results. All executed
+// children contribute to status.
 func BuildBlockAggregate(save bool, entries []BlockChildEntry, changed, failed, skipped bool) Result {
 	result := Result{
 		"changed": changed,
@@ -35,8 +25,7 @@ func BuildBlockAggregate(save bool, entries []BlockChildEntry, changed, failed, 
 	return result
 }
 
-// EmptyBlockAggregate is a block's saved result when its own
-// with.condition evaluated false (D9) - no child ever ran.
+// EmptyBlockAggregate represents a block skipped by its condition.
 func EmptyBlockAggregate(save bool) Result {
 	result := Result{
 		"changed":     false,

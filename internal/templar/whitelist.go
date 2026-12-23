@@ -131,10 +131,7 @@ func notFunc(args ...any) (any, error) {
 	return !b, nil
 }
 
-// definedFunc reports whether path is present in vars: every dotted
-// segment resolves to a key in a nested mapping. A missing segment, or a
-// segment that would require indexing into a non-mapping value, is not
-// defined. Explicit null, false, zero and empty string are present (D27).
+// definedFunc checks path presence. An explicit null still counts as present.
 func definedFunc(vars map[string]interface{}) Func {
 	return func(args ...any) (any, error) {
 		if len(args) != 1 {
@@ -149,16 +146,11 @@ func definedFunc(vars map[string]interface{}) Func {
 	}
 }
 
-// controlKeyword matches a condition that opens with a block action gear
-// does not support. Those actions need a matching {{end}}, which a
-// single-action condition can never supply, so text/template's own error for
-// them ("unexpected EOF") never names the keyword the author actually wrote.
+// controlKeyword identifies unsupported blocks before the parser reports an
+// unhelpful unexpected EOF.
 var controlKeyword = regexp.MustCompile(`^\s*(if|range|with|define)\b`)
 
-// notDefined extracts the function name from text/template's own
-// `function "x" not defined` parse error - how it reports any identifier
-// absent from the funcs map passed to parse.Parse, which is exactly the
-// signal a disallowed function (call, printf, slice, ...) produces here.
+// notDefined extracts the unknown function name from a template parser error.
 var notDefined = regexp.MustCompile(`function "([^"]+)" not defined`)
 
 // constructName names the top-level node type of a parsed condition, for an

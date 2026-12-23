@@ -53,10 +53,7 @@ func validateTransport(path string, i *Inventory) error {
 	return nil
 }
 
-// validateGearSudo rejects a gear_sudo value other than a username string
-// or boolean false (D11) - true has no user to escalate to, and anything
-// else is simply not a sudo setting - caught here rather than left to
-// surface as a confusing type assertion failure once sudo resolution runs.
+// validateGearSudo accepts usernames and explicit false.
 func validateGearSudo(path string, i *Inventory) error {
 	for _, name := range slices.Sorted(maps.Keys(i.Hosts)) {
 		host := i.Hosts[name]

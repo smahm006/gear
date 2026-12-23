@@ -1,9 +1,3 @@
-// Facts gathers explicitly requested system information and publishes it
-// under the host's gear_facts dictionary. Query does the only work this
-// module ever does - a read, never a write - so the FSM verdict is always
-// IsMatched: there is no create, modify or remove verdict for discovery to
-// report (D21).
-
 package modules
 
 import (
@@ -19,9 +13,7 @@ import (
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
-// factsGroup is one discovery command and the fields it answers - reads
-// are shared by source, so a group runs at most once per Query regardless
-// of how many of its fields are requested (D21).
+// factsGroup groups fields by command so each source is read once.
 type factsGroup struct {
 	fields []string
 	read   func(ctx context.Context, conn connection.Connection) (map[string]interface{}, error)
@@ -34,16 +26,13 @@ var factsGroups = []factsGroup{
 	{fields: []string{"fqdn"}, read: readFQDN},
 }
 
-// Facts gathers the host facts named by Gather, refreshing exactly those
-// fields each time and leaving every other previously gathered field in
-// gear_facts untouched (D21). Gather is never empty after decoding: a bare
-// task or an omitted gather both resolve to every supported field.
+// Facts refreshes the requested fields of gear_facts. Omitting Gather selects all
+// fields.
 type Facts struct {
 	Gather []string
 }
 
-// UnknownFactError reports gather naming a field !facts does not support
-// (D21) - rejected at load time, never discovered at runtime.
+// UnknownFactError reports an unsupported field in gather.
 type UnknownFactError struct {
 	Name string
 }
@@ -74,7 +63,6 @@ func (f *Facts) UnmarshalYAML(value *yamlx.Node) error {
 	}
 	switch fields.Gather.Kind {
 	case 0:
-		// gather omitted entirely (D20) - gather everything.
 	case yamlx.ScalarNode:
 		if fields.Gather.Tag != "!!str" || fields.Gather.Value == "" {
 			return &InvalidGatherError{}
@@ -106,8 +94,7 @@ func (f *Facts) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// FactsReadError reports a discovery command that ran but exited nonzero -
-// a failed read (D21), not a Go error from the transport itself.
+// FactsReadError reports a nonzero discovery command exit.
 type FactsReadError struct {
 	Command string
 	Output  string
@@ -129,10 +116,7 @@ func (e *FactsParseError) Error() string {
 	return fmt.Sprintf("facts: unparsable %s output %q", e.Command, e.Output)
 }
 
-// Query is the only work Facts ever does: it runs exactly the discovery
-// commands whose fields were requested, keeps only the requested fields
-// from each one, and merges them over gear_facts' existing value so a
-// partial refresh never drops a field gathered by an earlier task (D21).
+// Query reads only the required sources. Discovery never requires a write.
 func (f *Facts) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
 	requested := make(map[string]bool, len(f.Gather))
 	for _, name := range f.Gather {
@@ -219,13 +203,7 @@ func readFQDN(ctx context.Context, conn connection.Connection) (map[string]inter
 	return map[string]interface{}{"fqdn": strings.TrimSpace(out)}, nil
 }
 
-// readOSRelease runs the command library's os-release read and parses its
-// KEY=VALUE text as data (D21), never as a config file to execute. ID
-// names the distribution (os_flavor); ID_LIKE, when present, names its
-// family, otherwise the flavor is its own family. VERSION_ID splits on its
-// first "." into os_release_major and os_release_minor - nil, not an
-// empty string, when a component is genuinely absent, so a Debian release
-// with no minor component is never mistaken for one parsed as "".
+// readOSRelease parses the release file without executing its contents.
 func readOSRelease(ctx context.Context, conn connection.Connection) (map[string]interface{}, error) {
 	command, err := cmd.OSRelease()
 	if err != nil {

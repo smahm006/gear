@@ -1,16 +1,3 @@
-// Debug inspects the current effective host variable map: a bare !debug
-// dumps all of it, vars selects one or more dotted paths out of it and
-// msg renders a templated message instead - whichever was asked for, the
-// module surfaces an immutable typed snapshot through its own TaskDebug
-// event (D22). Verbosity only gates rendering; validation and dispatch
-// here never depend on it, so a bad selector still fails the host even
-// when the output it would have produced is suppressed below -v.
-//
-// Rendered commands, saved results and this module's own dumps can all
-// expose credentials or other sensitive data (D28) - verbosity is a
-// display control, not a confidentiality boundary. Keep fixtures and
-// examples synthetic.
-
 package modules
 
 import (
@@ -24,9 +11,8 @@ import (
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
-// Debug carries vars - the dotted paths selected out of the host's
-// variable map, without their leading dot - and msg, a templated message
-// rendered instead of any selection. Omitting both selects the entire map.
+// Debug snapshots selected variables, all variables or a rendered message. Hidden
+// debug tasks still evaluate their inputs.
 type Debug struct {
 	Vars       []string
 	Msg        string
@@ -48,9 +34,7 @@ type EmptyDebugVarsError struct{}
 
 func (e *EmptyDebugVarsError) Error() string { return "debug: vars must not be an empty list" }
 
-// MutuallyExclusiveDebugArgsError reports vars and msg both supplied
-// (D22) - debug either selects paths out of the variable map or renders
-// its own message, never both at once.
+// MutuallyExclusiveDebugArgsError reports simultaneous vars and msg arguments.
 type MutuallyExclusiveDebugArgsError struct{}
 
 func (e *MutuallyExclusiveDebugArgsError) Error() string {
@@ -97,12 +81,10 @@ func (d *Debug) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// Passive reports that debug never touches a managed remote host (D2):
-// it only ever inspects the variables it is already handed.
+// Passive allows local inspection during check mode.
 func (d *Debug) Passive() bool { return true }
 
-// Query always answers Execute: debug has no state to compare, the same
-// reason shell's Query does (D20).
+// Query requests inspection on every run.
 func (d *Debug) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
 	return &exchange.TaskRequest{Type: exchange.Execute}, nil
 }
@@ -119,11 +101,7 @@ func (d *Debug) Remove(ctx context.Context, conn connection.Connection, req *exc
 	return nil, &UnsupportedVerdictError{Module: "debug", Method: "Remove"}
 }
 
-// Execute resolves whichever form was requested and reports it - always
-// Validated (D22), since debug never changes anything for check mode or
-// any other run to report. A selected path that is absent from vars
-// fails the host with templar's own UndefinedPathError, the same
-// diagnostic a template would give, rather than a silent omission.
+// Execute snapshots the requested data for the debug event.
 func (d *Debug) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	resp := exchange.NewTaskResponse()
 	resp.Type = exchange.Validated

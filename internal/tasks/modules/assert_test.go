@@ -226,7 +226,7 @@ func TestAssertExecutesInCheckModeWithoutDialing(t *testing.T) {
 		t.Fatalf("response type = %v, want Validated - check mode still enforces assert, it never dials", resp.Type)
 	}
 	if resp.CheckMode {
-		t.Fatal("CheckMode = true, want false - a passive module's response is never a preview (D38)")
+		t.Fatal("CheckMode = true, want false - a passive module's response is never a preview")
 	}
 }
 

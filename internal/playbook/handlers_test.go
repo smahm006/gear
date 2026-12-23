@@ -1,8 +1,3 @@
-// handlers_test.go proves D3-D5's load-time guarantees through the real
-// Playbook.Load/Run path: missing handlers_files fail before any host is
-// touched, an unused subscriber is valid, and two invocations of the same
-// role keep their own private handlers isolated from each other.
-
 package playbook
 
 import (

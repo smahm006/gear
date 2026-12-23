@@ -1,8 +1,3 @@
-// Fail rejects the originating host immediately with a diagnostic (D23).
-// A bare !fail needs nothing but the tag itself; with.condition - already
-// universal across every module - is the only guard it uses, so a
-// maintenance-mode style check reads the same as any other task's skip.
-
 package modules
 
 import (
@@ -16,8 +11,7 @@ import (
 
 const defaultFailMessage = "fail: explicit failure"
 
-// Fail carries an optional templated Msg rendered in place of the
-// default message (D23).
+// Fail reports a task failure with an optional templated message.
 type Fail struct {
 	Msg string
 }
@@ -36,13 +30,10 @@ func (f *Fail) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// Passive reports that fail never touches a managed remote host (D2): it
-// only ever reports a failure against the variables it is already
-// handed.
+// Passive allows local failure checks during check mode.
 func (f *Fail) Passive() bool { return true }
 
-// Query always answers Execute: fail has no state to compare, the same
-// reason shell's Query does (D20).
+// Query requests evaluation on every run.
 func (f *Fail) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
 	return &exchange.TaskRequest{Type: exchange.Execute}, nil
 }
@@ -59,10 +50,7 @@ func (f *Fail) Remove(ctx context.Context, conn connection.Connection, req *exch
 	return nil, &UnsupportedVerdictError{Module: "fail", Method: "Remove"}
 }
 
-// Execute always reports Failed with Disposition left at its zero value
-// (Drop) - the engine stamps and.errors' actual policy over it (D13), so
-// a bare !fail withdraws the host by default while and.errors: ignore or
-// abort still apply exactly as they would to any other failed task.
+// Execute reports failure and leaves the error policy to the engine.
 func (f *Fail) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	message := defaultFailMessage
 	if f.Msg != "" {

@@ -139,10 +139,6 @@ func TestRoleLoadUnionsSpecTagsAndRoleFileTags(t *testing.T) {
 	}
 }
 
-// TestScopedDefaultsRecursivelyMergesFallbackTiers proves (D17-D18) that
-// scopedDefaults merges play defaults, role defaults, role.yml vars and the
-// invocation's own vars recursively, in increasing precedence, preserving
-// sibling keys at every tier rather than replacing a nested dict wholesale.
 func TestScopedDefaultsRecursivelyMergesFallbackTiers(t *testing.T) {
 	base := t.TempDir()
 	writeRoleFile(t, base, "r", `name: r
@@ -176,9 +172,6 @@ vars: {server: {port: 9090}}
 	}
 }
 
-// TestScopedDefaultsDoesNotLeakBetweenInvocations proves two invocations of
-// the same role, with different invocation vars, do not alias each other's
-// merged defaults (D17: "role invocation isolation").
 func TestScopedDefaultsDoesNotLeakBetweenInvocations(t *testing.T) {
 	base := t.TempDir()
 	writeRoleFile(t, base, "r", `name: r

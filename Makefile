@@ -19,8 +19,7 @@ test-integration:
 test-system: build
 	GEAR_TEST_BINARY="$(abspath bin/$(BINARY))" go test -count=1 -tags=system ./tests/system/...
 
-# Recipe lines within one rule always run sequentially, in order, one shell
-# at a time - this stays L1, then L2, then L3 even under "make -j test-all".
+# Keep suites sequential even under make -j.
 test-all:
 	$(MAKE) test
 	$(MAKE) test-integration

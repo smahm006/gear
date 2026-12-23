@@ -1,8 +1,5 @@
-// Package connection drives a single host - over ssh, locally, or not at
-// all (absent) - through one interface. Every method takes a context so a
-// running command can be cancelled (D7); no method reads the real
-// environment or the developer's own ~/.ssh (D22) - everything it needs
-// arrives through a *cli.Config or a host's own variables.
+// Package connection runs commands over SSH or locally using caller-supplied
+// settings.
 package connection
 
 import (

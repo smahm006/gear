@@ -13,10 +13,6 @@ import (
 	"github.com/smahm006/gear/internal/tasks"
 )
 
-// TestSharedTargetExclusion runs the shared target's own task and both
-// sources' delegated tasks in one critical section. Delegating to separate
-// aliases is the control: it shows the section detects overlap, and that
-// one fork prevents it without any shared lock.
 func TestSharedTargetExclusion(t *testing.T) {
 	tests := []struct {
 		name, lock, forks string
@@ -57,9 +53,6 @@ func TestSharedTargetExclusion(t *testing.T) {
 	}
 }
 
-// TestDelegatedResultsBelongToSource proves a delegated failure, save and
-// total belong to the originating host, and that drop stays within its play
-// while abort ends the run.
 func TestDelegatedResultsBelongToSource(t *testing.T) {
 	forBothOrdersShared(t, func(t *testing.T, c coordination) {
 		got, err := c.try(t, "testdata/ownership.yml")

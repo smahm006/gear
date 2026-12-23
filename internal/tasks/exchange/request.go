@@ -3,11 +3,7 @@
 // the outcome for one host.
 package exchange
 
-// Request is the verdict a module answers in Query: the FSM state
-// (IsMatched, or one of three ways it can differ) or Execute, for modules
-// like shell that have no state to query and always ask the engine to run
-// them unconditionally. The engine dispatches on this value; a module
-// never decides to act itself.
+// Request tells the engine which action the query requires.
 type Request int32
 
 const (

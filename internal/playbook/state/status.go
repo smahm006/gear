@@ -21,11 +21,9 @@ type RunStatus struct {
 	// HostVariables holds the effective values at play entry and after saves.
 	HostVariables map[string]map[string]interface{}
 	sources       inventory.PlayVars
-	// PlaySudo is the current play's sudo: value, one tier of the
-	// CLI/inventory/play/task sudo precedence (D11).
+	// PlaySudo holds the play's escalation setting.
 	PlaySudo modules.SudoSetting
-	// PlayExecutionOrder is the current play's task|host selection, already
-	// resolved against the CLI override and defaulted (D32-D33).
+	// PlayExecutionOrder includes any explicit CLI override.
 	PlayExecutionOrder engine.Strategy
 	// Warnings collects duplicate-tier notices found while layering play
 	// vars and extra-vars onto each host's already-resolved variables.

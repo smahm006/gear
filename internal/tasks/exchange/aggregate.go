@@ -1,11 +1,3 @@
-// aggregate.go builds the one saved envelope a loop task binds under its
-// save name (D15-D16): the rolled-up changed/failed/skipped verdict
-// alongside every executed item's own result, keyed when the loop
-// selected one and ordered otherwise. A task with no save name never
-// needs the per-item payload at all, so a caller tracking only the
-// rolled-up verdict for a large loop can skip building it entirely
-// (bounded memory on large unsaved loops).
-
 package exchange
 
 // AggregateEntry is one loop iteration's contribution to a saved
@@ -33,10 +25,7 @@ func BuildAggregate(keyed bool, entries []AggregateEntry, changed, failed, skipp
 	return result
 }
 
-// EmptyAggregate is a loop's saved result when with.items resolved to an
-// explicit, empty collection (D15): no item ever ran, but the shape of
-// results - an ordered list or a mapping - still matches what the same
-// source would have produced with entries.
+// EmptyAggregate preserves the result shape of a skipped empty loop.
 func EmptyAggregate(keyed bool) Result {
 	result := Result{
 		"changed":     false,

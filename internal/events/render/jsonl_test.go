@@ -177,10 +177,6 @@ func TestJSONLInterleavedRoles(t *testing.T) {
 	}
 }
 
-// TestJSONLCheckStatusCarriesPotential proves D6: a check-mode shell
-// preview whose notification could not be ruled out carries that
-// uncertainty through to the log line, distinct from an ordinary
-// omitted-field preview.
 func TestJSONLCheckStatusCarriesPotential(t *testing.T) {
 	var buf bytes.Buffer
 	j := NewJSONL(&buf, "run-1", time.Unix(0, 0), 0)

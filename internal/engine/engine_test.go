@@ -107,10 +107,6 @@ func TestRunTask_CheckModeIsMatchedReportsValidated(t *testing.T) {
 	}
 }
 
-// TestRunTask_CheckModePreviewCarriesObservedFieldsUnchanged proves the engine's
-// drift prediction (D38): whatever Query already observed about the real
-// host is republished verbatim as the preview's Fields, with no extra call
-// and no alteration - the same snapshot, not a re-derived one.
 func TestRunTask_CheckModePreviewCarriesObservedFieldsUnchanged(t *testing.T) {
 	observed := map[string]interface{}{"mode": "0600", "owner": "root"}
 	m := &fakeModule{verdict: exchange.NeedsModification, changes: []string{"mode"}, observed: observed}
@@ -126,10 +122,6 @@ func TestRunTask_CheckModePreviewCarriesObservedFieldsUnchanged(t *testing.T) {
 	}
 }
 
-// TestRunTask_CheckModeExecutePreviewInventsNoCommandResult proves shell's
-// half of D38: a module with nothing to observe before running (Execute
-// verdict, no Observed data) gets no fabricated rc/out/err in its preview -
-// "would run" is all check mode can honestly say.
 func TestRunTask_CheckModeExecutePreviewInventsNoCommandResult(t *testing.T) {
 	m := &fakeModule{verdict: exchange.Execute}
 	conn := connection.NewAbsent()
@@ -150,11 +142,6 @@ func TestRunTask_CheckModeExecutePreviewInventsNoCommandResult(t *testing.T) {
 	}
 }
 
-// TestRunTask_PassiveModuleDispatchesEvenUnderCheckMode proves the other
-// half of D38/D2: a connection-free control module has no managed remote
-// state for check mode to protect, so the engine calls its write method in
-// full - the opposite of TestRunTask_CheckModeNeverCallsAWriteMethod,
-// which covers the connection-requiring case.
 func TestRunTask_PassiveModuleDispatchesEvenUnderCheckMode(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -189,10 +176,6 @@ func TestRunTask_PassiveModuleDispatchesEvenUnderCheckMode(t *testing.T) {
 	}
 }
 
-// TestRunTask_PassiveModuleMatchedNeedsNoWriteEitherMode proves a passive
-// module's IsMatched verdict still short-circuits to no write - passivity
-// only changes whether check mode itself suppresses a differing verdict,
-// never the ordinary matched case.
 func TestRunTask_PassiveModuleMatchedNeedsNoWriteEitherMode(t *testing.T) {
 	for _, checkMode := range []bool{false, true} {
 		m := &passiveFakeModule{fakeModule{verdict: exchange.IsMatched}}

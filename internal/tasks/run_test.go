@@ -58,9 +58,7 @@ func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state
 		hosts[name] = h
 		inv.Hosts[name] = h
 	}
-	// rs.Inventory holds every declared host, status.Hosts only this
-	// play's live subset - delegate_to (D10) must resolve against the
-	// former even when a test's play only selects some of them.
+	// Delegates may be outside the current play.
 	rs := state.NewRunState(&cli.Flags{Forks: 10}, &cli.Config{}, inv, sink)
 	t.Cleanup(rs.Stop)
 
@@ -158,9 +156,6 @@ func TestRunTaskItemsFromInlineList(t *testing.T) {
 func TestRunTaskItemsFromVariable(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
-	// with.items is resolved per host against that host's own current
-	// variables (D15), not a play-wide list, so a prior save is what
-	// exposes my_list to the task's items resolution.
 	rs.Save("localhost", map[string]interface{}{"my_list": []interface{}{"x", "y"}})
 
 	task := &Task{
@@ -349,11 +344,6 @@ func TestHostOrderCrossesRoleBoundary(t *testing.T) {
 	}
 }
 
-// TestPrepareRecursivelyMergesScopeDefaultsWithHostVars proves (D17-D18) a
-// task sees scope defaults recursively merged with its host's resolved
-// variables: a host value overrides only the colliding nested key, its
-// untouched siblings and the host's own unrelated top-level keys survive,
-// and the original maps are left untouched for the next host or task.
 func TestPrepareRecursivelyMergesScopeDefaultsWithHostVars(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "only")
@@ -419,11 +409,6 @@ func TestAllConnectionsFail(t *testing.T) {
 	}
 }
 
-// TestTaskOrderForksOneIsDeterministic is the ordering contract TICKET-016
-// states: --forks 1 --execution-order task has no concurrency at all, so the
-// rendered transcript of the same play against the same hosts must be
-// byte-identical across repeated runs, regardless of map iteration order
-// anywhere in the host or variable plumbing.
 func TestTaskOrderForksOneIsDeterministic(t *testing.T) {
 	var first string
 	for i := 0; i < 100; i++ {
@@ -469,9 +454,6 @@ func TestWrappedConnectFailure(t *testing.T) {
 	}
 }
 
-// TestShellRunsUnderBothStrategies runs the same shell task across two
-// hosts under task order and then host order, asserting both complete
-// with the command's real exit code either way.
 func TestShellRunsUnderBothStrategies(t *testing.T) {
 	for _, strategy := range []engine.Strategy{engine.TaskOrder, engine.HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {

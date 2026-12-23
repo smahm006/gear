@@ -11,12 +11,7 @@ import (
 	"github.com/smahm006/gear/internal/merge"
 )
 
-// VarTier names one tier of gear's variable precedence ladder:
-// extra-vars > runtime (!set/save) > play vars > play vars_files > host
-// vars > group vars > defaults, nearest group winning over its parents
-// within the group-vars tier. inventory only knows about group vars and
-// host vars; play vars, vars_files, runtime, extra-vars and a role's
-// defaults are supplied by callers that do know about plays and roles.
+// VarTier identifies a variable source for precedence and conflict reporting.
 type VarTier int
 
 const (
@@ -94,12 +89,8 @@ func (l *varLayers) apply(vars map[string]any, tier VarTier, location string) {
 	merge.Overlay(l.Values, vars)
 }
 
-// resolveInventoryVariables resolves each host's group-vars and host-vars
-// tiers in place, nearest group winning over its parents and the host's own
-// vars winning over every group. It returns a duplicate-tier warning for
-// every variable set in both a group and the host itself. Called once, right
-// after load, so a host's Variables are already fully resolved by the time
-// anything reaches for them.
+// resolveInventoryVariables applies parent groups before nearer groups and host
+// values last. It warns when a host overrides a group variable.
 func (i *Inventory) resolveInventoryVariables() []DuplicateVarWarning {
 	var warnings []DuplicateVarWarning
 	for _, name := range slices.Sorted(maps.Keys(i.Hosts)) {

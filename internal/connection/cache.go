@@ -1,7 +1,3 @@
-// The play coordinator selects a transport for each host before dispatch.
-// Workers dial on first use under the forks cap. A successful connection
-// stays open across plays until the run ends.
-
 package connection
 
 import (
@@ -12,10 +8,8 @@ import (
 	"github.com/smahm006/gear/internal/inventory"
 )
 
-// Cache owns the transports for a run. Delegation (D10) resolves a
-// target by inventory identity from inside a worker goroutine rather
-// than only from the coordinator, so For is safe for concurrent callers;
-// mu guards only the map itself and is never held across a dial (D35).
+// Cache shares transports across a run. Its mutex protects the map only, so
+// concurrent lookups never wait for a dial.
 type Cache struct {
 	mu      sync.Mutex
 	targets map[string]*Target
@@ -26,10 +20,8 @@ func NewCache(cfg *cli.Config) *Cache {
 	return &Cache{targets: make(map[string]*Target), config: cfg}
 }
 
-// Target serializes connection attempts for one host across tasks and
-// plays, and - under D35 - one host's ordinary work against any other
-// host's work delegated (D10) to it. admit is a distinct lock from mu:
-// it spans a whole query/act attempt, never just the dial.
+// Target serializes ordinary and delegated attempts on one inventory host. A
+// separate mutex protects connection setup.
 type Target struct {
 	mu        sync.Mutex
 	conn      Transport
@@ -69,12 +61,8 @@ func (t *Target) Connect(ctx context.Context, sudo string) (*TaskConnection, err
 	return NewTaskConnection(t.conn, sudo), nil
 }
 
-// Admit serializes this target's ordinary and delegated work together,
-// from query through action (D35, D10). It is cancellable, like
-// capacity.acquire, so a host queued behind another's attempt still
-// observes ctx instead of waiting it out. The returned release must run
-// once that attempt's query and action have finished - never while
-// retrying a delay or dispatching a handler.
+// Admit waits for exclusive access to the target. Call release after query and
+// action, before retry delays or handlers.
 func (t *Target) Admit(ctx context.Context) (func(), error) {
 	t.initGate.Do(func() { t.admit = make(chan struct{}, 1) })
 	select {

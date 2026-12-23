@@ -1,11 +1,5 @@
 //go:build integration
 
-// Coordination scenarios run two real sources against a shared third
-// target. Order is recorded on the targets by the tasks themselves. Where
-// a scenario depends on one host overtaking another, the first waits on the
-// target for the other's signal up to a fixed deadline, so the outcome
-// follows from the scheduling rules rather than from relative speed.
-
 package integration_test
 
 import (
@@ -28,10 +22,7 @@ func forBothOrdersShared(t *testing.T, scenario func(t *testing.T, c coordinatio
 	forBothOrders(t, func(t *testing.T, f fixture) { scenario(t, newCoordination(t, f)) })
 }
 
-// newCoordination lists the sources in group targets and the shared target
-// in group control. The aliases group holds further inventory names for
-// the shared container. Each has its own target lock (D35), which lets a
-// scenario watch the shared directory without blocking other writers.
+// newCoordination separates the play's sources from its shared delegation target.
 func newCoordination(t *testing.T, f fixture) coordination {
 	t.Helper()
 	dir := f.newDir(t, shared)

@@ -1,7 +1,3 @@
-// Tests for D1/D38's saved-result contract: the task-level save keyword,
-// skip_reason/check_mode metadata, stale-save replacement and the
-// unavailable-output diagnostic for a skipped producer's missing fields.
-
 package tasks
 
 import (
@@ -190,9 +186,6 @@ func TestSkippedShellOutputInCommand(t *testing.T) {
 	}
 }
 
-// TestShellSaveIsPerHostAndDoesNotLeak runs one shell task, templated
-// against a variable that differs per host, across two hosts at once and
-// checks save lands only in the host that produced it.
 func TestShellSaveIsPerHostAndDoesNotLeak(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "alpha", "beta")

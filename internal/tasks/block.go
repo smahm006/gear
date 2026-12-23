@@ -7,17 +7,14 @@ import (
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
-// ErrEmptyBlock reports a !block with no tasks at all (D8).
+// ErrEmptyBlock reports a block without tasks.
 var ErrEmptyBlock = errors.New("block has no tasks")
 
-// ErrBlockRetryNotAllowed reports and.retry or and.delay set directly on
-// a block (D9) - a block never retries as a unit; its children may retry
-// independently.
+// ErrBlockRetryNotAllowed reports retry settings on a block. Only its children can
+// retry.
 var ErrBlockRetryNotAllowed = errors.New("and.retry and and.delay are not allowed on a block")
 
-// DuplicateBlockSaveError reports two direct children of a saved block
-// sharing one save name (D16) - their results would collide under one
-// key in the block's own aggregate results.
+// DuplicateBlockSaveError reports conflicting child names in a saved block.
 type DuplicateBlockSaveError struct {
 	Save string
 }
@@ -26,17 +23,12 @@ func (e *DuplicateBlockSaveError) Error() string {
 	return fmt.Sprintf("duplicate save %q among this block's direct children", e.Save)
 }
 
-// Block is !block's own shape: a non-empty, recursively-parsed task list
-// (D8) that declares no defaults of its own - its children inherit
-// through the enclosing scope instead (D9).
+// Block contains a non-empty list of tasks, including nested blocks.
 type Block struct {
 	Tasks Tasks `yaml:"tasks"`
 }
 
-// UnmarshalYAML decodes block's tasks list the same way any other task
-// list loads - each entry recurses through Task.UnmarshalYAML, so a
-// nested !block decodes exactly like a top-level one - and rejects an
-// empty or omitted list (D8) before anything downstream has to.
+// UnmarshalYAML decodes the children using the ordinary task parser.
 func (b *Block) UnmarshalYAML(value *yamlx.Node) error {
 	var fields struct {
 		Tasks Tasks `yaml:"tasks"`
@@ -51,9 +43,7 @@ func (b *Block) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// validateBlockSaves checks D16's duplicate-save rule: it only matters
-// once t itself has a save name, since only then do its direct
-// children's results collide under one aggregate.
+// validateBlockSaves ensures each saved child has a unique key in the aggregate.
 func validateBlockSaves(t *Task) error {
 	if t.Save == "" {
 		return nil

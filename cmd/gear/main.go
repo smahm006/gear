@@ -1,6 +1,4 @@
-// Command gear runs a playbook against an inventory. It validates the inputs
-// before starting the run and drains the event bus before exiting. With
-// --syntax-check it stops after validation.
+// Command gear validates and runs playbooks against an inventory.
 package main
 
 import (
@@ -35,17 +33,13 @@ func main() {
 	}
 }
 
-// run is main's body with its arguments passed in rather than read back
-// out of os.Args, so the startup sequence stays as reachable from a test
-// as cli.Parse itself.
+// run returns the process exit status.
 func run(args []string) error {
 	flags, err := cli.Parse(args)
 	if err != nil {
 		return err
 	}
-	// "help" and "version" as bare words predate D8's no-subcommands
-	// decision. They are honoured so existing invocations keep working;
-	// everything else is a flag.
+	// Keep accepting bare help and version for older scripts.
 	switch {
 	case len(args) == 0, args[0] == "help", flags.Help:
 		return cli.ShowUsage()

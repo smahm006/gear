@@ -32,10 +32,7 @@ type target struct {
 	HostKey string `json:"host_key"`
 }
 
-// TestMain keeps Docker ownership in the parent. A panic in a test goroutine
-// terminates the test process without unwinding defers on the main goroutine,
-// so provisioning and cleanup live here, outside of go test's own control
-// flow, and survive a crashing child.
+// TestMain keeps Docker cleanup in the parent so it survives a child panic.
 func TestMain(m *testing.M) {
 	if _, child := os.LookupEnv("GEAR_TEST_TARGETS"); child {
 		os.Exit(m.Run())

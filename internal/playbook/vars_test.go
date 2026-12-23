@@ -106,8 +106,6 @@ func TestLoadVarsFilesNoneRequested(t *testing.T) {
 	}
 }
 
-// TestPlaybookLoadRejectsVarsFilesBeforeAnyPreTask proves a bad vars_files
-// entry fails during Load, before Run ever dispatches a pre-task (D17).
 func TestPlaybookLoadRejectsVarsFilesBeforeAnyPreTask(t *testing.T) {
 	dir := t.TempDir()
 	writePlaybookFile(t, dir, "site.yml", `- groups: [web]
@@ -126,8 +124,6 @@ func TestPlaybookLoadRejectsVarsFilesBeforeAnyPreTask(t *testing.T) {
 	}
 }
 
-// TestPlaybookLoadVarsFilesFromAnotherWorkingDirectory proves vars_files
-// resolve against the playbook's own directory, not the process cwd (D17).
 func TestPlaybookLoadVarsFilesFromAnotherWorkingDirectory(t *testing.T) {
 	dir := t.TempDir()
 	writePlaybookFile(t, dir, "site.yml", `- groups: [web]

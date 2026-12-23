@@ -7,9 +7,7 @@ import (
 	"strings"
 )
 
-// ConversionError reports an explicit int/float/bool/string conversion that
-// cannot accept its argument - wrong source type, malformed text, a value
-// that does not fit the destination, or a non-finite float (D26).
+// ConversionError reports an unsupported value or an out-of-range conversion.
 type ConversionError struct {
 	To     string
 	Value  any
@@ -20,9 +18,7 @@ func (e *ConversionError) Error() string {
 	return fmt.Sprintf("cannot convert %#v to %s: %s", e.Value, e.To, e.Reason)
 }
 
-// ArithmeticError reports an add/sub/mul/div/mod/min/max/ceil/floor/round
-// call whose operands are the wrong kind, whose result overflows int64, or
-// whose divisor is zero (D26).
+// ArithmeticError reports invalid operands, overflow or division by zero.
 type ArithmeticError struct {
 	Op     string
 	Reason string
@@ -51,10 +47,7 @@ func numericFuncs() map[string]any {
 	}
 }
 
-// intFunc converts v to int64 (D26): an integer passes through unchanged
-// (after an overflow check for a value outside int64's range); a float
-// truncates toward zero; a decimal string parses strictly. Anything else,
-// including bool, is rejected rather than implicitly coerced.
+// intFunc truncates finite floats toward zero and parses strings in base ten.
 func intFunc(args ...any) (any, error) {
 	v, err := oneArg("int", args)
 	if err != nil {
@@ -77,10 +70,7 @@ func intFunc(args ...any) (any, error) {
 	return nil, &ConversionError{To: "int", Value: v, Reason: fmt.Sprintf("unsupported or out-of-range value of type %T", v)}
 }
 
-// floatFunc converts v to float64 (D26): a float or integer converts
-// directly; a string parses strictly and must be finite - "NaN" and "Inf"
-// are valid strconv.ParseFloat input but are rejected here along with
-// overflowing literals, since gear never carries a non-finite value.
+// floatFunc converts numbers and numeric strings to finite floats.
 func floatFunc(args ...any) (any, error) {
 	v, err := oneArg("float", args)
 	if err != nil {
@@ -103,9 +93,7 @@ func floatFunc(args ...any) (any, error) {
 	return nil, &ConversionError{To: "float", Value: v, Reason: fmt.Sprintf("unsupported or out-of-range value of type %T", v)}
 }
 
-// boolFunc converts v to bool (D26): a bool passes through; a string must
-// be exactly "true" or "false". No numeric or other textual form (0, 1,
-// yes, True) is accepted, so a malformed boolean fails loudly.
+// boolFunc accepts booleans and the exact strings "true" and "false".
 func boolFunc(args ...any) (any, error) {
 	v, err := oneArg("bool", args)
 	if err != nil {
@@ -127,8 +115,7 @@ func boolFunc(args ...any) (any, error) {
 	return nil, &ConversionError{To: "bool", Value: v, Reason: fmt.Sprintf("unsupported or out-of-range value of type %T", v)}
 }
 
-// stringFunc converts v to its text form (D26): an integer, float or bool
-// renders through Go's own formatting; a string passes through unchanged.
+// stringFunc formats strings, booleans and finite numbers.
 func stringFunc(args ...any) (any, error) {
 	v, err := oneArg("string", args)
 	if err != nil {
@@ -156,10 +143,8 @@ func oneArg(name string, args []any) (any, error) {
 	return args[0], nil
 }
 
-// operand is a numeric argument classified by its Go type, not its value:
-// an int-kind value stays int even when equal to a whole float (D26's
-// "mixed numeric arithmetic promotes to float" is about types in play, not
-// magnitudes).
+// operand preserves the numeric type so even whole-valued floats promote
+// arithmetic.
 type operand struct {
 	i     int64
 	f     float64
@@ -214,9 +199,7 @@ func uintOperand(n uint64) (operand, bool) {
 	return operand{i: int64(n), isInt: true}, true
 }
 
-// numArg classifies args[i] for op, reporting a contextual error for a
-// non-numeric operand such as a string - the "implicit string arithmetic"
-// case D26 requires rejected.
+// numArg validates a numeric argument and identifies its position on error.
 func numArg(op string, args []any, i int) (operand, error) {
 	v := args[i]
 	n, ok := toOperand(v)
@@ -284,8 +267,7 @@ func divFunc(args ...any) (any, error) {
 	return r, nil
 }
 
-// modFunc is the integer-only remainder (D26): a float operand on either
-// side is rejected rather than truncated, since mod's contract is integers.
+// modFunc requires integer operands.
 func modFunc(args ...any) (any, error) {
 	const op = "mod"
 	if len(args) != 2 {
@@ -342,9 +324,7 @@ func minInt(a, b int64) (int64, error) { return min(a, b), nil }
 
 func maxInt(a, b int64) (int64, error) { return max(a, b), nil }
 
-// roundingFunc builds ceil, floor and round: an integer argument passes
-// through already whole; a float argument applies fn (math.Round ties away
-// from zero, matching D26) and the result must still fit int64.
+// roundingFunc preserves integer inputs to avoid losing precision through float64.
 func roundingFunc(name string, fn func(float64) float64) Func {
 	return func(args ...any) (any, error) {
 		v, err := oneArg(name, args)

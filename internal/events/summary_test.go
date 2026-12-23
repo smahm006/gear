@@ -22,9 +22,6 @@ func TestTallyArithmetic(t *testing.T) {
 	}
 }
 
-// TestTallyCountsIgnoredFailuresAsFailed proves and.errors: ignore (D13)
-// still counts toward the failed total - ignoring keeps a host in the
-// play, it does not make the failure disappear from the summary.
 func TestTallyCountsIgnoredFailuresAsFailed(t *testing.T) {
 	tally := NewTally()
 	tally.Handle(Envelope{Event: TaskFailed{Host: "h1", Ignored: true}})
@@ -47,10 +44,6 @@ func TestTallySummaryEvent(t *testing.T) {
 	}
 }
 
-// TestTallyCountsPotentialDistinctFromSkippedAndChanged proves D6: a
-// check-mode shell preview whose change could not be ruled out tallies
-// under its own bucket, never conflated with an ordinary skip (ok nothing
-// to notify) or a predicted change backed by query evidence.
 func TestTallyCountsPotentialDistinctFromSkippedAndChanged(t *testing.T) {
 	tally := NewTally()
 	tally.Record("h1", VerdictSkipped)
@@ -63,11 +56,6 @@ func TestTallyCountsPotentialDistinctFromSkippedAndChanged(t *testing.T) {
 	}
 }
 
-// TestTaskCheckStatusOutcomeDistinguishesPotentialFromSkipped proves
-// TaskCheckStatus.Outcome resolves a CheckWouldExecute preview to
-// VerdictPotential only when Potential is set - an ordinary shell preview
-// with nothing to notify still resolves to VerdictSkipped, exactly as
-// before D6.
 func TestTaskCheckStatusOutcomeDistinguishesPotentialFromSkipped(t *testing.T) {
 	ordinary := TaskCheckStatus{Verdict: CheckWouldExecute}
 	if got := ordinary.Outcome(); got != VerdictSkipped {

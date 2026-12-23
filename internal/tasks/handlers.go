@@ -11,10 +11,8 @@ import (
 	"github.com/smahm006/gear/internal/templar"
 )
 
-// UnmatchedDynamicNotifyError reports a templated and.notify that
-// rendered to a name with no visible subscriber on this host (D5) - a
-// literal name can never reach here, since load-time validation already
-// guarantees it matches something.
+// UnmatchedDynamicNotifyError reports a rendered notification with no visible
+// subscriber.
 type UnmatchedDynamicNotifyError struct {
 	Task string
 	Name string
@@ -24,15 +22,8 @@ func (e *UnmatchedDynamicNotifyError) Error() string {
 	return fmt.Sprintf("task %q: notify %q matches no visible subscriber", e.Task, e.Name)
 }
 
-// handlerDispatcher builds t's engine.Task.Handlers closure, or nil when
-// t declares no and.notify. The closure renders the notify name against
-// t's own aggregate-scope vars (D3, implementation defaults: "a templated
-// loop notification must be resolvable once at aggregate scope") rather
-// than whatever vars the triggering attempt itself used, so a looping or
-// block task's notify is resolved exactly once regardless of how many
-// items or children it has. It never fires for the originating host's
-// delegate target: subscribers resolve and connect through their own
-// with.delegate_to, independently (D10).
+// handlerDispatcher resolves subscribers on the originating host after the trigger
+// finishes.
 func (t *Task) handlerDispatcher(rs *state.RunState, targets map[string]*connection.Target) func(ctx context.Context, h *engine.Host, trigger engine.TaskOutcome) ([]engine.Task, error) {
 	raw := t.notify()
 	if raw == "" {

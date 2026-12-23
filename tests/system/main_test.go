@@ -33,10 +33,7 @@ type guestEnv struct {
 
 const guestEnvVar = "GEAR_SYSTEM_ENV"
 
-// TestMain keeps Vagrant and libvirt ownership in the parent, mirroring
-// tests/integration's Docker split: a panic in a child test terminates that
-// child OS process without ever reaching the parent's defers, so guest and
-// credential cleanup here survives a crashing test regardless.
+// TestMain keeps guest cleanup in the parent so it survives a child panic.
 func TestMain(m *testing.M) {
 	if _, child := os.LookupEnv(guestEnvVar); child {
 		os.Exit(m.Run())

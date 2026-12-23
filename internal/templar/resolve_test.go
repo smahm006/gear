@@ -77,11 +77,6 @@ func TestResolveQuotedVersusNativeTrueAndEight(t *testing.T) {
 }
 
 func TestResolveLeadingZeroIsGoOctalNotYAML(t *testing.T) {
-	// A typed numeric literal follows Go's own number syntax (D26), not
-	// YAML's: "0755" written directly in a typed expression is Go's legacy
-	// octal literal, 493 decimal. The equivalent YAML string "0755" used as
-	// a textual parameter (e.g. a shell command) is unaffected - Render never
-	// reinterprets it.
 	got, err := Resolve("{{ 0755 }}", map[string]interface{}{})
 	if err != nil {
 		t.Fatalf("Resolve: %v", err)
@@ -237,11 +232,6 @@ func TestResolveUnavailableSkippedFieldIsDistinctFromUndefined(t *testing.T) {
 	}
 }
 
-// TestResolveUnavailableDiagnosticIsConsistentAcrossSkipCauses proves
-// D38's "the same unavailable-output diagnostic for different skip
-// causes" - a condition skip, a check-mode preview and an empty-items
-// skip all report the identical UnavailableSkippedFieldError shape for a
-// missing module output.
 func TestResolveUnavailableDiagnosticIsConsistentAcrossSkipCauses(t *testing.T) {
 	for _, reason := range []string{"condition", "check_mode", "empty_items"} {
 		t.Run(reason, func(t *testing.T) {
@@ -257,15 +247,7 @@ func TestResolveUnavailableDiagnosticIsConsistentAcrossSkipCauses(t *testing.T) 
 	}
 }
 
-// TestResolveUnavailableDiagnosticIgnoresStaleSaveContents proves the
-// diagnostic reads only the current value under a save name - a stale
-// save replaced by a later skip (D17's "later assignment replaces
-// earlier") never leaves a prior real rc/out/err reachable, nor does its
-// absence change which error a missing field now reports.
 func TestResolveUnavailableDiagnosticIgnoresStaleSaveContents(t *testing.T) {
-	// The first run's real result would have carried rc/out/err; D18's
-	// whole-value replace means none of that survives once "cpu" is
-	// reassigned to a later skip under the same name.
 	vars := map[string]interface{}{
 		"cpu": map[string]interface{}{"skipped": true, "skip_reason": "check_mode", "check_mode": true, "changed": false, "failed": false},
 	}
@@ -276,11 +258,6 @@ func TestResolveUnavailableDiagnosticIgnoresStaleSaveContents(t *testing.T) {
 	}
 }
 
-// TestResolveTagFilteredAbsenceIsOrdinaryUndefined proves a save whose
-// producing task never ran at all - filtered out by tags, so it was never
-// even skipped - is a plain UndefinedPathError for the save name itself,
-// never the skipped-field diagnostic D38 reserves for a task that did run
-// (or was itself skipped) and left a known result shape behind.
 func TestResolveTagFilteredAbsenceIsOrdinaryUndefined(t *testing.T) {
 	vars := map[string]interface{}{}
 	_, err := Resolve("{{ .cpu.out }}", vars)

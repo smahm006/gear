@@ -98,9 +98,6 @@ func TestExamplePlaybookRunsToCompletion(t *testing.T) {
 		t.Errorf("ladder_output.out = %q, want it to contain %q", ladder_out, want)
 	}
 
-	// greeting_output is a loop's saved aggregate (D15): with.items named
-	// a variable and no key was selected, so results is an ordered list,
-	// one entry per greeting, each carrying its own item's shell output.
 	greeting, _ := rs.Status.HostVariables["localhost"]["greeting_output"].(map[string]any)
 	results, _ := greeting["results"].([]interface{})
 	if len(results) != 2 {

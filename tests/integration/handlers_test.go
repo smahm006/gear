@@ -7,10 +7,6 @@ import (
 	"testing"
 )
 
-// TestImmediateHandlersAndRoleIsolation records, on each source, that every
-// subscriber finishes before the next task, that each role invocation
-// reaches only its own private handler and that unchanged tasks notify
-// nobody. A delegated handler still delivers for the originating source.
 func TestImmediateHandlersAndRoleIsolation(t *testing.T) {
 	forBothOrdersShared(t, func(t *testing.T, c coordination) {
 		c.run(t, "testdata/handlers.yml")

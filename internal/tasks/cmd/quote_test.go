@@ -36,13 +36,6 @@ func TestQuote(t *testing.T) {
 	}
 }
 
-// TestQuoteRoundTrips feeds a hostile corpus through quote and confirms the
-// result always parses back to the exact original string under POSIX sh
-// quote-removal rules: a quoted span ends only at an unescaped closing
-// quote, and the escape sequence below, found inside it, is quote-removed
-// to a literal single quote:
-//
-//	'\''
 func TestQuoteRoundTrips(t *testing.T) {
 	hostile := []string{
 		"",

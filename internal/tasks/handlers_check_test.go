@@ -1,10 +1,3 @@
-// handlers_check_test.go exercises D6's preview delivery end to end
-// through Tasks.Run under --check: which notifications simulate delivery
-// at all, and whether that delivery is "definite" (query evidence proves
-// the change, D38) or merely "potential" (a shell preview that cannot
-// prove one). handlers_run_test.go covers ordinary, non-preview delivery;
-// check_mode_test.go covers check mode without notify.
-
 package tasks
 
 import (
@@ -19,10 +12,7 @@ import (
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
-// previewModule mimics a module's query/act shape for a preview test: a
-// real query verdict backs its predicted change, but Create/Modify/Remove
-// must never be reached under --check (D38) - each panics, so a test
-// proves no mutating dispatch just by completing.
+// previewModule predicts changes without touching the filesystem.
 type previewModule struct {
 	verdict exchange.Request
 }
@@ -43,10 +33,6 @@ func (m *previewModule) Execute(ctx context.Context, conn connection.Connection,
 	panic("mutating dispatch under --check")
 }
 
-// TestNotifyDefiniteDeliveryForPredictedChange proves D6: a query
-// preview's predicted change is definite - backed by real query evidence -
-// so its handler simulates delivery in full under --check, in the normal
-// scope, order and dedup rules, without ever reaching a mutating method.
 func TestNotifyDefiniteDeliveryForPredictedChange(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -68,9 +54,6 @@ func TestNotifyDefiniteDeliveryForPredictedChange(t *testing.T) {
 	}
 }
 
-// TestNotifySkipsOnMatchedTaskUnderCheck proves D6: "Matched and
-// condition-skipped tasks produce no notification" - a query preview that
-// already matches never simulates delivery.
 func TestNotifySkipsOnMatchedTaskUnderCheck(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -92,11 +75,6 @@ func TestNotifySkipsOnMatchedTaskUnderCheck(t *testing.T) {
 	}
 }
 
-// TestNotifyPotentialForOmittedShellReportUnderCheck proves D6: a shell
-// preview cannot prove a change, so an omitted report.changed - D12's own
-// "a successful execution counts as changed" default, itself contingent
-// on a command that never ran - leaves the notification potential rather
-// than silent.
 func TestNotifyPotentialForOmittedShellReportUnderCheck(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -118,10 +96,6 @@ func TestNotifyPotentialForOmittedShellReportUnderCheck(t *testing.T) {
 	}
 }
 
-// TestNotifySuppressedByKnownFalseReportUnderCheck proves D6: "unless a
-// known false change report rules it out" - a literal report.changed:
-// false is resolvable without executing anything, so it rules the
-// notification out entirely, even under --check.
 func TestNotifySuppressedByKnownFalseReportUnderCheck(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -144,11 +118,6 @@ func TestNotifySuppressedByKnownFalseReportUnderCheck(t *testing.T) {
 	}
 }
 
-// TestNotifyUnresolvableShellReportUnderCheckStaysPotential proves a
-// report.changed expression referencing an execution-time field (.rc) can
-// never be resolved without running the command, so it leaves the
-// notification potential, same as an omitted report.changed - it is not
-// treated as a known false.
 func TestNotifyUnresolvableShellReportUnderCheckStaysPotential(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -171,9 +140,6 @@ func TestNotifyUnresolvableShellReportUnderCheckStaysPotential(t *testing.T) {
 	}
 }
 
-// TestNotifySkipsOnFalseConditionUnderCheck proves D6's first sentence
-// again specifically under --check: a condition-skipped task is never
-// even a candidate for potential delivery.
 func TestNotifySkipsOnFalseConditionUnderCheck(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -196,10 +162,6 @@ func TestNotifySkipsOnFalseConditionUnderCheck(t *testing.T) {
 	}
 }
 
-// TestNotifyPotentialNeverRetriesOrFabricatesShellOutput proves D6's "no
-// skipped shell retry, fabricated result or mutating dispatch": a shell
-// preview with and.retry configured still previews exactly once, with no
-// rc/out/err ever appearing in its saved result.
 func TestNotifyPotentialNeverRetriesOrFabricatesShellOutput(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -234,11 +196,6 @@ func TestNotifyPotentialNeverRetriesOrFabricatesShellOutput(t *testing.T) {
 	}
 }
 
-// TestNotifyPotentialPropagatesThroughBlockAggregate proves D38's "Blocks,
-// loops and handlers Apply these rules recursively, simulating
-// notification delivery under D6": a block whose only child is an
-// unresolved shell preview still carries that uncertainty up to its own
-// aggregate trigger.
 func TestNotifyPotentialPropagatesThroughBlockAggregate(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -263,9 +220,6 @@ func TestNotifyPotentialPropagatesThroughBlockAggregate(t *testing.T) {
 	}
 }
 
-// TestNotifyPotentialPropagatesThroughLoopAggregate proves the loop
-// analogue of the block test above: any iteration's unresolved shell
-// preview carries potential up to the loop's own aggregate trigger.
 func TestNotifyPotentialPropagatesThroughLoopAggregate(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -289,10 +243,6 @@ func TestNotifyPotentialPropagatesThroughLoopAggregate(t *testing.T) {
 	}
 }
 
-// TestNotifyPotentialDispatchDoesNotDuplicateLeafCounts proves the
-// summary side of D6: a block's single potential child is counted once,
-// as VerdictPotential, never twice for both the leaf and its (unpublished)
-// aggregate.
 func TestNotifyPotentialDispatchDoesNotDuplicateLeafCounts(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")

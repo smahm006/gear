@@ -23,10 +23,6 @@ func writeInventory(t *testing.T, e guestEnv) string {
 	return path
 }
 
-// TestCLISmoke drives the compiled gear binary against the Vagrant guest
-// end to end: a convergent first run that creates the marker, an unchanged
-// repeat proving idempotency, and independent verification of the marker's
-// presence through vagrant ssh rather than Gear's own report of success.
 func TestCLISmoke(t *testing.T) {
 	e := loadGuestEnv(t)
 	inventory_path := writeInventory(t, e)

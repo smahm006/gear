@@ -1,8 +1,4 @@
-// Package events carries a one-directional, typed stream from the engine,
-// modules and connections to whatever renders a run - a plain-text writer
-// today, a JSON-lines sink alongside it, a TUI later (D19). Nothing reads
-// the bus back; the only reverse path is the context.Context already
-// threaded for cancellation.
+// Package events carries typed run events to terminal and log renderers.
 package events
 
 // Event is implemented by every event kind published on the Bus. The
@@ -22,10 +18,7 @@ const (
 	VerdictChanged
 	VerdictFailed
 	VerdictSkipped
-	// VerdictPotential reports a check-mode shell preview whose predicted
-	// change could not be ruled out (D6) - distinct from VerdictSkipped,
-	// an ordinary preview or condition skip with nothing to notify, and
-	// from VerdictChanged, a preview with query evidence of its own.
+	// VerdictPotential marks a shell preview that might trigger a handler.
 	VerdictPotential
 )
 
@@ -104,9 +97,7 @@ type RoleStart struct {
 
 func (RoleStart) event() {}
 
-// TaskBanner is a task's "name", printed once before it fans out to hosts.
-// name is never templated (D29) precisely because this event is
-// play-scoped and cannot carry a per-host value.
+// TaskBanner names a task before dispatch. The name is shared across hosts.
 type TaskBanner struct {
 	Debug bool
 	Role  string
@@ -115,8 +106,7 @@ type TaskBanner struct {
 
 func (TaskBanner) event() {}
 
-// Summary closes the run: per-host counts of ok, changed, failed and
-// skipped - the evidence for the idempotency criterion.
+// Summary reports final outcome counts by host.
 type Summary struct {
 	Counts map[string]HostCounts
 }
@@ -134,10 +124,7 @@ type TaskCheckStatus struct {
 	Task            string
 	Verdict         CheckVerdict
 	PredictedChange *bool
-	// Potential reports D6's "mark its possible notification as potential"
-	// for a CheckWouldExecute preview (a shell task) whose report.changed
-	// could not be confirmed false without running it. Meaningless for
-	// every other Verdict, which already has query evidence of its own.
+	// Potential indicates that an unexecuted command might notify a handler.
 	Potential bool
 	Message   string
 	Changes   []string
@@ -180,11 +167,8 @@ type TaskStatus struct {
 
 func (TaskStatus) event() {}
 
-// TaskFailed reports a task failure on one host. Rendered in full at every
-// verbosity level - a failure is never the thing to hide behind -v.
-// Ignored reports and.errors: ignore (D13): the host still carries this
-// failure in events, saves and totals, but it was not dropped from the
-// play.
+// TaskFailed reports a host failure at every verbosity. Ignored failures still
+// count toward totals.
 type TaskFailed struct {
 	// Diagnostic marks a failure outside a leaf attempt, such as routing
 	// an already counted trigger.
@@ -202,9 +186,7 @@ type TaskFailed struct {
 
 func (TaskFailed) event() {}
 
-// TaskEcho reports !echo's rendered message for one host. Rendered at
-// every verbosity level (D22): an operator message is something the task
-// asked to say, never ordinary status to hide behind -v.
+// TaskEcho carries an operator message at every verbosity.
 type TaskEcho struct {
 	Verdict   Verdict
 	Iteration int
@@ -216,13 +198,8 @@ type TaskEcho struct {
 
 func (TaskEcho) event() {}
 
-// TaskDebug reports !debug's typed snapshot for one host: either the
-// rendered msg, the selected dotted paths keyed by the path the task
-// asked for, or - a bare !debug - the host's entire effective variable
-// map. Vars is an immutable copy taken when the module ran, so a later
-// task mutating the host's variables never changes what this event
-// reports (D22). Hidden below -v, banner included: a debug dump is a
-// deliberate drill-down, not ordinary status.
+// TaskDebug captures a message, selected paths or the full variable map at task
+// time. Renderers hide it below -v.
 type TaskDebug struct {
 	Verdict   Verdict
 	Iteration int

@@ -1,8 +1,3 @@
-// Shell commands have no state to compare. Query renders the command for
-// preview, and Execute runs it and reports its exit code as the default
-// verdict - a universal report override (D12) can reclassify that verdict,
-// but shell itself no longer decides whether a result counts as a failure.
-
 package modules
 
 import (
@@ -15,15 +10,12 @@ import (
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
-// Shell runs a command unconditionally - it has no state to query, so
-// Query always answers Execute. save is a task-level keyword (D1), not
-// shell's own.
+// Shell renders a command for preview and runs it only on dispatch.
 type Shell struct {
 	Cmd string `yaml:"cmd"`
 }
 
-// NewShell builds a Shell module, rejecting an empty command up front
-// (D20) rather than letting it reach Execute.
+// NewShell rejects empty commands.
 func NewShell(cmd string) (*Shell, error) {
 	if cmd == "" {
 		return nil, &MissingCmdError{}
@@ -68,10 +60,7 @@ func (s *Shell) Remove(ctx context.Context, conn connection.Connection, req *exc
 	return nil, &UnsupportedVerdictError{Module: "shell", Method: "Remove"}
 }
 
-// Execute runs cmd and reports the shell default (D12): a nonzero exit
-// fails, and any command that ran at all otherwise counts as changed. rc,
-// out and err are always published so a report expression or a saved
-// result can inspect them regardless of which verdict wins.
+// Execute reports nonzero exits as failures and successful commands as changes.
 func (s *Shell) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	cmd, err := templar.Render(s.Cmd, vars)
 	if err != nil {

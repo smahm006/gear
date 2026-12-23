@@ -13,8 +13,6 @@ import (
 	"github.com/smahm006/gear/internal/events"
 )
 
-// TestRuntimeValuesCrossPlays proves facts, assignments and saves stay with
-// their source across a play that runs only on another host.
 func TestRuntimeValuesCrossPlays(t *testing.T) {
 	forBothOrdersShared(t, func(t *testing.T, c coordination) {
 		got := c.run(t, "testdata/persist.yml")
@@ -41,9 +39,6 @@ func TestRetryReleasesForkAndTarget(t *testing.T) {
 	})
 }
 
-// TestCancellation cancels once both sources are inside the second task,
-// first while their commands run and then while they sleep between
-// attempts. Run must return well before either would have ended.
 func TestCancellation(t *testing.T) {
 	for _, book := range []string{"testdata/cancel_running.yml", "testdata/cancel_waiting.yml"} {
 		t.Run(book, func(t *testing.T) {

@@ -1,13 +1,9 @@
 #!/bin/sh
-# Generates this container's own host keys and installs the test client's
-# public key on first start. The image carries no key material of its own,
-# so every container derived from it gets a distinct identity.
+# Generate a distinct host identity for each container at startup.
 set -eu
 
 mkdir -p /run/sshd
-# Only ed25519: the test suite pins one host key per container, and letting
-# sshd also offer ecdsa/rsa would let negotiation pick an algorithm the
-# pinned known_hosts entry was never told about.
+# Offer only the key type pinned by the suite.
 ssh-keygen -t ed25519 -N "" -f /etc/ssh/ssh_host_ed25519_key
 
 install -d -m 700 -o gear -g gear /home/gear/.ssh

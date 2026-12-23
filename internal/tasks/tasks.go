@@ -15,10 +15,7 @@ import (
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
-// ErrMissingModuleTag reports a task value with no module tag at all - a
-// plain mapping or scalar never names which module to run (D20). Distinct
-// from decodeModule's "unknown module" error, which does have a tag, just
-// not one gear recognises.
+// ErrMissingModuleTag reports a task without an explicit module tag.
 var ErrMissingModuleTag = errors.New("task has no module tag, e.g. !shell")
 
 // hasModuleTag reports whether tag names an explicit module, as opposed to
@@ -28,13 +25,7 @@ func hasModuleTag(tag string) bool {
 	return tag != "" && !strings.HasPrefix(tag, "!!")
 }
 
-// normalizeTaskNode accepts a task's raw node in the two shapes D20
-// requires: an ordinary mapping, or a genuinely bare tagged scalar such as
-// "!facts" or "!facts {}" with nothing else on the line. Both forms must
-// carry an explicit module tag; everything else - an untagged mapping, an
-// arbitrary scalar, a sequence - is rejected here, before splitTaskNode
-// ever runs, so the resulting diagnostic names the actual problem instead
-// of an incidental strict-decode failure further down.
+// normalizeTaskNode treats a bare module tag as an empty mapping.
 func normalizeTaskNode(value *yamlx.Node) (*yamlx.Node, error) {
 	switch value.Kind {
 	case yamlx.MappingNode:
@@ -60,21 +51,15 @@ type Task struct {
 	line, column int
 	Name         string `yaml:"name"`
 	Module       engine.Module
-	// Block is !block's own nested task list (D8) - nil for an ordinary
-	// task. A block has neither a Module nor a remote command of its
-	// own, so the two fields are mutually exclusive.
+	// Block holds nested tasks for a structural block.
 	Block *Block
 	With  *modules.With `yaml:"with"`
 	And   *modules.And  `yaml:"and"`
-	// Save is D1's task-level save keyword - the host variable name this
-	// task's result is bound under once it finalises. A module never owns
-	// this itself.
+	// Save names the host variable that receives the final result.
 	Save string `yaml:"save"`
-	// Report is report.changed/report.failed (D12), universal across every
-	// module rather than owned by shell alone.
+	// Report overrides the module's default outcome.
 	Report *Report `yaml:"report"`
-	// condition is with.condition, parsed and whitelist-validated once at
-	// load time (D12) rather than reparsed for every host on every run.
+	// condition is compiled once at load time.
 	condition *templar.Condition
 }
 
@@ -170,12 +155,8 @@ func (t *Task) notify() string {
 
 type Tasks []*Task
 
-// Load reads path as a task list and validates it against gear's
-// handler rules (D3-D5): handlers is true for a handlers list - a role's
-// handlers/ file, or the play's own handlers_files - false for
-// everything else (pre, post, a role's own tasks/ files). roleHandlers
-// and playHandlers name the handler lists visible to this list's own
-// and.notify; both are ignored when handlers is true.
+// Load reads a task list and validates subscriptions and notifications in its
+// scope.
 func (t *Tasks) Load(path string, handlers bool, roleHandlers, playHandlers Tasks) error {
 	yaml_data, err := os.ReadFile(path)
 	if err != nil {
@@ -190,31 +171,18 @@ func (t *Tasks) Load(path string, handlers bool, roleHandlers, playHandlers Task
 	return nil
 }
 
-// A scope belongs to one role invocation, one pre/post section, or one
-// block nested inside either. Hosts can advance through scopes
-// independently. A block scope's parent is the scope lexically enclosing
-// it - the role (or outer block) it is nested in - so tags, sudo and
-// delegate_to inherit through arbitrarily deep nesting while role and
-// defaults, which a block never declares itself, resolve from the
-// nearest ancestor that does (D9, D11).
+// A scope holds the settings inherited by a role invocation, play section or nested
+// block.
 type scope struct {
 	parent   *scope
 	role     string
 	defaults map[string]any
 	tags     []string
-	// sudo and delegateTo are this scope's own explicit with.sudo /
-	// with.delegate_to, set only for a block scope - a role or pre/post
-	// section never carries either itself (D11 ranks the play tier
-	// separately, outside any scope).
+	// Blocks can override inherited escalation and delegation.
 	sudo       modules.SudoSetting
 	delegateTo string
 
-	// roleHandlers and playHandlers are the handler lists visible to
-	// and.notify from this section (D3): set only on a root scope - a
-	// role invocation's own private handlers, nil for pre/post, and the
-	// whole play's handlers, set on every root. A block's own scope
-	// never sets either itself; subscribers always resolves through
-	// root().
+	// Only tasks in a role invocation see its private handlers.
 	roleHandlers Tasks
 	playHandlers Tasks
 }
@@ -237,10 +205,7 @@ func (s *scope) effectiveDefaults() map[string]any {
 	return s.root().defaults
 }
 
-// effectiveSudo walks from s outward, innermost block first, reporting
-// the nearest explicit with.sudo (D11). set is false when no scope in
-// the chain declared one, so the caller falls through to the next
-// precedence tier.
+// effectiveSudo returns the nearest explicit block setting.
 func (s *scope) effectiveSudo() (user string, set bool) {
 	for cur := s; cur != nil; cur = cur.parent {
 		if user, set := cur.sudo.Resolved(); set {
@@ -250,8 +215,7 @@ func (s *scope) effectiveSudo() (user string, set bool) {
 	return "", false
 }
 
-// effectiveDelegate walks from s outward, innermost block first,
-// reporting the nearest explicit with.delegate_to (D9, D10).
+// effectiveDelegate returns the nearest explicit delegation target.
 func (s *scope) effectiveDelegate() (name string, set bool) {
 	for cur := s; cur != nil; cur = cur.parent {
 		if cur.delegateTo != "" {
@@ -261,9 +225,8 @@ func (s *scope) effectiveDelegate() (name string, set bool) {
 	return "", false
 }
 
-// subscribers returns every handler visible to s matching name, role
-// handlers first then play handlers, each in declaration order (D3,
-// implementation defaults) - nil for a task with no scope at all.
+// subscribers returns matching role handlers before play handlers, preserving
+// declaration order in each list.
 func (s *scope) subscribers(name string) Tasks {
 	if s == nil {
 		return nil
@@ -284,21 +247,14 @@ func subscribers(roleHandlers, playHandlers Tasks, name string) Tasks {
 	return out
 }
 
-// Scoped binds a task list to its defaults, role-level tags and visible
-// handlers without mutating the parsed tasks, recursing into any nested
-// block so its own children inherit through a child scope instead (D9).
-// roleHandlers is this invocation's own private handlers (D3) - nil for
-// pre/post, since a section outside any role has none of its own.
-// playHandlers is the whole play's handlers, visible everywhere.
+// Scoped binds defaults, tags and handlers without modifying the original task
+// list.
 func (ts Tasks) Scoped(role string, defaults map[string]any, tags []string, roleHandlers, playHandlers Tasks) Tasks {
 	section := &scope{role: role, defaults: defaults, tags: tags, roleHandlers: roleHandlers, playHandlers: playHandlers}
 	return ts.scopedTo(section)
 }
 
-// scopedTo assigns section to every task in ts, recursing into a block's
-// own children under a fresh child scope that carries only what that
-// block itself declares - its own tags, sudo and delegate_to - with
-// section as its parent (D9).
+// scopedTo propagates the section through nested blocks.
 func (ts Tasks) scopedTo(section *scope) Tasks {
 	out := make(Tasks, len(ts))
 	for i, t := range ts {

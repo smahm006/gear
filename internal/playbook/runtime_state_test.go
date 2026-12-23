@@ -1,8 +1,3 @@
-// TICKET-007: a host's runtime saves must survive from one play to the
-// next within a run, including a play where that host does not appear,
-// while CLI extra-vars stay strongest at every play's rebuild and a fresh
-// run starts with nothing carried over.
-
 package playbook
 
 import (
@@ -53,12 +48,6 @@ func buildThreeHostRunState(t *testing.T, playbook_path string, extra_vars []str
 	return rs
 }
 
-// TestRuntimePersistsAcrossPlaysWithAbsentHost runs three plays over
-// overlapping host sets - host b is absent from the middle play - and
-// proves: (1) a runtime save made in play 1 is still visible in play 3 for
-// the host that skipped play 2, with no fabricated play-2 contribution;
-// (2) CLI extra-vars stay the strongest tier at every play's rebuild, even
-// over a same-named value play 2 saved at runtime (D17, D19).
 func TestRuntimePersistsAcrossPlaysWithAbsentHost(t *testing.T) {
 	base := t.TempDir()
 	path := filepath.Join(base, "site.yml")
@@ -115,9 +104,6 @@ func TestRuntimePersistsAcrossPlaysWithAbsentHost(t *testing.T) {
 	}
 }
 
-// TestRunStatusResetsSelectionAndFailureStatePerPlay guards that a fresh
-// RunStatus never inherits the previous play's FailedHosts or Warnings
-// while runtime values do carry over (D19).
 func TestRunStatusResetsSelectionAndFailureStatePerPlay(t *testing.T) {
 	rs := buildThreeHostRunState(t, filepath.Join(t.TempDir(), "unused.yml"), nil)
 	rs.Runtime["a"]["trail"] = "from-play-one"
@@ -135,9 +121,6 @@ func TestRunStatusResetsSelectionAndFailureStatePerPlay(t *testing.T) {
 	}
 }
 
-// TestNewRunStateStartsFreshRuntime proves a new invocation never carries
-// over runtime values from a previous RunState - there is no disk cache or
-// implicit cross-run state (D19).
 func TestNewRunStateStartsFreshRuntime(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "unused.yml")
 	first := buildThreeHostRunState(t, path, nil)
@@ -149,12 +132,6 @@ func TestNewRunStateStartsFreshRuntime(t *testing.T) {
 	}
 }
 
-// TestRuntimeWritesIsolatedAcrossHostsUnderRace mutates many hosts' nested
-// runtime values concurrently and, under the race detector, asserts that
-// resolving one host's variables never observes another host's write or a
-// later mutation of an earlier snapshot - merge.Layer's deep copy plus one
-// map entry per host must keep writes from aliasing across hosts (D18-D19).
-// Run with -race (make test does).
 func TestRuntimeWritesIsolatedAcrossHostsUnderRace(t *testing.T) {
 	rs := buildThreeHostRunState(t, filepath.Join(t.TempDir(), "unused.yml"), nil)
 	names := []string{"a", "b", "c"}

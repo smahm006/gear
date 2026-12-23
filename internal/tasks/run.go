@@ -22,8 +22,7 @@ import (
 	"github.com/smahm006/gear/internal/templar"
 )
 
-// NoLiveHostsError reports every host in the play already failed before
-// this task ran - the play has nothing left to do and aborts (D7).
+// NoLiveHostsError reports a play with no remaining hosts.
 type NoLiveHostsError struct {
 	Task string
 }
@@ -92,8 +91,8 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 			}
 			mu.Unlock()
 		}
-		// A loop's own aggregate outcome never gets its own event -
-		// every item it rolls up already published one (D34).
+		// Only leaf events contribute to the summary. Publishing the aggregate
+		// would count each item twice.
 		if out.Diagnostic {
 			publishDiagnostic(rs.Bus, out)
 		} else if !out.Aggregate {
@@ -169,13 +168,8 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 	return steps
 }
 
-// blockEnter resolves whether t's own with.condition holds for h,
-// evaluated once per entry (D9) - never per child, and once per item
-// when t itself loops - leaving h.Vars set to whatever the block's
-// children read back out via their own, independent variable
-// resolution. It never resolves a target: a block never connects, so
-// whatever capacity its own admission required is already released
-// before any child runs (D35).
+// blockEnter evaluates the condition once per block entry and prepares the child
+// scope.
 func (t *Task) blockEnter(rs *state.RunState, h *engine.Host, item any) (bool, error) {
 	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, t.scope, rs.Status.Hosts[h.Name])
 	vars, ready, err := t.resolveVars(rs, h, item, sudo)
@@ -194,9 +188,6 @@ func (t *Task) blockEnter(rs *state.RunState, h *engine.Host, item any) (bool, e
 // block's item. A nested loop shadows it only in its own attempt.
 func (t *Task) baseVars(rs *state.RunState, h *engine.Host) map[string]any {
 	vars := rs.TaskVariables(h.Name, t.scope.effectiveDefaults())
-	// gear_check_mode is bound in both modes (D38), not only under
-	// --check, so a condition or template never has to guess whether the
-	// variable exists at all.
 	vars["gear_check_mode"] = rs.ParsedFlags.CheckMode
 	if item, ok := h.Vars["item"]; ok {
 		vars["item"] = merge.Copy(item)
@@ -220,12 +211,8 @@ func (t *Task) resolveVars(rs *state.RunState, h *engine.Host, item any, sudo st
 	return vars, true, nil
 }
 
-// resolveTarget picks which connection.Target this attempt drives: own -
-// h's cached target - unless with.delegate_to names another inventory
-// host, literal or rendered against vars (D10). Resolution reaches the
-// whole inventory, including hosts excluded from this play, localhost
-// and local aliases - never just the play's live host set - and never
-// dials; Connect happens afterward, outside any lock this picks up.
+// resolveTarget chooses the connection for this attempt without replacing the
+// host's ordinary connection.
 func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars map[string]any) (target *connection.Target, delegate string, err error) {
 	delegateTo := ""
 	if t.With != nil {
@@ -265,8 +252,7 @@ func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, ow
 		return func() {}, nil
 	}
 	h.Vars = vars
-	// Resolve the delegate for passive work too, so an unknown host is an
-	// error and gear_delegate_host is available whichever module runs (D10).
+	// Passive tasks still validate delegation and expose the target name.
 	target, _, err := t.resolveTarget(rs, own, vars)
 	if err != nil {
 		return nil, err
@@ -295,8 +281,7 @@ func prepare(ctx context.Context, h *engine.Host) (bool, error) {
 	return true, nil
 }
 
-// UnknownDelegateError reports with.delegate_to naming a host absent
-// from the whole inventory (D10) - not just this play's selected hosts.
+// UnknownDelegateError reports an undeclared delegation target.
 type UnknownDelegateError struct {
 	Name string
 }

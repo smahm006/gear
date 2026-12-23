@@ -1,7 +1,3 @@
-// Tests for D35/D10's target admission: resolved and locked before a
-// fork is ever requested, released once an attempt's query and action
-// finish, and never held across a retry delay.
-
 package engine
 
 import (
@@ -14,10 +10,6 @@ import (
 	"github.com/smahm006/gear/internal/tasks/exchange"
 )
 
-// TestAdmitWaitingDoesNotHoldAFork proves admission is acquired before
-// fork acquisition, not alongside it: a host stuck waiting on Admit must
-// not be occupying the one available fork, so a second host with no
-// admission to wait for can still run to completion.
 func TestAdmitWaitingDoesNotHoldAFork(t *testing.T) {
 	sem := newCapacity(1)
 	unblock := make(chan struct{})
@@ -58,10 +50,6 @@ func TestAdmitWaitingDoesNotHoldAFork(t *testing.T) {
 	wg.Wait()
 }
 
-// TestAdmitSerializesTwoHostsSharingOneLock proves two hosts routed to
-// the same resolved target (the ordinary/delegated overlap of D10) never
-// run between Admit and release at the same time, even with forks wide
-// enough to run them concurrently otherwise.
 func TestAdmitSerializesTwoHostsSharingOneLock(t *testing.T) {
 	sem := newCapacity(2)
 	var lock sync.Mutex
@@ -105,9 +93,6 @@ func TestAdmitSerializesTwoHostsSharingOneLock(t *testing.T) {
 	}
 }
 
-// TestAdmitReleasedBeforeRetryDelay proves a failed attempt's admission
-// is released before its retry sleeps, not held across the delay -
-// mirroring the fork-release guarantee the retry delay already has.
 func TestAdmitReleasedBeforeRetryDelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var lock sync.Mutex
@@ -125,10 +110,6 @@ func TestAdmitReleasedBeforeRetryDelay(t *testing.T) {
 	})
 }
 
-// TestAdmitErrorFailsTheAttemptWithoutRetry proves an Admit error (an
-// unknown delegate target, a cancelled wait) ends the attempt loop
-// outright, the same as a Prepare error - never counted as a retryable
-// Failed response.
 func TestAdmitErrorFailsTheAttemptWithoutRetry(t *testing.T) {
 	sem := newCapacity(1)
 	boom := &admitError{}
@@ -156,9 +137,6 @@ type admitError struct{}
 
 func (e *admitError) Error() string { return "admit boom" }
 
-// TestAdmitCancellationWhileWaitingStopsTheAttempt proves a host
-// cancelled while queued in Admit is reported with ctx's error, the
-// same as a cancellation during fork acquisition or a retry delay.
 func TestAdmitCancellationWhileWaitingStopsTheAttempt(t *testing.T) {
 	sem := newCapacity(1)
 	ctx, cancel := context.WithCancel(context.Background())

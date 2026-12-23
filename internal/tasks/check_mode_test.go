@@ -7,9 +7,6 @@ import (
 	"github.com/smahm006/gear/internal/tasks/exchange"
 )
 
-// TestPassiveModuleDispatchesUnderCheckMode proves D38's other half for
-// control modules: --check still calls the module's write method and
-// reports the real outcome, not a synthesised preview.
 func TestPassiveModuleDispatchesUnderCheckMode(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
@@ -39,8 +36,6 @@ func TestPassiveModuleDispatchesUnderCheckMode(t *testing.T) {
 	}
 }
 
-// TestGearCheckModeVarBoundInBothModes proves gear_check_mode (D38) is
-// always present as a boolean, in a normal run as much as under --check.
 func TestGearCheckModeVarBoundInBothModes(t *testing.T) {
 	for _, checkMode := range []bool{false, true} {
 		sink := &collectSink{}

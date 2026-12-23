@@ -6,10 +6,7 @@ type HostCounts struct {
 	Changed int
 	Failed  int
 	Skipped int
-	// Potential counts check-mode shell previews whose predicted change
-	// could not be ruled out (D6) - distinct from Skipped, an ordinary
-	// preview or condition skip, and from Changed, a predicted change
-	// backed by query evidence.
+	// Potential counts shell previews that might notify handlers.
 	Potential int
 }
 

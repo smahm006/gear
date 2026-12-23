@@ -15,9 +15,7 @@ type Sink interface {
 	Handle(Envelope)
 }
 
-// Bus is the one-directional channel described in D19. Producers publish;
-// Run fans each event out to every subscribed Sink. A Bus has no method
-// that lets a Sink push anything back.
+// Bus delivers published events to all subscribed sinks.
 type Bus struct {
 	ch    chan Envelope
 	sinks []Sink

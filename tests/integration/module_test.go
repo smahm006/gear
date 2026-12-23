@@ -1,8 +1,6 @@
 //go:build integration
 
-// The permanent module contract (D30) runs every scenario on both sources
-// and in both execution orders. Each run owns a fresh remote directory,
-// exposed to playbooks as the host variable "dir".
+// Each scenario runs in a fresh directory on both sources in both execution orders.
 
 package integration_test
 

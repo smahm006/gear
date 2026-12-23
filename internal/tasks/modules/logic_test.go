@@ -140,7 +140,7 @@ func TestAndErrorsRejectsUnknownValue(t *testing.T) {
 func TestAndRejectsRetiredIgnoreErrorsKey(t *testing.T) {
 	_, err := decodeAnd(t, "and:\n  ignore_errors: true\n")
 	if err == nil {
-		t.Fatal("expected and.ignore_errors to be rejected as an unknown field - it was retired by D13 in favour of and.errors")
+		t.Fatal("expected and.ignore_errors to be rejected as an unknown field")
 	}
 }
 

@@ -1,7 +1,3 @@
-// Tests for D15's five item-source shapes and their key selection,
-// validation and ordering rules - resolveItems and validateItemsLiteral,
-// decoupled from any particular host or engine wiring.
-
 package tasks
 
 import (

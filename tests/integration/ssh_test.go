@@ -126,9 +126,6 @@ func tryPlayContext(ctx context.Context, t *testing.T, cfg *cli.Config, hosts, b
 	return got, err
 }
 
-// TestSSHConvergence proves shell convergence over real SSH against a
-// throwaway Debian container: creation, an unchanged repeat, an externally
-// introduced drift and the repair that follows.
 func TestSSHConvergence(t *testing.T) {
 	env := loadSuiteEnv(t)
 	web01 := env.find(t, "web01")
@@ -200,9 +197,6 @@ func TestDistinctIdentities(t *testing.T) {
 	}
 }
 
-// TestWrongHostKeyRejected proves a known_hosts entry pinned to one
-// container's key is rejected when presented by a different one, exactly
-// the attack a shared client key and distinct host keys exist to catch.
 func TestWrongHostKeyRejected(t *testing.T) {
 	env := loadSuiteEnv(t)
 	web01, web02 := env.find(t, "web01"), env.find(t, "web02")
@@ -226,8 +220,6 @@ func TestWrongHostKeyRejected(t *testing.T) {
 	}
 }
 
-// TestInvalidCredentialsRejected proves a key that was never installed as
-// an authorized key is refused.
 func TestInvalidCredentialsRejected(t *testing.T) {
 	env := loadSuiteEnv(t)
 	web01 := env.find(t, "web01")
@@ -245,9 +237,6 @@ func TestInvalidCredentialsRejected(t *testing.T) {
 	}
 }
 
-// TestConnectionReuseAndReconnect proves one cache keeps a single
-// authenticated connection warm across uses, while a fresh cache - the
-// shape of a brand new run - dials again.
 func TestConnectionReuseAndReconnect(t *testing.T) {
 	env := loadSuiteEnv(t)
 	web01 := env.find(t, "web01")
@@ -288,9 +277,6 @@ func TestConnectionReuseAndReconnect(t *testing.T) {
 	}
 }
 
-// TestPartialStartupCleanup proves that when one container in a batch
-// fails to start, every container already started in that batch is rolled
-// back rather than left running.
 func TestPartialStartupCleanup(t *testing.T) {
 	env := loadSuiteEnv(t)
 	before, err := suiteContainers(env.Label)

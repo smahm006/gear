@@ -116,7 +116,7 @@ func TestFactsNoImplicitDiscoveryAtLoadTime(t *testing.T) {
 	}
 }
 
-func TestFactsQueryCoversAllD21FieldsFromDebianFixture(t *testing.T) {
+func TestFactsQueryCoversAllFieldsFromDebianFixture(t *testing.T) {
 	conn := newDebianConn()
 	m := mustDecodeFacts(t, "facts: {}\n")
 	req, err := m.Query(context.Background(), conn, nil)
@@ -282,8 +282,6 @@ func TestFactsUsableInCheckMode(t *testing.T) {
 }
 
 func TestFactsIsNotPassive(t *testing.T) {
-	// D2: facts is the one control module that needs a real connection,
-	// so unlike set it must not opt into PassiveModule.
 	if engine.Passive(&Facts{Gather: []string{"hostname"}}) {
 		t.Fatal("Facts must not report itself passive")
 	}

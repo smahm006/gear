@@ -14,11 +14,8 @@ import (
 	"github.com/smahm006/gear/internal/tasks/exchange"
 )
 
-// killGracePeriod bounds how long either transport waits for a killed
-// command's output to close once its context is cancelled. Locally, without it,
-// Wait blocks until a grandchild process that inherited the pipe (the
-// shell's own children, not the command gear started directly) closes it
-// itself - which a cancelled command has no reason to do promptly.
+// killGracePeriod limits how long inherited output pipes can delay cancellation
+// after the shell exits.
 const killGracePeriod = 2 * time.Second
 
 // Local runs commands on the machine gear itself runs on,

@@ -1,10 +1,3 @@
-// Assert fails the originating host unless its conditions hold. Every
-// expression is parsed and whitelist-validated once at load, through the
-// same templar.Condition an ordinary with.condition uses - "not" and
-// every other whitelisted helper work here exactly as they do there
-// (D24). Only a failing evaluation ever renders msg, so a working
-// assertion never pays for a template it does not need.
-
 package modules
 
 import (
@@ -28,9 +21,7 @@ const (
 	selectorNone assertSelector = "none"
 )
 
-// Assert carries the single selector it was given, its parsed
-// expressions in declaration order and an optional templated Msg
-// rendered only on failure (D24).
+// Assert checks the selected conditions and renders its message only on failure.
 type Assert struct {
 	Selector   assertSelector
 	Exprs      []string
@@ -38,17 +29,14 @@ type Assert struct {
 	Msg        string
 }
 
-// MissingAssertSelectorError reports !assert with none of that, all, any
-// or none given - an assertion with nothing to check is never valid
-// (D24).
+// MissingAssertSelectorError reports an assertion without a selector.
 type MissingAssertSelectorError struct{}
 
 func (e *MissingAssertSelectorError) Error() string {
 	return "assert: exactly one of that, all, any or none is required"
 }
 
-// MultipleAssertSelectorsError reports !assert with more than one of
-// that, all, any or none given - D24 requires exactly one.
+// MultipleAssertSelectorsError reports conflicting assertion selectors.
 type MultipleAssertSelectorsError struct{}
 
 func (e *MultipleAssertSelectorsError) Error() string {
@@ -156,12 +144,10 @@ func (a *Assert) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// Passive reports that assert never touches a managed remote host (D2):
-// it only ever evaluates against the variables it is already handed.
+// Passive allows local assertions during check mode.
 func (a *Assert) Passive() bool { return true }
 
-// Query always answers Execute: assert has no state to compare, the same
-// reason shell's Query does (D20).
+// Query requests evaluation on every run.
 func (a *Assert) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
 	return &exchange.TaskRequest{Type: exchange.Execute}, nil
 }

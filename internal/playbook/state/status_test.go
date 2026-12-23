@@ -18,11 +18,6 @@ func writeInventory(t *testing.T, contents string) string {
 	return path
 }
 
-// TestRunStatusWarningsDeterministic guards TICKET-016: NewRunStatus used to
-// accumulate Warnings by ranging the hosts map and, within each host, by
-// ranging the overlapping variable maps - both map iterations, so repeated
-// runs over the same inventory could publish the same duplicate-tier
-// notices in a different order every time.
 func TestRunStatusWarningsDeterministic(t *testing.T) {
 	yaml := `
 servers:

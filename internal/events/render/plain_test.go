@@ -118,10 +118,6 @@ func TestPlainSummary(t *testing.T) {
 	}
 }
 
-// TestPlainSummaryShowsPotentialDistinctFromSkipped proves D6: the
-// summary line surfaces potential separately from skipped, so an operator
-// can tell an unresolved shell preview's notification from an ordinary
-// skip at a glance.
 func TestPlainSummaryShowsPotentialDistinctFromSkipped(t *testing.T) {
 	out := renderEvents(t, 0, events.Summary{
 		Counts: map[string]events.HostCounts{

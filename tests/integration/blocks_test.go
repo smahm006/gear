@@ -8,10 +8,6 @@ import (
 	"testing"
 )
 
-// TestBarriersAndDivergentLoops proves the scheduling boundaries of D34.
-// Task order holds web02 at nested block children, immediate handlers and
-// whole loops until web01 finishes; host order lets web02 overtake. The
-// sources loop over lists of different lengths.
 func TestBarriersAndDivergentLoops(t *testing.T) {
 	forBothOrdersShared(t, func(t *testing.T, c coordination) {
 		got := c.run(t, "testdata/barriers.yml")

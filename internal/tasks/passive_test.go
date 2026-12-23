@@ -1,7 +1,3 @@
-// Tests for passive dispatch (D2, D38): a connection-free control module
-// never dials a target and is dispatched in full even under --check,
-// since there is no managed remote state for check mode to protect.
-
 package tasks
 
 import (
@@ -50,9 +46,6 @@ func (m *passiveModule) Execute(ctx context.Context, conn connection.Connection,
 	return m.act(conn)
 }
 
-// TestPassiveModuleNeverDialsEvenWhenTargetWouldFail proves a passive
-// module's host never reaches Connect at all (D2): the host's target is
-// configured to fail immediately if dialed, yet the task still succeeds.
 func TestPassiveModuleNeverDialsEvenWhenTargetWouldFail(t *testing.T) {
 	sink := &collectSink{}
 	rs := unreachableRunState(t, sink)

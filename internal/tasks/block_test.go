@@ -70,8 +70,6 @@ func TestBlockRejectsDelay(t *testing.T) {
 }
 
 func TestBlockChildRetryStillAllowed(t *testing.T) {
-	// D9: and.retry/delay is rejected on the block itself, not on its
-	// children, which may retry independently.
 	ts := mustDecodeTasks(t, "- !block\n  name: outer\n  tasks:\n    - !echo\n      msg: hi\n      and:\n        retry: 3\n        delay: 1\n")
 	if ts[0].Block.Tasks[0].And.Retry != 3 {
 		t.Fatalf("child retry = %+v, want 3", ts[0].Block.Tasks[0].And)

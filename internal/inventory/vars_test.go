@@ -2,10 +2,6 @@ package inventory
 
 import "testing"
 
-// TestResolveHostVariablesAllTiers sets one variable at every tier of
-// gear's precedence ladder and asserts extra-vars wins, as documented:
-// extra-vars > runtime > play vars > vars_files > host vars > group vars >
-// defaults.
 func TestResolveHostVariablesAllTiers(t *testing.T) {
 	yaml := `
 servers:
@@ -82,9 +78,6 @@ func TestResolveHostVariablesWithoutOverlapHasNoWarning(t *testing.T) {
 	}
 }
 
-// TestResolveHostVariablesPreservesSiblingKeys recursively merges a nested
-// vars_files value into host vars and proves unrelated nested keys survive
-// at every tier (D18).
 func TestResolveHostVariablesPreservesSiblingKeys(t *testing.T) {
 	host := NewHost("10.0.0.1")
 	host.Variables = map[string]interface{}{

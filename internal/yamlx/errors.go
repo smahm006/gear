@@ -86,11 +86,8 @@ func wrap(path string, data []byte, err error) error {
 	return out
 }
 
-// flattenLoadError unwraps a library LoadError down to the *Error or Errors
-// raised by a nested custom UnmarshalYAML (built via Decode with no path or
-// data of its own), filling in path and source from the outer call. This
-// keeps the reported position the innermost one - where the bad key
-// actually is - rather than the position of the enclosing node.
+// flattenLoadError restores file context while retaining the innermost decoding
+// position.
 func flattenLoadError(path string, data []byte, le *yaml.LoadError) []*Error {
 	if cause := le.Unwrap(); cause != nil {
 		var nested *Error

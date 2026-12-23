@@ -6,9 +6,7 @@ import (
 	"text/template/parse"
 )
 
-// UndefinedPathError reports a dotted reference whose path is absent from
-// vars - distinct from a present value that happens to be nil, false, zero
-// or empty (D27).
+// UndefinedPathError identifies a missing variable path.
 type UndefinedPathError struct {
 	Path string
 }
@@ -17,11 +15,7 @@ func (e *UndefinedPathError) Error() string {
 	return fmt.Sprintf("undefined variable %q", e.Path)
 }
 
-// UnavailableSkippedFieldError reports a dotted reference into a saved
-// task result whose producing task was skipped (D38) - the field was
-// never produced at all, rather than merely absent from an ordinary
-// mapping, and the diagnostic says so regardless of why the task was
-// skipped (a false condition, check mode, ...).
+// UnavailableSkippedFieldError identifies a missing output from a skipped producer.
 type UnavailableSkippedFieldError struct {
 	Path string
 }
@@ -30,12 +24,8 @@ func (e *UnavailableSkippedFieldError) Error() string {
 	return fmt.Sprintf("%s is unavailable because the producing task was skipped", e.Path)
 }
 
-// Resolve evaluates text as a typed parameter (D26). When text is exactly
-// one template action with no surrounding text, the result keeps its
-// native type - a bool, number, string, list or mapping, including nested
-// containers - evaluated through a bounded path that never stringifies the
-// result and reparses it. Any other shape, including plain text with no
-// actions at all, renders through Render and returns a string.
+// Resolve preserves the native type of a single template action. Surrounding text
+// makes the result a string.
 func Resolve(text string, vars map[string]interface{}) (interface{}, error) {
 	trees, action, err := parseExpression(text)
 	if err != nil {
@@ -166,12 +156,8 @@ func evalNode(n parse.Node, vars map[string]interface{}) (any, error) {
 	}
 }
 
-// numberValue mirrors Go's own rule for an untyped numeric literal
-// (text/template's idealConstant): the literal's syntax decides whether it
-// is an int64 or a float64, rather than any value-based heuristic. "8" is
-// int64(8); "8.0" is float64(8); "0755" is int64(493), Go's legacy octal
-// literal for a leading zero - a typed numeric literal follows Go number
-// syntax, not YAML's.
+// numberValue follows Go literal syntax, including octal integers with a leading
+// zero.
 func numberValue(n *parse.NumberNode) (any, error) {
 	switch {
 	case n.IsComplex:

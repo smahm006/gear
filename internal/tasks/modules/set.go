@@ -1,8 +1,3 @@
-// Set assigns runtime variables from one pre-task snapshot. Every
-// assignment is evaluated against the same host view and none of them
-// commits until all of them succeed, so a bad last value never leaves a
-// partial update behind (D25).
-
 package modules
 
 import (
@@ -21,15 +16,12 @@ import (
 // Set keeps literal inputs separate from each host's resolved assignments.
 type Set struct{ Vars map[string]any }
 
-// EmptyVarsError reports !set with no vars at all (D25) - an assignment
-// with nothing to assign is never valid, not even as a silent no-op.
+// EmptyVarsError reports an assignment without variables.
 type EmptyVarsError struct{}
 
 func (e *EmptyVarsError) Error() string { return "set: vars must not be empty" }
 
-// ReservedVarNameError reports vars assigning a gear_* name - gear's own
-// runtime metadata, such as gear_sudo and gear_check_mode, must never be
-// overwritten by a task (D25).
+// ReservedVarNameError reports an assignment to an engine-owned name.
 type ReservedVarNameError struct {
 	Name string
 }
@@ -60,12 +52,10 @@ func (s *Set) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// Passive reports that set never touches a managed remote host (D2): it
-// only ever evaluates against the variables it is already handed.
+// Passive allows runtime assignments during check mode.
 func (s *Set) Passive() bool { return true }
 
-// Query always answers Execute: set has no remote state to compare, the
-// same reason shell's Query does (D20).
+// Query requests evaluation on every run.
 func (s *Set) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
 	return &exchange.TaskRequest{Type: exchange.Execute}, nil
 }
@@ -82,11 +72,8 @@ func (s *Set) Remove(ctx context.Context, conn connection.Connection, req *excha
 	return nil, &UnsupportedVerdictError{Module: "set", Method: "Remove"}
 }
 
-// Execute evaluates every assignment against vars - the same pre-task
-// snapshot for all of them, regardless of mapping order - and returns
-// them together only once every one of them has resolved cleanly. An
-// error from any single entry returns before any of them is reported, so
-// the caller never commits a partial set of assignments (D25).
+// Execute evaluates all assignments against the same snapshot and publishes them
+// only if all succeed.
 func (s *Set) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	fields := make(map[string]interface{}, len(s.Vars))
 	for name, input := range s.Vars {

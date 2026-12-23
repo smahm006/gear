@@ -40,10 +40,6 @@ func TestTaskNormalMappingSyntaxStillLoads(t *testing.T) {
 }
 
 func TestTaskBareTagWithNoArgumentsDecodesThroughNormalValidation(t *testing.T) {
-	// normalizeTaskNode only normalises the envelope; whether a bare tag is
-	// actually acceptable is left to the module's own decode - shell
-	// requires a command and rejects it (D20), but a module with no
-	// required fields must decode cleanly from nothing at all.
 	var holder struct {
 		Value noArgsModule `yaml:"value"`
 	}

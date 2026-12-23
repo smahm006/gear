@@ -1,8 +1,3 @@
-// report.go implements D12: report.changed and report.failed reclassify
-// one attempt's verdict without rewriting what the module actually did.
-// Evaluation runs after the module's own raw response comes back and
-// before any outcome consumer - save, events, retries, totals - sees it.
-
 package tasks
 
 import (
@@ -27,13 +22,7 @@ func (e *InvalidReportValueError) Error() string {
 	return fmt.Sprintf("report.%s must be a boolean or an expression string", e.Field)
 }
 
-// Report carries report.changed and report.failed (D12): a parsed,
-// whitelist-validated condition evaluated against the current attempt's
-// variables and typed result fields. A nil axis means the keyword was
-// omitted - the module's own default verdict stands for that axis. An
-// explicit YAML boolean is preserved distinctly from omission by compiling
-// to the matching literal condition, so both forms evaluate through the
-// same path at the same cost.
+// Report holds optional expressions for classifying a task attempt.
 type Report struct {
 	Changed *templar.Condition
 	Failed  *templar.Condition
@@ -61,12 +50,7 @@ func (r *Report) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// parseReportExpr accepts a native YAML boolean or a scalar expression
-// string, bare or quoted, rejecting any other node shape. node's zero
-// Kind means the key was absent entirely, distinct from an explicit
-// value. A boolean compiles to the equivalent literal condition
-// ("true"/"false") rather than being tracked separately, so a native YAML
-// bool and the quoted string "true" evaluate identically.
+// parseReportExpr accepts a boolean or a boolean expression string.
 func parseReportExpr(field string, node *yamlx.Node) (*templar.Condition, error) {
 	if node.Kind == 0 {
 		return nil, nil
@@ -85,12 +69,8 @@ func parseReportExpr(field string, node *yamlx.Node) (*templar.Condition, error)
 	return templar.ParseCondition(expr)
 }
 
-// apply evaluates both axes against the same raw result. A shell preview
-// has no process output. Query previews retain the query evidence even if
-// the reported change differs or an expression cannot yet be resolved.
-// notify is D6's own gate: only a task that actually declares and.notify
-// needs its shell preview's Potential resolved at all - a plain preview
-// with nothing to notify stays exactly the ordinary skip it always was.
+// apply evaluates both overrides against the raw outcome. A shell preview without
+// output can leave notification delivery uncertain.
 func (r *Report) apply(out *engine.TaskOutcome, vars map[string]any, notify bool) error {
 	if notify && (shellPreview(out) || (out.Aggregate && out.Response.Type == exchange.Skipped && out.Response.Potential)) {
 		r.applyPotential(out, vars)
@@ -144,10 +124,7 @@ func reportValue(condition *templar.Condition, vars map[string]any, fallback boo
 	return condition.Eval(vars)
 }
 
-// shellPreview reports a shell task previewed under --check (D6, D38): the
-// command never ran, so none of the raw attempt fields report.changed
-// might read - .rc, .out, .err - were ever produced. Distinct from a query
-// preview, whose Query already observed real state to compare.
+// shellPreview identifies a command skipped under check mode.
 func shellPreview(out *engine.TaskOutcome) bool {
 	resp := out.Response
 	return resp.Type == exchange.Skipped && resp.CheckMode && out.Request != nil && out.Request.Type == exchange.Execute

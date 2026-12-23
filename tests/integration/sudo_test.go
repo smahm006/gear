@@ -25,10 +25,6 @@ func runSudoPlaybook(t *testing.T, cfg *cli.Config, hosts, marker string, args .
 	return out
 }
 
-// TestSudoCLIEscalatesDisablesAndRestores proves D11's CLI tier end to
-// end: a task with no with.sudo inherits --sudo, with.sudo: false cancels
-// it for exactly that task, and the very next ordinary task is back to
-// inheriting it - no leftover override from the previous task.
 func TestSudoCLIEscalatesDisablesAndRestores(t *testing.T) {
 	env := loadSuiteEnv(t)
 	web01 := env.find(t, "web01")
@@ -62,9 +58,6 @@ func TestSudoCLIEscalatesDisablesAndRestores(t *testing.T) {
 	}
 }
 
-// TestSudoInventoryFallbackBelowPlayAboveCLI proves gear_sudo's place in
-// D11's order: it wins over --sudo with no play or task override, and a
-// task's with.sudo: false still cancels it.
 func TestSudoInventoryFallbackBelowPlayAboveCLI(t *testing.T) {
 	env := loadSuiteEnv(t)
 	web01 := env.find(t, "web01")

@@ -5,10 +5,8 @@ import (
 	"sync"
 )
 
-// captureLimit is the number of bytes of a command's stdout or stderr gear
-// keeps in memory. A command producing an unbounded amount of output must
-// not be able to exhaust memory; bytes past the limit are counted, not
-// kept, and the count is reported in the captured text.
+// captureLimit bounds retained bytes per stream. The capture reports how many bytes
+// it discarded.
 const captureLimit = 64 * 1024
 
 // boundedBuffer is an io.Writer that keeps at most limit bytes and counts

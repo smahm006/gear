@@ -1,7 +1,3 @@
-// retry_test.go exercises D14's retry lifecycle end to end through
-// Tasks.Run - saves and FailedHosts bookkeeping - rather than just the
-// engine package's own unit tests of Task.run in isolation.
-
 package tasks
 
 import (

@@ -11,38 +11,21 @@ import (
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
-// With carries a task's execution modifiers: the per-host condition
-// that decides whether it runs at all, the user to sudo as, the items to
-// fan out over, the tags that select it for --tags, the inventory host
-// (literal or templated) this task's connection delegates to (D10), and
-// the handler bookkeeping fields. subscribe/notify are validated in
-// package tasks, where subscriber scope is known.
+// With holds a task's execution modifiers.
 type With struct {
 	Condition string `yaml:"condition"`
-	// Sudo is with.sudo (D11): omitted inherits the next precedence tier,
-	// false cancels inherited escalation and a username requests it.
+	// Sudo inherits when omitted. Explicit false disables escalation.
 	Sudo  SudoSetting `yaml:"sudo"`
 	Items *ItemsSpec  `yaml:"items"`
 	Tags  []string    `yaml:"tags"`
-	// DelegateTo is delegate_to (D10): a literal or per-host templated
-	// inventory host name this task's connection, including localhost
-	// and local transport aliases, runs against instead of the task's
-	// own host - no extra flag required for either case. A templated
-	// value resolved from remote-derived data can therefore steer a
-	// command onto the controller itself; callers choosing what feeds
-	// this template carry that risk.
+	// DelegateTo names the execution target and may be templated per host.
 	DelegateTo string `yaml:"delegate_to"`
 	Subscribe  string `yaml:"subscribe"`
-	// Key is with.key (D15): the field or selector naming each loop
-	// iteration's canonical result key. Resolution and validation belong
-	// to package tasks, since a loop is a scheduling concept, not a
-	// module concern.
+	// Key selects the result key for a list iteration.
 	Key string `yaml:"key"`
 }
 
-// ErrorPolicy names and.errors (D13): what happens to a host once a
-// failing attempt has exhausted its retries. The empty string is the
-// unparsed zero value; Policy resolves it to the fail default.
+// ErrorPolicy determines how to handle a failure after retries.
 type ErrorPolicy string
 
 const (
@@ -57,8 +40,7 @@ const (
 	ErrorsAbort ErrorPolicy = "abort"
 )
 
-// InvalidErrorsValueError reports and.errors set to something other than
-// fail, ignore or abort (D13).
+// InvalidErrorsValueError reports an unknown error policy.
 type InvalidErrorsValueError struct {
 	Value string
 }
@@ -67,9 +49,7 @@ func (e *InvalidErrorsValueError) Error() string {
 	return fmt.Sprintf("and.errors must be one of fail, ignore, abort, got %q", e.Value)
 }
 
-// InvalidRetryValueError reports and.retry set to a negative count (D14) -
-// a fractional value is already rejected by the strict YAML decode into
-// this field's int type before validation ever runs.
+// InvalidRetryValueError reports a negative retry count.
 type InvalidRetryValueError struct {
 	Value int
 }
@@ -78,9 +58,7 @@ func (e *InvalidRetryValueError) Error() string {
 	return fmt.Sprintf("and.retry must not be negative, got %d", e.Value)
 }
 
-// InvalidDelayValueError reports and.delay set to a negative number of
-// seconds, or to a value so large that converting it to a time.Duration
-// would overflow (D14).
+// InvalidDelayValueError reports a delay outside the supported duration range.
 type InvalidDelayValueError struct {
 	Value int
 }
@@ -89,8 +67,7 @@ func (e *InvalidDelayValueError) Error() string {
 	return fmt.Sprintf("and.delay must be between 0 and %d seconds, got %d", maxDelaySeconds, e.Value)
 }
 
-// DelayRequiresRetryError reports and.delay set without and.retry (D14) -
-// a delay between attempts means nothing without more than one attempt.
+// DelayRequiresRetryError reports a delay without a retry count.
 type DelayRequiresRetryError struct{}
 
 func (e *DelayRequiresRetryError) Error() string {
@@ -101,8 +78,7 @@ func (e *DelayRequiresRetryError) Error() string {
 // time.Second can represent without overflowing int64.
 const maxDelaySeconds = math.MaxInt64 / int64(time.Second)
 
-// defaultDelay is and.delay's value when and.retry is set but and.delay is
-// omitted (D14).
+// defaultDelay applies when a retry count is given without a delay.
 const defaultDelay = time.Second
 
 // And carries a task's error-handling modifiers.
@@ -115,11 +91,7 @@ type And struct {
 	Notify   string      `yaml:"notify"`
 }
 
-// UnmarshalYAML decodes And under strict known-field rules - ignore_errors,
-// retired by D13, is no longer a field this struct declares, so a
-// playbook still using it fails to load with an unknown-field error - and
-// validates errors against its three accepted values, rejecting anything
-// else at load time rather than at the first failing host.
+// UnmarshalYAML rejects unknown modifiers and preserves explicit zero values.
 func (a *And) UnmarshalYAML(value *yamlx.Node) error {
 	type rawAnd And
 	var decoded rawAnd
@@ -150,15 +122,13 @@ func (a *And) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// HasRetryOrDelay reports whether a declares and.retry or and.delay at
-// all (D9) - a block rejects both at load time, since it never retries
-// as a unit; its children may retry independently. Safe on a nil *And.
+// HasRetryOrDelay detects explicit retry settings, including zero, for block
+// validation.
 func (a *And) HasRetryOrDelay() bool {
 	return a != nil && (a.retrySet || a.Retry != 0 || a.delaySet)
 }
 
-// Policy resolves a's effective error policy, defaulting an omitted
-// and.errors to fail (D13). Safe on a nil *And.
+// Policy defaults to dropping the failing host.
 func (a *And) Policy() ErrorPolicy {
 	if a == nil || a.Errors == "" {
 		return ErrorsFail
@@ -166,9 +136,7 @@ func (a *And) Policy() ErrorPolicy {
 	return a.Errors
 }
 
-// EffectiveDelay resolves a's wait between retry attempts: and.delay in
-// seconds, or the one-second default (D14) when and.retry is set but
-// and.delay is omitted. Safe on a nil *And.
+// EffectiveDelay returns the interval between attempts.
 func (a *And) EffectiveDelay() time.Duration {
 	if a == nil {
 		return 0
@@ -182,23 +150,14 @@ func (a *And) EffectiveDelay() time.Duration {
 	return time.Duration(a.Delay) * time.Second
 }
 
-// ItemsSpec is with.items (D15): an inline list, an inline direct
-// dictionary, or the name - bare or dotted - of a variable resolving to
-// one of those shapes at run time. Decoding only distinguishes the
-// source's shape; resolving it against a host's variables, selecting
-// keys and validating them belongs to package tasks, which owns loop
-// scheduling, not any one module.
+// ItemsSpec holds a literal list, dictionary or variable path.
 type ItemsSpec struct {
 	Literal    []interface{}
 	LiteralMap map[string]interface{}
 	VarName    string
 }
 
-// UnmarshalYAML accepts the three source shapes D15 allows: items: foo (a
-// variable name, bare or dotted), items: [a, b] (an inline list, possibly
-// empty) and items: {a: 1, b: 2} (an inline direct dictionary, possibly
-// empty). Anything else - a number, a boolean, an explicit null - is never
-// a valid items source.
+// UnmarshalYAML distinguishes literal collections from variable references.
 func (i *ItemsSpec) UnmarshalYAML(value *yamlx.Node) error {
 	switch value.Kind {
 	case yamlx.ScalarNode:

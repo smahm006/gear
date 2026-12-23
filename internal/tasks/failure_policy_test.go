@@ -109,11 +109,6 @@ func TestAssertAbortInCheckMode(t *testing.T) {
 	}
 }
 
-// TestAndErrorsIgnoreNeverMasksAConnectionFailure proves D13's "connection
-// ... errors cannot be ignored or hidden by reporting": and.errors only
-// ever stamps a disposition onto a Failed response the module itself
-// returned (internal/engine/runner.go), never a Go error from Prepare's
-// dial, so a bad connection drops its host regardless of policy.
 func TestAndErrorsIgnoreNeverMasksAConnectionFailure(t *testing.T) {
 	sink := &collectSink{}
 	rs := unreachableRunState(t, sink)
@@ -126,12 +121,6 @@ func TestAndErrorsIgnoreNeverMasksAConnectionFailure(t *testing.T) {
 	}
 }
 
-// TestReportFailedFalseContrastsWithAndErrorsIgnore proves these two
-// keywords solve different problems (D12 vs D13): report.failed: false
-// reclassifies the verdict itself, so the result is never a failure at
-// all; and.errors: ignore leaves the verdict as a failure but keeps the
-// host in the play. Confusing one for the other would silently change
-// what a save, event or total reports.
 func TestReportFailedFalseContrastsWithAndErrorsIgnore(t *testing.T) {
 	alwaysFails := "exit 1"
 

@@ -7,10 +7,8 @@ import (
 	"unicode"
 )
 
-// CollectionError reports a string or collection helper call whose argument
-// count, argument type, list index or map key cannot satisfy the call -
-// contextual detail for an invalid index, a missing key or an incompatible
-// type (D27).
+// CollectionError reports invalid arguments or lookups in string and collection
+// helpers.
 type CollectionError struct {
 	Op     string
 	Reason string
@@ -91,8 +89,6 @@ func endsWithFunc(args ...any) (any, error) {
 	return strings.HasSuffix(s, suffix), nil
 }
 
-// replaceFunc mirrors the D27 argument order: the subject string comes
-// first, then the substring to replace, then its replacement.
 func replaceFunc(args ...any) (any, error) {
 	const op = "replace"
 	if len(args) != 3 {
@@ -158,9 +154,7 @@ func stringSlice(op string, v any) ([]string, error) {
 	return out, nil
 }
 
-// lenFunc reports the length of a string, list or map (D27). Any other
-// argument type, including a number or bool, is rejected rather than
-// coerced.
+// lenFunc returns the length of a string, list or mapping.
 func lenFunc(args ...any) (any, error) {
 	const op = "len"
 	v, err := oneArg(op, args)
@@ -175,12 +169,7 @@ func lenFunc(args ...any) (any, error) {
 	return nil, &CollectionError{Op: op, Reason: fmt.Sprintf("cannot measure length of %T", v)}
 }
 
-// indexFunc walks collection by one or more keys (D27's "indexed field
-// traversal"): a string key looks up a map entry, including a punctuation
-// key a FieldNode path cannot express, and an integer key looks up a
-// zero-based list element. A missing key, an out-of-range index or a key of
-// the wrong kind for the collection in hand fails with context rather than
-// returning a zero value.
+// indexFunc follows successive list indices and mapping keys.
 func indexFunc(args ...any) (any, error) {
 	const op = "index"
 	if len(args) < 2 {

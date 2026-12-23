@@ -21,11 +21,7 @@ const (
 	Failed
 )
 
-// Disposition reports what a Failed response should do to its host once
-// and.errors has been applied (D13) - kept distinct from Type so the
-// reported verdict (visible in saves, events and totals) never changes
-// just because the host is allowed to keep going. The zero value, Drop,
-// is also the only disposition a non-Failed response ever carries.
+// Disposition determines whether a failure stops the host, the playbook or neither.
 type Disposition int32
 
 const (
@@ -40,8 +36,7 @@ const (
 	Abort
 )
 
-// SkipReason names why a task produced no result from its module (D38).
-// Reserved as a result field name alongside the other envelope keys.
+// SkipReason identifies why a task did not run.
 type SkipReason string
 
 const (
@@ -51,9 +46,7 @@ const (
 	// SkipCheckMode reports --check suppressing a write that Query found
 	// necessary - the response names what would have happened.
 	SkipCheckMode SkipReason = "check_mode"
-	// SkipEmptyItems reports with.items resolving to an explicit, empty
-	// collection (D15) - the loop never opens a connection or queries
-	// anything, distinct from with.items being omitted entirely.
+	// SkipEmptyItems marks a loop with no entries.
 	SkipEmptyItems SkipReason = "empty_items"
 )
 
@@ -74,8 +67,7 @@ type TaskResponse struct {
 	// misrepresent which command, if any, defines this result.
 	CommandResult *CommandResult
 	Error         error
-	// SkipReason explains a Skipped response (D38); empty for every other
-	// Type.
+	// SkipReason explains a skipped response.
 	SkipReason SkipReason
 	// CheckMode reports whether this response was produced under --check.
 	CheckMode bool
@@ -87,49 +79,25 @@ type TaskResponse struct {
 	// Assignments are host variables. Common result keys take precedence
 	// in the saved envelope only.
 	Assignments map[string]any
-	// Presented holds a presenter module's own immutable snapshot - debug's
-	// selected paths or bare variable dump (D22) - published only through
-	// that module's own distinct event, never merged into Result: unlike
-	// Fields, its keys are whatever the operator asked for (a dotted path,
-	// an arbitrary variable name) and would otherwise collide with
-	// BuildResult's reserved names and gear_ namespace check.
+	// Presented snapshots the data for a presentation event.
 	Presented map[string]interface{}
-	// Disposition is meaningful only when Type is Failed (D13); see its
-	// own doc comment.
+	// Disposition applies only to failures.
 	Disposition Disposition
-	// Attempts is the actual number of attempts a retried task took,
-	// including the initial one (D1, D14). Zero for a task with no
-	// and.retry configured - not every task counts attempts.
+	// Attempts includes the initial attempt and any retries.
 	Attempts int
-	// Potential reports an unconfirmed predicted change under check mode
-	// (D6): true only for a skipped preview whose originating request
-	// could not be proven to change anything without actually running it -
-	// a shell preview, since Query never observes state to compare, unless
-	// report.changed resolves to a known false without the unavailable
-	// attempt fields a real execution would have supplied. Never set for a
-	// response with evidence of its own, such as a query verdict,
-	// which reports its predicted change through Result's "changed"
-	// instead. False for every non-preview response.
+	// Potential marks a shell preview whose notification depends on execution.
 	Potential bool
 }
 
-// NewTaskResponse returns a zero-value response. Callers that run a
-// command and want a safe default on an early return - today, only
-// shell - build their own CommandResult explicitly; this constructor
-// never invents one, so a module with no command to report never
-// publishes a placeholder exit code.
+// NewTaskResponse returns an empty response without a command result.
 func NewTaskResponse() *TaskResponse {
 	return &TaskResponse{}
 }
 
-// Result is the per-host, per-task value D1 binds before any dependent
-// task runs - common envelope fields alongside whichever module fields
-// this response carried. A type alias, not a defined type, so it passes
-// through merge.Copy's map[string]any case unchanged.
+// Result holds the final task outcome and module fields for one host.
 type Result = map[string]interface{}
 
-// reservedResultFields names the common envelope keys (D1) a module must
-// never reuse for its own field.
+// reservedResultFields protects common fields from module overrides.
 var reservedResultFields = map[string]bool{
 	"changed":     true,
 	"failed":      true,
@@ -153,9 +121,7 @@ func (e *ReservedFieldError) Error() string {
 	return fmt.Sprintf("module field %q collides with a reserved result field", e.Field)
 }
 
-// changedVerdict reports whether t is one of the verdicts that actually
-// wrote something - the baseline a report.changed override (D12) starts
-// from before any expression runs.
+// changedVerdict supplies the default change status before reporting overrides.
 func changedVerdict(t Response) bool {
 	switch t {
 	case Created, Modified, Removed, Executed:
@@ -165,13 +131,8 @@ func changedVerdict(t Response) bool {
 	}
 }
 
-// BuildResult assembles the saved value for one task's response: the
-// common D1 fields, never fabricated beyond what req and resp actually
-// observed, plus resp.Fields at the same level. req is nil for a task
-// skipped before Query ever ran (a false condition); it is set for every
-// other response, including a check-mode preview, so a Skipped response
-// with req.Type naming a would-be write reports the predicted change
-// without claiming the write happened.
+// BuildResult snapshots the response and rejects module fields that collide with
+// common fields.
 func BuildResult(req *TaskRequest, resp *TaskResponse) (Result, error) {
 	changed := changedVerdict(resp.Type)
 	if resp.Type == Skipped && req != nil && req.Type != IsMatched && req.Type != Execute {

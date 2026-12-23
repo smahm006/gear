@@ -7,11 +7,8 @@ import (
 	"github.com/smahm006/gear/internal/tasks/exchange"
 )
 
-// Module answers what needs to change and is dispatched to, never itself
-// deciding to act. Query may read a host; it must never write to one -
-// that split is what makes --check safe by construction rather than by
-// care. The engine calls exactly one of Create, Modify, Remove or Execute,
-// chosen by Query's verdict.
+// Module describes a read-only query and the actions the engine can choose from its
+// verdict.
 type Module interface {
 	Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error)
 	Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error)
@@ -20,13 +17,8 @@ type Module interface {
 	Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error)
 }
 
-// PassiveModule is optionally implemented by a Module whose work never
-// touches a managed remote host - set, assert, fail, echo and debug among
-// the six control modules (D2; facts is the one exception, since discovery
-// itself needs a connection). The engine dispatches a passive module's
-// verdict in full even under --check (D38): there is no remote write to
-// protect against, so short-circuiting it the way shell tasks are
-// short-circuited would just stop local work from running at all.
+// PassiveModule can run in check mode because it needs no target connection and
+// cannot change managed state.
 type PassiveModule interface {
 	Module
 	Passive() bool

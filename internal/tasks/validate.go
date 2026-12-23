@@ -44,20 +44,15 @@ var (
 	// ErrHandlerMissingSubscribe reports a handlers list task with no
 	// subscribe to trigger it.
 	ErrHandlerMissingSubscribe = errors.New("a handler task must set subscribe")
-	// ErrDynamicSubscribe reports with.subscribe set to a template (D3,
-	// D5) - a handler's own name must be statically known at load time,
-	// since every notify resolution needs a fixed set of names to
-	// validate against.
+	// ErrDynamicSubscribe reports a templated subscription. Subscriber names must
+	// be known at load time.
 	ErrDynamicSubscribe = errors.New("subscribe must be a literal name, not a template")
-	// ErrNotifyFromHandler reports and.notify set on a handler task
-	// itself, directly or through a nested block - handler-to-handler
-	// notification, including indirect chains, is forbidden (D3).
+	// ErrNotifyFromHandler reports a notification inside a handler, including
+	// nested tasks.
 	ErrNotifyFromHandler = errors.New("a handler cannot itself notify")
 )
 
-// UnmatchedNotifyError reports a static and.notify with no visible
-// subscriber (D5) - resolved at load time, since a literal name never
-// changes per host.
+// UnmatchedNotifyError reports a literal notification without a visible subscriber.
 type UnmatchedNotifyError struct {
 	Name string
 }
@@ -66,10 +61,7 @@ func (e *UnmatchedNotifyError) Error() string {
 	return fmt.Sprintf("notify %q matches no visible subscriber", e.Name)
 }
 
-// isTemplated reports whether name carries a template action rather than
-// being a plain literal (D3, D5) - with.subscribe only ever accepts the
-// latter; and.notify accepts both, validating only a literal one against
-// the visible subscriber set at load time.
+// isTemplated detects template actions in a notification name.
 func isTemplated(name string) bool {
 	return strings.Contains(name, "{{")
 }
@@ -82,15 +74,8 @@ const (
 	handlerChild
 )
 
-// Validate checks every task in ts against gear's handler rules.
-// handlers is true when ts is itself a handlers list - a role's
-// handlers/ file, or the play's own handlers_files and inline handlers -
-// false for everything else: pre, post, and a role's own tasks/ files.
-// roleHandlers and playHandlers are the handler lists visible to an
-// ordinary task's and.notify from this position (D3): roleHandlers is
-// nil for pre/post, since only a role invocation has private handlers.
-// Both are ignored when handlers is true, since a handler can never
-// notify at all.
+// Validate checks ordinary notifications against visible subscribers. Handler lists
+// require subscriptions and cannot notify.
 func Validate(ts []*Task, handlers bool, roleHandlers, playHandlers []*Task) error {
 	kind := ordinaryTask
 	if handlers {

@@ -1,8 +1,3 @@
-// Tests for with.delegate_to (D10): resolution against the whole
-// inventory, gear_delegate_host scoped to one operation, and D35's
-// target admission serializing ordinary and delegated work sharing one
-// target.
-
 package tasks
 
 import (
@@ -19,9 +14,7 @@ import (
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
-// addDelegateHost declares host in rs's whole inventory only - never in
-// this play's own live host set - the "excluded host" case D10 requires
-// delegate_to to still reach.
+// addDelegateHost declares an inventory target outside the play.
 func addDelegateHost(rs *state.RunState, name string) {
 	h := inventory.NewHost(name)
 	h.Variables["gear_connection"] = "local"
@@ -87,7 +80,7 @@ func TestResolveTargetLocalAliasNeedsNoExtraFlag(t *testing.T) {
 	task := &Task{With: &modules.With{DelegateTo: "local-worker"}}
 	_, delegate, err := task.resolveTarget(rs, nil, map[string]any{})
 	if err != nil {
-		t.Fatalf("resolveTarget: %v - a local alias must resolve with no extra flag (D10)", err)
+		t.Fatalf("resolveTarget: %v - a local alias must resolve with no extra flag", err)
 	}
 	if delegate != "local-worker" {
 		t.Fatalf("delegate = %q, want local-worker", delegate)
@@ -165,10 +158,7 @@ func TestDelegateFailureAndSaveAreOwnedByTheOriginatingHost(t *testing.T) {
 	}
 }
 
-// trackingModule records how many of its own Execute calls are ever
-// in flight at once, so a test can prove D35 serializes overlapping
-// delegated work against one target rather than merely hoping timing
-// happens to avoid an overlap.
+// trackingModule measures peak concurrent executions.
 type trackingModule struct {
 	mu        sync.Mutex
 	inside    int

@@ -11,9 +11,6 @@ import (
 	"github.com/smahm006/gear/internal/cli"
 )
 
-// TestFactsGathersRealDebianValues proves !facts against a real Debian 13
-// container: central read-only commands, release text parsed as data, and
-// the result published under gear_facts - not a synthetic fixture.
 func TestFactsGathersRealDebianValues(t *testing.T) {
 	env := loadSuiteEnv(t)
 	web01 := env.find(t, "web01")

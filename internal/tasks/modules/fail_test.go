@@ -99,7 +99,7 @@ func TestFailExecutesInCheckModeWithoutDialing(t *testing.T) {
 		t.Fatalf("response type = %v, want Failed - check mode still enforces fail, it never dials", resp.Type)
 	}
 	if resp.CheckMode {
-		t.Fatal("CheckMode = true, want false - a passive module's response is never a preview (D38)")
+		t.Fatal("CheckMode = true, want false - a passive module's response is never a preview")
 	}
 }
 

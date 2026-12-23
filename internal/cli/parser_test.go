@@ -168,9 +168,6 @@ func TestParseInvalidExecutionOrder(t *testing.T) {
 	}
 }
 
-// TestParseRejectsRetiredStrategyFlag proves the old --strategy flag has no
-// surviving alias - D32 retires it outright rather than accepting it as a
-// deprecated spelling of --execution-order.
 func TestParseRejectsRetiredStrategyFlag(t *testing.T) {
 	if _, err := Parse([]string{"--strategy", "lockstep"}); err == nil {
 		t.Fatal("expected an error for the retired --strategy flag, got nil")

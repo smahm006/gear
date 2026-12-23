@@ -1,7 +1,3 @@
-// Tests for D15's per-host loop execution through Task.Run: saved
-// aggregates lookup-able by index or key, per-host item counts, restored
-// outer scope and an explicit empty source never opening a connection.
-
 package tasks
 
 import (

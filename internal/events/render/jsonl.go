@@ -52,10 +52,8 @@ type JSONL struct {
 	playbook, play string
 }
 
-// NewJSONL returns a JSONL writing to w, stamping every line with runID and
-// an elapsed time measured from start. verbosity gates the same events
-// Plain hides below -v (D22) - a log file honours the same threshold as
-// the terminal, rather than always capturing everything.
+// NewJSONL writes events with a run ID and elapsed time, using the terminal's
+// verbosity thresholds.
 func NewJSONL(w io.Writer, runID string, start time.Time, verbosity int) *JSONL {
 	return &JSONL{enc: json.NewEncoder(w), runID: runID, start: start, verbosity: verbosity}
 }

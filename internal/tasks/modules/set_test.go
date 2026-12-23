@@ -135,9 +135,6 @@ func TestSetExecuteEvaluatesEverySimultaneousAssignmentAgainstTheSamePreTaskSnap
 	}
 }
 
-// TestSetExecuteBadLastValueLeavesEveryOriginalValueIntact proves D25's
-// atomicity: a failing assignment returns an error with no Fields at all,
-// rather than the ones that resolved cleanly before it.
 func TestSetExecuteBadLastValueLeavesEveryOriginalValueIntact(t *testing.T) {
 	m := mustDecodeSet(t, `set:
   vars:

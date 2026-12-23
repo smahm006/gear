@@ -11,8 +11,6 @@ import (
 	"github.com/smahm006/gear/internal/events/render"
 )
 
-// TestControlsWithRemoteData combines facts and a shell result with set,
-// assert, echo, debug and fail, in both normal and check mode.
 func TestControlsWithRemoteData(t *testing.T) {
 	forBothOrders(t, func(t *testing.T, f fixture) {
 		for _, check := range []bool{false, true} {
@@ -85,8 +83,6 @@ func assertDebugVisibility(t *testing.T, got transcript) {
 	}
 }
 
-// TestControlsNeedNoSSH points the inventory at a closed port. Local
-// controls must succeed there while !facts, which needs the host, fails.
 func TestControlsNeedNoSSH(t *testing.T) {
 	forBothOrders(t, func(t *testing.T, f fixture) {
 		f.cfg.SSHKeyPath += ".missing"

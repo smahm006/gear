@@ -78,10 +78,8 @@ func TestFiftyHosts(t *testing.T) {
 	}
 }
 
-// persistentFailureModule fails one named host on every attempt and
-// succeeds immediately for every other host, tracking per-host call
-// counts and peak concurrent calls so a test can measure D35's "50
-// hosts, 20 forks, one persistent failure" example directly.
+// persistentFailureModule tracks attempts and peak concurrency while one host keeps
+// failing.
 type persistentFailureModule struct {
 	mu           sync.Mutex
 	failHost     string
@@ -139,25 +137,12 @@ func newRetryScaleHosts(n int) ([]*engine.Host, string) {
 	return hosts, hosts[0].Name
 }
 
-// TestFiftyHostsWithRetries repeats D35's own example: 50 hosts, 20
-// forks, five retries and one persistent failure. The other 49 run
-// exactly once each; the failing host takes all six attempts; peak
-// concurrency never exceeds the forks cap; and.errors decides how many
-// hosts survive into a later task.
 func TestFiftyHostsWithRetries(t *testing.T) {
 	const forks = 20
 	const hostCount = 50
 
-	// and.errors: fail and ignore settle how many hosts survive before
-	// Run returns, independent of scheduling order, so both strategies
-	// get the same strict assertions. Abort is different: its disposition
-	// only stamps once the persistent host exhausts all six attempts,
-	// which (unlike the non-retried abort case runner_test.go covers)
-	// takes long enough that host order's 49 unblocked peers are certain
-	// to have already raced into "second" first - exactly the "no
-	// ordering promise" D35 documents for that strategy. So abort is
-	// asserted strictly only under task order's hard barrier; host order
-	// gets its own lighter check below.
+	// Only task order guarantees that peers wait for the final retry before
+	// advancing.
 	cases := []struct {
 		name          string
 		onFailure     exchange.Disposition
@@ -241,10 +226,6 @@ func TestFiftyHostsWithRetries(t *testing.T) {
 				t.Fatalf("failed = %v, want %q present - abort still drops the host that exhausted its retries", failed, failHost)
 			}
 			assertAttempts(t, m, failHost, hosts)
-			// Host order gives no ordering promise against a mid-play
-			// abort (D35), so unlike task order above, peers reaching
-			// "second" before the persistent host's retries exhaust is
-			// expected, not asserted against here.
 		})
 	})
 }

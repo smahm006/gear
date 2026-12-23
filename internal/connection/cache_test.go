@@ -102,10 +102,6 @@ func TestConcurrentCacheForIsRaceFree(t *testing.T) {
 	}
 }
 
-// TestTargetAdmitSerializesOverlappingWork proves D35/D10: two callers -
-// standing in for one host's ordinary task and another host's work
-// delegated to the same target - never run between Admit and release at
-// the same time, however they race to get there.
 func TestTargetAdmitSerializesOverlappingWork(t *testing.T) {
 	target := &Target{}
 	var mu sync.Mutex

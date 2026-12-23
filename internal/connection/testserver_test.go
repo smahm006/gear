@@ -12,11 +12,8 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-// testSSHServer is an in-process sshd stand-in bound to 127.0.0.1:0. It
-// really execs whatever command it is asked to run through /bin/sh -c, so
-// tests exercise a real round trip - real exit codes, real stdout/stderr,
-// a real process a context can abandon - rather than a mock that merely
-// echoes back what the test expects.
+// testSSHServer runs commands via /bin/sh on loopback to exercise exit codes,
+// streams and cancellation.
 type testSSHServer struct {
 	addr      string
 	signer    ssh.Signer

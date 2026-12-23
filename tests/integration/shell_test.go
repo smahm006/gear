@@ -9,8 +9,6 @@ import (
 	"github.com/smahm006/gear/internal/events"
 )
 
-// TestShellContract covers exit codes, separate bounded streams, retry
-// accounting, report overrides, escalation and saved results.
 func TestShellContract(t *testing.T) {
 	forBothOrders(t, func(t *testing.T, f fixture) {
 		got := f.run(t, "testdata/shell.yml")
@@ -57,8 +55,6 @@ func TestShellContract(t *testing.T) {
 	})
 }
 
-// TestShellPreview proves --check runs no command and saves no invented
-// exit status or output.
 func TestShellPreview(t *testing.T) {
 	forBothOrders(t, func(t *testing.T, f fixture) {
 		f.untouched(t, func() {
@@ -91,7 +87,6 @@ func TestShellPreview(t *testing.T) {
 	})
 }
 
-// TestShellFailure proves exhausted retries stop the host.
 func TestShellFailure(t *testing.T) {
 	forBothOrders(t, func(t *testing.T, f fixture) {
 		got := f.failEverywhere(t, "testdata/shell_failure.yml")

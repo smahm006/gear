@@ -1,8 +1,3 @@
-// Tests for D15/D34's loop scheduling: with.items resolved once per host
-// at task entry, a whole loop sharing one scheduling unit regardless of
-// how many items it resolves to, per-item retry and condition handling,
-// and one rolled-up aggregate outcome per host.
-
 package engine
 
 import (
@@ -143,10 +138,7 @@ func TestLoopResolvesDifferentItemCountsPerHost(t *testing.T) {
 }
 
 func TestLoopIsOneSchedulingUnitNotOnePerItem(t *testing.T) {
-	// With the old pre-expansion design, a loop became N separate
-	// schedulers, so onResult's host-drop decision ran N times. One
-	// engine.Task, however many items it resolves to, must still produce
-	// exactly one host-drop decision: one aggregate outcome.
+	// Count one aggregate outcome per host regardless of the number of items.
 	m := &itemRecordingModule{}
 	hosts := newHosts("solo")
 	task := Task{
@@ -382,9 +374,6 @@ func (m *hostRoutedModule) Execute(ctx context.Context, conn connection.Connecti
 	return m.pick(vars).Execute(ctx, conn, req, vars)
 }
 
-// TestLoopCancellationStopsPromptlyMidItem proves a loop sleeping out a
-// per-item retry delay is released by context cancellation rather than
-// waiting out the remaining items or the full delay.
 func TestLoopCancellationStopsPromptlyMidItem(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := &alwaysFailsModule{}

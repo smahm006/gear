@@ -1,8 +1,3 @@
-// handlers_run_test.go exercises immediate handler delivery (D3, D7)
-// end to end through Tasks.Run - the runtime half of handlers.go, wired
-// through engine.Task.Handlers and Task.deliver. Load-time validation of
-// subscribe and notify lives in validate_test.go.
-
 package tasks
 
 import (
@@ -124,9 +119,6 @@ func TestNotifyFiresIndependentlyForEachRepeatedTrigger(t *testing.T) {
 	}
 }
 
-// TestNotifyDeliversRoleThenPlaySubscribersInOrder proves the
-// implementation default: a role's own private handlers run before the
-// play's own, each in declaration order.
 func TestNotifyDeliversRoleThenPlaySubscribersInOrder(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -152,9 +144,6 @@ func TestNotifyDeliversRoleThenPlaySubscribersInOrder(t *testing.T) {
 	}
 }
 
-// TestNotifyBlockAggregateFiresExactlyOnce proves D8: a block's own
-// and.notify triggers once from its aggregate result, never once per
-// child, even though two children in it each change.
 func TestNotifyBlockAggregateFiresExactlyOnce(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -179,9 +168,6 @@ func TestNotifyBlockAggregateFiresExactlyOnce(t *testing.T) {
 	}
 }
 
-// TestNotifyLoopAggregateFiresExactlyOnce proves D15: a looping task's
-// own and.notify triggers once from the loop's aggregate, never once per
-// item.
 func TestNotifyLoopAggregateFiresExactlyOnce(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -204,9 +190,6 @@ func TestNotifyLoopAggregateFiresExactlyOnce(t *testing.T) {
 	}
 }
 
-// TestNotifyChildInsideBlockDeliversImmediatelyOnItsOwn proves D8's
-// "child notifications still run immediately": a child's own and.notify
-// fires independently of whatever the enclosing block itself declares.
 func TestNotifyChildInsideBlockDeliversImmediatelyOnItsOwn(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -229,8 +212,6 @@ func TestNotifyChildInsideBlockDeliversImmediatelyOnItsOwn(t *testing.T) {
 	}
 }
 
-// TestNotifyDynamicNameResolvesPerHost proves D5: a templated and.notify
-// renders against the host's own variables and matches by rendered name.
 func TestNotifyDynamicNameResolvesPerHost(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -249,9 +230,6 @@ func TestNotifyDynamicNameResolvesPerHost(t *testing.T) {
 	}
 }
 
-// TestNotifyDynamicNameFailsThatHostOnMiss proves D5: a templated
-// and.notify resolving to a name with no visible subscriber is a hard
-// error for that host, not a silent no-op.
 func TestNotifyDynamicNameFailsThatHostOnMiss(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")
@@ -282,9 +260,6 @@ func TestNotifyDynamicNameFailsThatHostOnMiss(t *testing.T) {
 	}
 }
 
-// TestNotifyHandlerFailureStopsSubsequentWork proves D7: an unhandled
-// handler failure uses the normal failure policy and drops the host, so
-// no later task in the play runs for it.
 func TestNotifyHandlerFailureStopsSubsequentWork(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "solo")

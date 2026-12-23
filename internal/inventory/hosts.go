@@ -21,9 +21,8 @@ func NewHost(name string) *Host {
 	}
 }
 
-// IsLocal reports whether h should be driven through the local connection
-// rather than ssh (D9). gear_connection, if set, decides it outright;
-// otherwise a host named "localhost" is local and everything else is ssh.
+// IsLocal honors gear_connection when set. Otherwise only localhost uses local
+// execution.
 func (h *Host) IsLocal() bool {
 	if connection, ok := h.Var("gear_connection"); ok {
 		return fmt.Sprint(connection) == "local"
