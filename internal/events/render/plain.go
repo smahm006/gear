@@ -129,8 +129,8 @@ func (p *Plain) handleSummary(e events.Summary) {
 	fmt.Fprintln(p.w, "SUMMARY")
 	for _, host := range slices.Sorted(maps.Keys(e.Counts)) {
 		c := e.Counts[host]
-		fmt.Fprintf(p.w, "  %-20s ok=%d changed=%d failed=%d skipped=%d\n",
-			host, c.OK, c.Changed, c.Failed, c.Skipped)
+		fmt.Fprintf(p.w, "  %-20s ok=%d changed=%d failed=%d skipped=%d potential=%d\n",
+			host, c.OK, c.Changed, c.Failed, c.Skipped, c.Potential)
 	}
 }
 

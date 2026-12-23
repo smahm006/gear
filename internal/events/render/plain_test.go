@@ -118,6 +118,21 @@ func TestPlainSummary(t *testing.T) {
 	}
 }
 
+// TestPlainSummaryShowsPotentialDistinctFromSkipped proves D6: the
+// summary line surfaces potential separately from skipped, so an operator
+// can tell an unresolved shell preview's notification from an ordinary
+// skip at a glance.
+func TestPlainSummaryShowsPotentialDistinctFromSkipped(t *testing.T) {
+	out := renderEvents(t, 0, events.Summary{
+		Counts: map[string]events.HostCounts{
+			"h1": {Skipped: 1, Potential: 2},
+		},
+	})
+	if !strings.Contains(out, "skipped=1") || !strings.Contains(out, "potential=2") {
+		t.Errorf("output missing distinct skipped/potential counts: %q", out)
+	}
+}
+
 func TestPlainEchoIsVisibleAtLevelZero(t *testing.T) {
 	out := renderEvents(t, 0, events.TaskEcho{Host: "h1", Message: "hello world"})
 	if !strings.Contains(out, "h1: hello world") {

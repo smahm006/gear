@@ -93,7 +93,7 @@ func TestReportRetiresChangedWhenAndFailedWhen(t *testing.T) {
 func TestReportApplyIsANoOpWithNeitherAxisSet(t *testing.T) {
 	r := &Report{}
 	resp := &exchange.TaskResponse{Type: exchange.Created}
-	err := r.apply(&engine.TaskOutcome{Response: resp}, nil)
+	err := r.apply(&engine.TaskOutcome{Response: resp}, nil, false)
 	if err != nil || resp.Type != exchange.Created {
 		t.Fatalf("apply = %+v, %v, want the original verdict untouched", resp, err)
 	}
@@ -102,7 +102,7 @@ func TestReportApplyIsANoOpWithNeitherAxisSet(t *testing.T) {
 func TestReportApplyKeepsSkippedWorkSkipped(t *testing.T) {
 	r := &Report{Changed: mustCondition(t, "true"), Failed: mustCondition(t, "true")}
 	resp := &exchange.TaskResponse{Type: exchange.Skipped}
-	err := r.apply(&engine.TaskOutcome{Response: resp}, nil)
+	err := r.apply(&engine.TaskOutcome{Response: resp}, nil, false)
 	if err != nil || resp.Type != exchange.Skipped {
 		t.Fatalf("apply(skipped) = %+v, %v, want Skipped untouched", resp, err)
 	}
@@ -112,7 +112,7 @@ func TestReportApplyNeverMasksAnExistingResponseError(t *testing.T) {
 	boom := errors.New("boom")
 	r := &Report{Failed: mustCondition(t, "false")}
 	resp := &exchange.TaskResponse{Type: exchange.Failed, Error: boom}
-	err := r.apply(&engine.TaskOutcome{Response: resp}, nil)
+	err := r.apply(&engine.TaskOutcome{Response: resp}, nil, false)
 	if err != nil || resp.Error != boom || resp.Type != exchange.Failed {
 		t.Fatalf("apply(infra error) = %+v, %v, want the original error and Failed type untouched", resp, err)
 	}

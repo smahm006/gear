@@ -237,6 +237,62 @@ func TestResolveUnavailableSkippedFieldIsDistinctFromUndefined(t *testing.T) {
 	}
 }
 
+// TestResolveUnavailableDiagnosticIsConsistentAcrossSkipCauses proves
+// D38's "the same unavailable-output diagnostic for different skip
+// causes" - a condition skip, a check-mode preview and an empty-items
+// skip all report the identical UnavailableSkippedFieldError shape for a
+// missing module output.
+func TestResolveUnavailableDiagnosticIsConsistentAcrossSkipCauses(t *testing.T) {
+	for _, reason := range []string{"condition", "check_mode", "empty_items"} {
+		t.Run(reason, func(t *testing.T) {
+			vars := map[string]interface{}{
+				"cpu": map[string]interface{}{"skipped": true, "skip_reason": reason, "changed": false, "failed": false},
+			}
+			_, err := Resolve("{{ .cpu.out }}", vars)
+			var unavailable *UnavailableSkippedFieldError
+			if !errors.As(err, &unavailable) || unavailable.Path != "cpu.out" {
+				t.Fatalf("skip_reason=%s: Resolve(.cpu.out) = %T %v, want *UnavailableSkippedFieldError for cpu.out", reason, err, err)
+			}
+		})
+	}
+}
+
+// TestResolveUnavailableDiagnosticIgnoresStaleSaveContents proves the
+// diagnostic reads only the current value under a save name - a stale
+// save replaced by a later skip (D17's "later assignment replaces
+// earlier") never leaves a prior real rc/out/err reachable, nor does its
+// absence change which error a missing field now reports.
+func TestResolveUnavailableDiagnosticIgnoresStaleSaveContents(t *testing.T) {
+	// The first run's real result would have carried rc/out/err; D18's
+	// whole-value replace means none of that survives once "cpu" is
+	// reassigned to a later skip under the same name.
+	vars := map[string]interface{}{
+		"cpu": map[string]interface{}{"skipped": true, "skip_reason": "check_mode", "check_mode": true, "changed": false, "failed": false},
+	}
+	_, err := Resolve("{{ .cpu.out }}", vars)
+	var unavailable *UnavailableSkippedFieldError
+	if !errors.As(err, &unavailable) || unavailable.Path != "cpu.out" {
+		t.Fatalf("Resolve(.cpu.out) after a stale save was replaced = %T %v, want *UnavailableSkippedFieldError for cpu.out", err, err)
+	}
+}
+
+// TestResolveTagFilteredAbsenceIsOrdinaryUndefined proves a save whose
+// producing task never ran at all - filtered out by tags, so it was never
+// even skipped - is a plain UndefinedPathError for the save name itself,
+// never the skipped-field diagnostic D38 reserves for a task that did run
+// (or was itself skipped) and left a known result shape behind.
+func TestResolveTagFilteredAbsenceIsOrdinaryUndefined(t *testing.T) {
+	vars := map[string]interface{}{}
+	_, err := Resolve("{{ .cpu.out }}", vars)
+	var undefined *UndefinedPathError
+	if !errors.As(err, &undefined) {
+		t.Fatalf("Resolve(.cpu.out) with no save at all = %T %v, want *UndefinedPathError for cpu itself", err, err)
+	}
+	if undefined.Path != "cpu" {
+		t.Errorf("Path = %q, want %q - the whole save is missing, not just one of its fields", undefined.Path, "cpu")
+	}
+}
+
 func TestResolveContextualLookupErrorOnNonMapping(t *testing.T) {
 	vars := map[string]interface{}{"hostname": "web01"}
 	_, err := Resolve("{{ .hostname.arch }}", vars)

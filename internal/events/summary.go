@@ -6,6 +6,11 @@ type HostCounts struct {
 	Changed int
 	Failed  int
 	Skipped int
+	// Potential counts check-mode shell previews whose predicted change
+	// could not be ruled out (D6) - distinct from Skipped, an ordinary
+	// preview or condition skip, and from Changed, a predicted change
+	// backed by query evidence.
+	Potential int
 }
 
 // Tally accumulates per-host outcomes in delivery order.
@@ -34,6 +39,8 @@ func (t *Tally) Record(host string, v Verdict) {
 		c.Failed++
 	case VerdictSkipped:
 		c.Skipped++
+	case VerdictPotential:
+		c.Potential++
 	}
 }
 

@@ -175,6 +175,32 @@ func TestJSONLInterleavedRoles(t *testing.T) {
 	}
 }
 
+// TestJSONLCheckStatusCarriesPotential proves D6: a check-mode shell
+// preview whose notification could not be ruled out carries that
+// uncertainty through to the log line, distinct from an ordinary
+// omitted-field preview.
+func TestJSONLCheckStatusCarriesPotential(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSONL(&buf, "run-1", time.Unix(0, 0), 0)
+	j.Handle(events.Envelope{Event: events.TaskCheckStatus{Host: "h1", Verdict: events.CheckWouldExecute, Potential: true}})
+
+	lines := parseLines(t, &buf)
+	if len(lines) != 1 || lines[0].Kind != "task_check_status" || !lines[0].Potential {
+		t.Fatalf("lines = %+v, want one task_check_status line with potential=true", lines)
+	}
+}
+
+func TestJSONLSummaryCarriesPotentialCount(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSONL(&buf, "run-1", time.Unix(0, 0), 0)
+	j.Handle(events.Envelope{Event: events.Summary{Counts: map[string]events.HostCounts{"h1": {Potential: 1}}}})
+
+	lines := parseLines(t, &buf)
+	if len(lines) != 1 || lines[0].Counts["h1"].Potential != 1 {
+		t.Fatalf("lines = %+v, want summary Counts[h1].Potential = 1", lines)
+	}
+}
+
 func TestJSONLSkipHasNoExitStatus(t *testing.T) {
 	var buf bytes.Buffer
 	j := NewJSONL(&buf, "run", time.Time{}, 0)

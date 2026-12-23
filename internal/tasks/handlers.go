@@ -56,6 +56,6 @@ func (t *Task) handlerDispatcher(rs *state.RunState, targets map[string]*connect
 		if len(matches) == 0 {
 			return nil, &UnmatchedDynamicNotifyError{Task: t.Name, Name: name}
 		}
-		return matches.steps(rs, targets)
+		return matches.steps(rs, targets, false)
 	}
 }

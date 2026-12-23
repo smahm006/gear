@@ -101,6 +101,16 @@ type TaskResponse struct {
 	// including the initial one (D1, D14). Zero for a task with no
 	// and.retry configured - not every task counts attempts.
 	Attempts int
+	// Potential reports an unconfirmed predicted change under check mode
+	// (D6): true only for a skipped preview whose originating request
+	// could not be proven to change anything without actually running it -
+	// a shell preview, since Query never observes state to compare, unless
+	// report.changed resolves to a known false without the unavailable
+	// attempt fields a real execution would have supplied. Never set for a
+	// response with evidence of its own, such as a query verdict,
+	// which reports its predicted change through Result's "changed"
+	// instead. False for every non-preview response.
+	Potential bool
 }
 
 // NewTaskResponse returns a zero-value response. Callers that run a

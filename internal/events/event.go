@@ -22,6 +22,11 @@ const (
 	VerdictChanged
 	VerdictFailed
 	VerdictSkipped
+	// VerdictPotential reports a check-mode shell preview whose predicted
+	// change could not be ruled out (D6) - distinct from VerdictSkipped,
+	// an ordinary preview or condition skip with nothing to notify, and
+	// from VerdictChanged, a preview with query evidence of its own.
+	VerdictPotential
 )
 
 func (v Verdict) String() string {
@@ -34,6 +39,8 @@ func (v Verdict) String() string {
 		return "failed"
 	case VerdictSkipped:
 		return "skipped"
+	case VerdictPotential:
+		return "potential"
 	default:
 		return "unknown"
 	}
@@ -127,8 +134,13 @@ type TaskCheckStatus struct {
 	Task            string
 	Verdict         CheckVerdict
 	PredictedChange *bool
-	Message         string
-	Changes         []string
+	// Potential reports D6's "mark its possible notification as potential"
+	// for a CheckWouldExecute preview (a shell task) whose report.changed
+	// could not be confirmed false without running it. Meaningless for
+	// every other Verdict, which already has query evidence of its own.
+	Potential bool
+	Message   string
+	Changes   []string
 }
 
 func (TaskCheckStatus) event() {}
@@ -136,6 +148,9 @@ func (TaskCheckStatus) event() {}
 // Outcome resolves a preview for the summary without losing the query verdict.
 func (e TaskCheckStatus) Outcome() Verdict {
 	if e.Verdict == CheckWouldExecute {
+		if e.Potential {
+			return VerdictPotential
+		}
 		return VerdictSkipped
 	}
 	changed := e.Verdict != CheckMatched

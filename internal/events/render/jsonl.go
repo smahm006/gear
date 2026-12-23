@@ -15,6 +15,7 @@ import (
 type line struct {
 	Iteration       int                          `json:"iteration,omitempty"`
 	PredictedChange *bool                        `json:"predicted_change,omitempty"`
+	Potential       bool                         `json:"potential,omitempty"`
 	RunID           string                       `json:"run_id"`
 	Time            time.Time                    `json:"time"`
 	Elapsed         float64                      `json:"elapsed_seconds"`
@@ -83,6 +84,7 @@ func (j *JSONL) Handle(env events.Envelope) {
 		l.Task = e.Task
 	case events.TaskCheckStatus:
 		l.PredictedChange = e.PredictedChange
+		l.Potential = e.Potential
 		l.Message = e.Message
 		l.Kind = "task_check_status"
 		l.Host = e.Host

@@ -46,3 +46,35 @@ func TestTallySummaryEvent(t *testing.T) {
 		t.Errorf("Summary() = %#v, want %#v", s, want)
 	}
 }
+
+// TestTallyCountsPotentialDistinctFromSkippedAndChanged proves D6: a
+// check-mode shell preview whose change could not be ruled out tallies
+// under its own bucket, never conflated with an ordinary skip (ok nothing
+// to notify) or a predicted change backed by query evidence.
+func TestTallyCountsPotentialDistinctFromSkippedAndChanged(t *testing.T) {
+	tally := NewTally()
+	tally.Record("h1", VerdictSkipped)
+	tally.Record("h1", VerdictPotential)
+	tally.Record("h1", VerdictChanged)
+
+	want := map[string]HostCounts{"h1": {Changed: 1, Skipped: 1, Potential: 1}}
+	if got := tally.Counts(); !reflect.DeepEqual(got, want) {
+		t.Errorf("Counts() = %#v, want %#v", got, want)
+	}
+}
+
+// TestTaskCheckStatusOutcomeDistinguishesPotentialFromSkipped proves
+// TaskCheckStatus.Outcome resolves a CheckWouldExecute preview to
+// VerdictPotential only when Potential is set - an ordinary shell preview
+// with nothing to notify still resolves to VerdictSkipped, exactly as
+// before D6.
+func TestTaskCheckStatusOutcomeDistinguishesPotentialFromSkipped(t *testing.T) {
+	ordinary := TaskCheckStatus{Verdict: CheckWouldExecute}
+	if got := ordinary.Outcome(); got != VerdictSkipped {
+		t.Errorf("Outcome() = %v, want VerdictSkipped for an ordinary shell preview", got)
+	}
+	potential := TaskCheckStatus{Verdict: CheckWouldExecute, Potential: true}
+	if got := potential.Outcome(); got != VerdictPotential {
+		t.Errorf("Outcome() = %v, want VerdictPotential when the preview cannot rule out a change", got)
+	}
+}

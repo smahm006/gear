@@ -88,7 +88,14 @@ func parseReportExpr(field string, node *yamlx.Node) (*templar.Condition, error)
 // apply evaluates both axes against the same raw result. A shell preview
 // has no process output. Query previews retain the query evidence even if
 // the reported change differs or an expression cannot yet be resolved.
-func (r *Report) apply(out *engine.TaskOutcome, vars map[string]any) error {
+// notify is D6's own gate: only a task that actually declares and.notify
+// needs its shell preview's Potential resolved at all - a plain preview
+// with nothing to notify stays exactly the ordinary skip it always was.
+func (r *Report) apply(out *engine.TaskOutcome, vars map[string]any, notify bool) error {
+	if notify && shellPreview(out) {
+		r.applyShellPreview(out, vars)
+		return nil
+	}
 	if r == nil || (r.Changed == nil && r.Failed == nil) {
 		return nil
 	}
@@ -127,6 +134,40 @@ func reportValue(condition *templar.Condition, vars map[string]any, fallback boo
 		return fallback, nil
 	}
 	return condition.Eval(vars)
+}
+
+// shellPreview reports a shell task previewed under --check (D6, D38): the
+// command never ran, so none of the raw attempt fields report.changed
+// might read - .rc, .out, .err - were ever produced. Distinct from a query
+// preview, whose Query already observed real state to compare.
+func shellPreview(out *engine.TaskOutcome) bool {
+	resp := out.Response
+	return resp.Type == exchange.Skipped && resp.CheckMode && out.Request != nil && out.Request.Type == exchange.Execute
+}
+
+// applyShellPreview resolves D6's "mark its possible notification as
+// potential unless a known false change report rules it out". report.changed
+// can only rule the notification out when it resolves without touching an
+// unavailable attempt field - an omitted report.changed is exactly as
+// unresolvable as one, since D12's own "a successful execution counts as
+// changed" default is itself contingent on a command that never ran.
+// Result's own "changed" field is left exactly as BuildResult computed it
+// (always false here, D38) - Potential is the only place this uncertainty
+// is recorded, so a preview never claims to know what it does not.
+func (r *Report) applyShellPreview(out *engine.TaskOutcome, vars map[string]any) {
+	if r == nil || r.Changed == nil {
+		out.Response.Potential = true
+		return
+	}
+	raw := make(map[string]any, len(vars)+len(out.Result))
+	maps.Copy(raw, vars)
+	maps.Copy(raw, out.Result)
+	changed, err := r.Changed.Eval(raw)
+	if err != nil {
+		out.Response.Potential = true
+		return
+	}
+	out.Response.Potential = changed
 }
 
 func reportError(out *engine.TaskOutcome, axis string, err error) error {

@@ -41,6 +41,7 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 			Verdict:         checkVerdictFromRequest(outcome.Request.Type),
 			Changes:         outcome.Request.Changes,
 			PredictedChange: &changed, Message: resp.Message,
+			Potential: resp.Potential,
 		})
 		return
 	}

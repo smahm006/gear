@@ -57,7 +57,7 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	if len(hosts) == 0 {
 		return &NoLiveHostsError{Task: ts[0].Name}
 	}
-	steps, err := ts.steps(rs, targets)
+	steps, err := ts.steps(rs, targets, false)
 	if err != nil {
 		return err
 	}
@@ -112,8 +112,15 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 // scheduling unit regardless of how many items it resolves to (D34), so
 // unlike items themselves, which differ per host, this list never
 // expands per item. Banners are shared across hosts and items, while
-// conditions see the saved values from the preceding step.
-func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target) ([]engine.Task, error) {
+// conditions see the saved values from the preceding step. inBlock marks
+// a recursive call building a block's own children (D6, D38): a block
+// child's own shell preview must resolve Potential regardless of whether
+// it personally declares and.notify, since the enclosing block's own
+// aggregate trigger - the thing that actually matters - folds every
+// child's uncertainty up to its own single notification. A standalone
+// task with no notify anywhere in its own chain has nothing to fold
+// Potential into, so it stays exactly the ordinary skip it always was.
+func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target, inBlock bool) ([]engine.Task, error) {
 	var steps []engine.Task
 	var previous *scope
 	for _, t := range ts {
@@ -136,7 +143,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 		retries, delay, onFailure := retryPolicy(t.And)
 
 		if t.Block != nil {
-			children, err := t.Block.Tasks.steps(rs, targets)
+			children, err := t.Block.Tasks.steps(rs, targets, true)
 			if err != nil {
 				return nil, err
 			}
@@ -147,7 +154,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 			step := engine.Task{
 				Name:      t.Name,
 				Role:      role,
-				Report:    t.Report.apply,
+				Report:    func(out *engine.TaskOutcome, vars map[string]any) error { return t.Report.apply(out, vars, false) },
 				Save:      t.Save,
 				OnFailure: onFailure,
 				Enter:     enter,
@@ -167,11 +174,12 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 			banner()
 			return t.admit(ctx, rs, h, targets[h.Name], item)
 		}
+		notifies := t.notify() != "" || inBlock
 		step := engine.Task{
 			Name:      t.Name,
 			Role:      role,
 			Module:    t.Module,
-			Report:    t.Report.apply,
+			Report:    func(out *engine.TaskOutcome, vars map[string]any) error { return t.Report.apply(out, vars, notifies) },
 			Save:      t.Save,
 			Prepare:   prepare,
 			Admit:     admit,

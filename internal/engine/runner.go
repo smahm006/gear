@@ -451,6 +451,7 @@ type blockAccumulator struct {
 	errs        map[string]error
 	changed     map[string]bool
 	failed      map[string]bool
+	potential   map[string]bool
 	sawExecuted map[string]bool
 	stopped     map[string]bool
 	disposition map[string]exchange.Disposition
@@ -462,6 +463,7 @@ func newBlockAccumulator() *blockAccumulator {
 		errs:        map[string]error{},
 		changed:     map[string]bool{},
 		failed:      map[string]bool{},
+		potential:   map[string]bool{},
 		sawExecuted: map[string]bool{},
 		stopped:     map[string]bool{},
 		disposition: map[string]exchange.Disposition{},
@@ -495,6 +497,9 @@ func (a *blockAccumulator) fold(out TaskOutcome) {
 	if f, _ := out.Result["failed"].(bool); f {
 		a.failed[out.Host] = true
 	}
+	if out.Response != nil && out.Response.Potential {
+		a.potential[out.Host] = true
+	}
 	if out.Save != "" {
 		a.entries[out.Host] = append(a.entries[out.Host], exchange.BlockChildEntry{Save: out.Save, Result: out.Result})
 	}
@@ -517,6 +522,7 @@ func (a *blockAccumulator) finalize(block Task, host string, check bool) TaskOut
 	a.mu.Lock()
 	err := a.errs[host]
 	changed, failed, sawExecuted := a.changed[host], a.failed[host], a.sawExecuted[host]
+	potential := a.potential[host]
 	stopped, disposition := a.stopped[host], a.disposition[host]
 	entries := a.entries[host]
 	a.mu.Unlock()
@@ -535,7 +541,7 @@ func (a *blockAccumulator) finalize(block Task, host string, check bool) TaskOut
 		disposition = exchange.Ignore
 	}
 	allSkipped := !sawExecuted
-	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check}
+	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check, Potential: potential}
 	out.Result = exchange.BuildBlockAggregate(block.Save != "", entries, changed, failed, allSkipped)
 	return out
 }
@@ -603,7 +609,11 @@ func (t Task) runCore(ctx context.Context, h Host, check bool, sem capacity, onI
 // this task's single final outcome, whatever nesting produced it -
 // reports a successful, non-failed change (D3, D7): a Go error, a failed
 // host, an ignored failure and an unchanged or skipped result never
-// trigger anything. By the time out is returned, every fork and target
+// trigger anything. A check-mode preview that cannot prove its change
+// (out.Response.Potential, D6) still simulates delivery - every step
+// below runs under the same check flag, so nothing it reaches ever
+// mutates managed state regardless of whether the trigger was definite or
+// merely potential. By the time out is returned, every fork and target
 // lock this task's own attempts held is already released (D35), so a
 // handler reaching the same target never deadlocks. Each matching
 // handler runs in full, including its own retries, before the next;
@@ -615,7 +625,7 @@ func (t Task) deliver(ctx context.Context, h Host, check bool, sem capacity, onI
 	}
 	changed, _ := out.Result["changed"].(bool)
 	failed, _ := out.Result["failed"].(bool)
-	if !changed || failed {
+	if failed || (!changed && !out.Response.Potential) {
 		return out
 	}
 	steps, err := t.Handlers(ctx, &h)
@@ -682,6 +692,7 @@ func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, ite
 	save := t.Save != ""
 	var entries []exchange.AggregateEntry
 	changed, failed, allSkipped := false, false, true
+	potential := false
 	disposition := exchange.Drop
 	stopped := false
 
@@ -709,6 +720,9 @@ func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, ite
 		if f, _ := one.Result["failed"].(bool); f {
 			failed = true
 		}
+		if one.Response.Potential {
+			potential = true
+		}
 		if save {
 			entries = append(entries, exchange.AggregateEntry{Key: item.Key, Item: item.Value, Result: one.Result})
 		}
@@ -728,7 +742,7 @@ func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, ite
 		disposition = exchange.Ignore
 	}
 
-	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check}
+	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check, Potential: potential}
 	out.Result = exchange.BuildAggregate(keyed, entries, changed, failed, allSkipped)
 	return out
 }
@@ -759,6 +773,7 @@ func (t Task) runBlockOnce(ctx context.Context, h Host, check bool, sem capacity
 
 	var entries []exchange.BlockChildEntry
 	changed, failed, sawExecuted, stopped := false, false, false, false
+	potential := false
 	disposition := exchange.Drop
 	for _, child := range t.Children {
 		child.abort = t.abort
@@ -783,6 +798,9 @@ func (t Task) runBlockOnce(ctx context.Context, h Host, check bool, sem capacity
 		if f, _ := one.Result["failed"].(bool); f {
 			failed = true
 		}
+		if one.Response.Potential {
+			potential = true
+		}
 		if child.Save != "" {
 			entries = append(entries, exchange.BlockChildEntry{Save: child.Save, Result: one.Result})
 		}
@@ -804,7 +822,7 @@ func (t Task) runBlockOnce(ctx context.Context, h Host, check bool, sem capacity
 	}
 
 	allSkipped := !sawExecuted
-	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check}
+	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check, Potential: potential}
 	out.Result = exchange.BuildBlockAggregate(t.Save != "", entries, changed, failed, allSkipped)
 	if t.Report != nil {
 		if err := t.Report(&out, h.Vars); err != nil {
@@ -837,6 +855,7 @@ func (t Task) runBlockLoop(ctx context.Context, h Host, check bool, sem capacity
 	save := t.Save != ""
 	var entries []exchange.AggregateEntry
 	changed, failed, allSkipped := false, false, true
+	potential := false
 	disposition := exchange.Drop
 	stopped := false
 
@@ -869,6 +888,9 @@ func (t Task) runBlockLoop(ctx context.Context, h Host, check bool, sem capacity
 		if f, _ := one.Result["failed"].(bool); f {
 			failed = true
 		}
+		if one.Response.Potential {
+			potential = true
+		}
 		if save {
 			entries = append(entries, exchange.AggregateEntry{Key: item.Key, Item: item.Value, Result: one.Result})
 		}
@@ -882,7 +904,7 @@ func (t Task) runBlockLoop(ctx context.Context, h Host, check bool, sem capacity
 		disposition = exchange.Ignore
 	}
 
-	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check}
+	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check, Potential: potential}
 	out.Result = exchange.BuildAggregate(keyed, entries, changed, failed, allSkipped)
 	return out
 }
