@@ -62,6 +62,10 @@ export default defineConfig({
                 { text: 'Templates', link: '/guide/template' },
                 { text: 'Conditions', link: '/guide/condition' },
                 { text: 'Facts', link: '/guide/fact' },
+                { text: 'Execution', link: '/guide/execution' },
+                { text: 'Handlers', link: '/guide/handlers' },
+                { text: 'Failures', link: '/guide/failure' },
+                { text: 'Previewing changes', link: '/guide/preview' },
               ],
             }
           : section,

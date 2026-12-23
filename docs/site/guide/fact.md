@@ -74,3 +74,5 @@ but stores the result for the host that the task ran for.
 
 There is no fact or variable holding the inventory name of a host. Set one in
 the host's `vars` if a task needs it.
+
+Next: [Execution](./execution).

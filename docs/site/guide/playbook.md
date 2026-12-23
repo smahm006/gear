@@ -52,6 +52,7 @@ All three are optional. A role's entry takes `role`, `vars` and `tags`. See
 
 Hosts work through the tasks together: by default every host finishes a task
 before any host starts the next.
+[Execution](./execution) explains the alternative.
 
 ## Where paths resolve
 

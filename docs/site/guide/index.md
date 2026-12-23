@@ -25,6 +25,10 @@ differs. Use `report.changed` to tell Gear how to interpret the result.
 6. [Templates](./template) - put values into task parameters.
 7. [Conditions](./condition) - decide whether a task runs.
 8. [Facts](./fact) - learn about a host before acting on it.
+9. [Execution](./execution) - know when and where each task runs.
+10. [Handlers](./handlers) - react to changes.
+11. [Failures](./failure) - decide what happens when something goes wrong.
+12. [Previewing changes](./preview) - see what a run would do.
 
 Blocks marked **Fragment** show part of a file. A set marked **Runnable input**
 is complete and can be saved and run as shown.
