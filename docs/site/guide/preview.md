@@ -92,6 +92,6 @@ A preview describes each task against the host as it is now.
   have made.
 - A predicted write can still fail, for example on permissions.
 - Anything that depends on command output is unknown.
-- A saved preview has no `attempts`, because nothing was retried.
+- A previewed command has no `attempts`, because it was never run.
 
 Back to the [guide index](./).

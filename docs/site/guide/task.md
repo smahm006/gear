@@ -24,13 +24,13 @@ a few modifiers that every task accepts.
 
 | Tag | Purpose |
 | --- | --- |
-| `!shell` | Run a command |
-| `!set` | Assign variables |
-| `!facts` | Gather facts about the host |
-| `!echo` | Print a message |
-| `!debug` | Print variables |
-| `!fail` | Fail with a message |
-| `!assert` | Fail unless a condition holds |
+| [`!shell`](../modules/shell) | Run a command |
+| [`!set`](../modules/set) | Assign variables |
+| [`!facts`](../modules/facts) | Gather facts about the host |
+| [`!echo`](../modules/echo) | Print a message |
+| [`!debug`](../modules/debug) | Print variables |
+| [`!fail`](../modules/fail) | Fail with a message |
+| [`!assert`](../modules/assert) | Fail unless a condition holds |
 
 `!block` is not a module. It groups tasks under shared settings.
 

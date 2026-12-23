@@ -68,7 +68,20 @@ export default defineConfig({
                 { text: 'Previewing changes', link: '/guide/preview' },
               ],
             }
-          : section,
+          : section.link === '/modules/'
+            ? {
+                ...section,
+                items: [
+                  { text: 'Shell', link: '/modules/shell' },
+                  { text: 'Set', link: '/modules/set' },
+                  { text: 'Facts', link: '/modules/facts' },
+                  { text: 'Echo', link: '/modules/echo' },
+                  { text: 'Debug', link: '/modules/debug' },
+                  { text: 'Fail', link: '/modules/fail' },
+                  { text: 'Assert', link: '/modules/assert' },
+                ],
+              }
+            : section,
     ),
     socialLinks: [{ icon: 'github', link: 'https://github.com/smahm006/gear' }],
     search: { provider: 'local' },
