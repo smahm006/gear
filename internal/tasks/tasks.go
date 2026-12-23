@@ -59,8 +59,12 @@ type Task struct {
 	scope  *scope
 	Name   string `yaml:"name"`
 	Module engine.Module
-	With   *modules.With `yaml:"with"`
-	And    *modules.And  `yaml:"and"`
+	// Block is !block's own nested task list (D8) - nil for an ordinary
+	// task. A block has neither a Module nor a remote command of its
+	// own, so the two fields are mutually exclusive.
+	Block *Block
+	With  *modules.With `yaml:"with"`
+	And   *modules.And  `yaml:"and"`
 	// Save is D1's task-level save keyword - the host variable name this
 	// task's result is bound under once it finalises. A module never owns
 	// this itself.
@@ -127,6 +131,17 @@ func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
 		}
 		t.condition = condition
 	}
+	if yamlx.NodeTag(normalized) == "block" {
+		if t.And.HasRetryOrDelay() {
+			return ErrBlockRetryNotAllowed
+		}
+		block := &Block{}
+		if err := yamlx.Decode(moduleNode, block); err != nil {
+			return err
+		}
+		t.Block = block
+		return nil
+	}
 	m, err := decodeModule(moduleNode)
 	if err != nil {
 		return err
@@ -159,23 +174,119 @@ func (t *Tasks) Load(path string, handlers bool) error {
 	return Validate(*t, handlers)
 }
 
-// A scope belongs to one role invocation or one pre/post section.
-// Hosts can advance through scopes independently.
+// A scope belongs to one role invocation, one pre/post section, or one
+// block nested inside either. Hosts can advance through scopes
+// independently. A block scope's parent is the scope lexically enclosing
+// it - the role (or outer block) it is nested in - so tags, sudo and
+// delegate_to inherit through arbitrarily deep nesting while role and
+// defaults, which a block never declares itself, resolve from the
+// nearest ancestor that does (D9, D11).
 type scope struct {
+	parent   *scope
 	role     string
 	defaults map[string]any
 	tags     []string
+	// sudo and delegateTo are this scope's own explicit with.sudo /
+	// with.delegate_to, set only for a block scope - a role or pre/post
+	// section never carries either itself (D11 ranks the play tier
+	// separately, outside any scope).
+	sudo        modules.SudoSetting
+	delegateTo  string
+	delegateSet bool
+}
+
+// root returns the outermost scope in s's chain - the role or pre/post
+// section a block, however deeply nested, ultimately belongs to.
+func (s *scope) root() *scope {
+	for s.parent != nil {
+		s = s.parent
+	}
+	return s
+}
+
+// effectiveRole resolves the nearest ancestor's role name - always the
+// root's, since only a role or pre/post section ever sets it.
+func (s *scope) effectiveRole() string {
+	if s == nil {
+		return ""
+	}
+	return s.root().role
+}
+
+// effectiveDefaults resolves the nearest ancestor's role defaults - again
+// always the root's, for the same reason as effectiveRole.
+func (s *scope) effectiveDefaults() map[string]any {
+	if s == nil {
+		return nil
+	}
+	return s.root().defaults
+}
+
+// effectiveSudo walks from s outward, innermost block first, reporting
+// the nearest explicit with.sudo (D11). set is false when no scope in
+// the chain declared one, so the caller falls through to the next
+// precedence tier.
+func (s *scope) effectiveSudo() (user string, set bool) {
+	for cur := s; cur != nil; cur = cur.parent {
+		if user, set := cur.sudo.Resolved(); set {
+			return user, set
+		}
+	}
+	return "", false
+}
+
+// effectiveDelegate walks from s outward, innermost block first,
+// reporting the nearest explicit with.delegate_to (D9, D10).
+func (s *scope) effectiveDelegate() (name string, set bool) {
+	for cur := s; cur != nil; cur = cur.parent {
+		if cur.delegateSet {
+			return cur.delegateTo, true
+		}
+	}
+	return "", false
 }
 
 // Scoped binds a task list to its defaults and role-level tags without
-// mutating the parsed tasks.
+// mutating the parsed tasks, recursing into any nested block so its own
+// children inherit through a child scope instead (D9).
 func (ts Tasks) Scoped(role string, defaults map[string]any, tags []string) Tasks {
 	section := &scope{role: role, defaults: defaults, tags: tags}
+	return ts.scopedTo(section)
+}
+
+// scopedTo assigns section to every task in ts, recursing into a block's
+// own children under a fresh child scope that carries only what that
+// block itself declares - its own tags, sudo and delegate_to - with
+// section as its parent (D9).
+func (ts Tasks) scopedTo(section *scope) Tasks {
 	out := make(Tasks, len(ts))
 	for i, t := range ts {
 		task := *t
 		task.scope = section
+		if task.Block != nil {
+			block := *task.Block
+			block.Tasks = block.Tasks.scopedTo(task.blockScope(section))
+			task.Block = &block
+		}
 		out[i] = &task
 	}
 	return out
+}
+
+// blockScope builds the child scope a block's own tasks inherit through:
+// parent is the scope enclosing the block itself, so tags, sudo and
+// delegate_to still resolve outward from here for any descendant that
+// leaves its own unset.
+func (t *Task) blockScope(parent *scope) *scope {
+	child := &scope{parent: parent}
+	if t.With == nil {
+		return child
+	}
+	child.tags = t.With.Tags
+	child.sudo = t.With.Sudo
+	if t.With.DelegateTo != "" {
+		child.delegateTo = t.With.DelegateTo
+		child.delegateSet = true
+	}
+	return child
 }

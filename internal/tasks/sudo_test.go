@@ -68,7 +68,7 @@ func TestResolveSudo(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := resolveSudo(tc.cliSudo, tc.playSudo, tc.with, tc.host); got != tc.want {
+			if got := resolveSudo(tc.cliSudo, tc.playSudo, tc.with, nil, tc.host); got != tc.want {
 				t.Errorf("resolveSudo(%q, %+v, %+v, %+v) = %q, want %q", tc.cliSudo, tc.playSudo, tc.with, tc.host, got, tc.want)
 			}
 		})

@@ -118,11 +118,13 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 	var previous *scope
 	for _, t := range ts {
 		var role string
+		var root *scope
 		if t.scope != nil {
-			role = t.scope.role
+			root = t.scope.root()
+			role = root.role
 		}
-		first := previous != t.scope && role != ""
-		previous = t.scope
+		first := previous != root && role != ""
+		previous = root
 		banner := sync.OnceFunc(func() {
 			if first {
 				rs.Bus.Publish(events.RoleStart{Role: role})
@@ -162,11 +164,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 // condition evaluation - with.items is resolved against exactly this
 // view (D15), once per host, before any attempt.
 func (t *Task) baseVars(rs *state.RunState, host string) map[string]any {
-	var defaults map[string]any
-	if t.scope != nil {
-		defaults = t.scope.defaults
-	}
-	return rs.TaskVariables(host, defaults)
+	return rs.TaskVariables(host, t.scope.effectiveDefaults())
 }
 
 // resolveVars builds a private view once per attempt, before target selection.
@@ -196,10 +194,18 @@ func (t *Task) resolveVars(rs *state.RunState, host string, item any, sudo strin
 // and local aliases - never just the play's live host set - and never
 // dials; Connect happens afterward, outside any lock this picks up.
 func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars map[string]any) (target *connection.Target, delegate string, err error) {
-	if t.With == nil || t.With.DelegateTo == "" {
-		return own, "", nil
+	delegateTo := ""
+	if t.With != nil {
+		delegateTo = t.With.DelegateTo
 	}
-	name, err := templar.Render(t.With.DelegateTo, vars)
+	if delegateTo == "" {
+		if name, set := t.scope.effectiveDelegate(); set {
+			delegateTo = name
+		} else {
+			return own, "", nil
+		}
+	}
+	name, err := templar.Render(delegateTo, vars)
 	if err != nil {
 		return nil, "", err
 	}
@@ -210,13 +216,13 @@ func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars ma
 		return nil, "", &UnknownDelegateError{Name: name}
 	}
 	vars["gear_delegate_host"] = name
-	vars["gear_sudo"] = resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, host)
+	vars["gear_sudo"] = resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, t.scope, host)
 	return rs.ConnectionCache.For(host), name, nil
 }
 
 // admit locks exactly the target that prepare will dial under the fork cap.
 func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any) (func(), error) {
-	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, rs.Status.Hosts[h.Name])
+	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, t.scope, rs.Status.Hosts[h.Name])
 	vars, ready, err := t.resolveVars(rs, h.Name, item, sudo)
 	if err != nil {
 		return nil, err

@@ -31,9 +31,21 @@ type taskResolver struct {
 	tasks []*Task
 }
 
+// hasTag reports whether t carries name directly, or inherits it from
+// any enclosing scope - its role (or pre/post section) and, walking
+// innermost first, every block it is nested in (D9). A block's own
+// with.tags therefore selects every descendant underneath it, the same
+// way a role's tags already select every task inside it.
 func (t *Task) hasTag(name string) bool {
-	return (t.With != nil && slices.Contains(t.With.Tags, name)) ||
-		(t.scope != nil && slices.Contains(t.scope.tags, name))
+	if t.With != nil && slices.Contains(t.With.Tags, name) {
+		return true
+	}
+	for s := t.scope; s != nil; s = s.parent {
+		if slices.Contains(s.tags, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *taskResolver) Resolve(name string) (expression.Set, error) {
@@ -68,16 +80,21 @@ func (r *taskResolver) task(id string) *Task {
 	return r.tasks[i]
 }
 
-// Filter returns the tasks a playbook-wide tag expression selects. The
-// result is a set rather than a list because every caller filters its own
-// task lists in place - declaration order stays where it already is
-// instead of being rebuilt here and discarded again.
+// Filter returns the tasks a playbook-wide tag expression selects,
+// including descendants nested inside any block (D9). The result is a
+// set rather than a list because every caller filters its own task lists
+// in place - declaration order stays where it already is instead of
+// being rebuilt here and discarded again. As a side effect, a block that
+// keeps at least one selected child has its own Tasks pruned to that
+// selected subset - "retaining parents of selected children" - so a
+// descendant can select its way through an otherwise unmatched block
+// without needing the whole block's own tags to match.
 func (ts Tasks) Filter(tags string) (map[*Task]bool, error) {
 	node, err := expression.Parse(tags)
 	if err != nil {
 		return nil, &TagsValidationError{Tags: tags, Err: err}
 	}
-	resolver := &taskResolver{tasks: ts}
+	resolver := &taskResolver{tasks: ts.flatten()}
 	resolved, err := expression.Eval(node, resolver)
 	if err != nil {
 		return nil, &TagsValidationError{Tags: tags, Err: err}
@@ -88,5 +105,38 @@ func (ts Tasks) Filter(tags string) (map[*Task]bool, error) {
 			selected[task] = true
 		}
 	}
+	pruneBlocks(ts, selected)
 	return selected, nil
+}
+
+// flatten collects every task in ts, including each block's descendants
+// recursively, so a tag expression can match - or name as unknown - a
+// task nested arbitrarily deep.
+func (ts Tasks) flatten() []*Task {
+	var all []*Task
+	for _, t := range ts {
+		all = append(all, t)
+		if t.Block != nil {
+			all = append(all, t.Block.Tasks.flatten()...)
+		}
+	}
+	return all
+}
+
+// pruneBlocks walks ts bottom-up: a nested block's own children are
+// pruned first, then the block itself is kept selected once any of them
+// survives, however deep the nesting - a block otherwise unmatched by
+// the expression still runs, carrying only the descendants that matched.
+func pruneBlocks(ts Tasks, selected map[*Task]bool) {
+	for _, t := range ts {
+		if t.Block == nil {
+			continue
+		}
+		pruneBlocks(t.Block.Tasks, selected)
+		kept := slices.DeleteFunc(slices.Clone(t.Block.Tasks), func(c *Task) bool { return !selected[c] })
+		t.Block.Tasks = kept
+		if len(kept) > 0 {
+			selected[t] = true
+		}
+	}
 }

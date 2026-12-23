@@ -50,6 +50,14 @@ func Validate(ts []*Task, handlers bool) error {
 		if err := validateItemsLiteral(t.items(), t.key()); err != nil {
 			return &ValidationError{Name: t.Name, Err: err}
 		}
+		if t.Block != nil {
+			if err := validateBlockSaves(t); err != nil {
+				return &ValidationError{Name: t.Name, Err: err}
+			}
+			if err := Validate(t.Block.Tasks, handlers); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

@@ -148,6 +148,13 @@ func (a *And) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
+// HasRetryOrDelay reports whether a declares and.retry or and.delay at
+// all (D9) - a block rejects both at load time, since it never retries
+// as a unit; its children may retry independently. Safe on a nil *And.
+func (a *And) HasRetryOrDelay() bool {
+	return a != nil && (a.Retry != 0 || a.delaySet)
+}
+
 // Policy resolves a's effective error policy, defaulting an omitted
 // and.errors to fail (D13). Safe on a nil *And.
 func (a *And) Policy() ErrorPolicy {
