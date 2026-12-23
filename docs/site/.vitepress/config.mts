@@ -31,7 +31,17 @@ export default defineConfig({
   themeConfig: {
     nav: sections,
     // One list across all sections, so previous and next links cross them.
-    sidebar: sections,
+    sidebar: sections.map((section) =>
+      section.link === '/getting-started/'
+        ? {
+            ...section,
+            items: [
+              { text: 'Your first playbook', link: '/getting-started/local' },
+              { text: 'Your first SSH run', link: '/getting-started/ssh' },
+            ],
+          }
+        : section,
+    ),
     socialLinks: [{ icon: 'github', link: 'https://github.com/smahm006/gear' }],
     search: { provider: 'local' },
   },
