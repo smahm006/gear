@@ -562,7 +562,9 @@ func (t Task) runAttempts(ctx context.Context, h Host, check bool, sem capacity,
 		out.Err = t.attempt(ctx, &host, check, &out)
 		release()
 		if out.Err == nil {
-			if t.Retries > 0 && out.Request != nil {
+			// A command suppressed by check mode was never attempted.
+			previewed := out.Response.Type == exchange.Skipped && out.Request != nil && out.Request.Type == exchange.Execute
+			if t.Retries > 0 && out.Request != nil && !previewed {
 				out.Response.Attempts = attempt
 			}
 			out.Result, out.Err = exchange.BuildResult(out.Request, out.Response)

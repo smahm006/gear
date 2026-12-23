@@ -1,0 +1,35 @@
+- name: exercise shell
+  groups: [targets]
+  pre:
+    - !shell
+      name: streams
+      cmd: touch {{ .dir }}/streams; printf out; printf err >&2; exit 3
+      save: streams
+      and:
+        errors: ignore
+    - !shell
+      name: bounded
+      cmd: head -c 100000 /dev/zero | tr '\0' o; head -c 70000 /dev/zero | tr '\0' e >&2
+    - !shell
+      name: retried
+      cmd: echo attempt >> {{ .dir }}/attempts; test "$(wc -l < {{ .dir }}/attempts)" -ge 3
+      save: retried
+      and:
+        retry: 5
+        delay: 0
+    - !shell
+      name: overridden
+      cmd: exit 1
+      report:
+        changed: false
+        failed: ne .rc 1
+      save: overridden
+    - !shell
+      name: escalated
+      cmd: id -un
+      with:
+        sudo: root
+      save: escalated
+    - !debug
+      name: results
+      vars: [streams, retried, overridden, escalated]

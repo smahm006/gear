@@ -30,6 +30,12 @@ remove this run's containers even if the child crashes during a rollback
 test. Docker may cache the image.
 
 The tests drive Gear's exported APIs against `integration/testdata`.
+Each module scenario runs in both execution orders on `web01` and
+`web02`, in a fresh directory per run, and checks remote state with
+`docker exec` rather than through Gear. Shell tests cover exit
+codes, bounded streams, retries, report overrides, escalation and
+preview. Control module tests combine real facts and command output
+with `set`, `assert`, `echo`, `debug` and `fail`.
 The SSH tests verify marker creation, an unchanged repeat, drift and repair,
 distinct identities, host key and credential rejection, connection reuse
 and reconnect, and rollback after partial startup. The image test checks

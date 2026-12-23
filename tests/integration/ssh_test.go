@@ -68,11 +68,13 @@ func hostFor(t *testing.T, tgt target) *inventory.Host {
 }
 
 type transcript struct {
+	all     []events.Envelope
 	results []events.TaskStatus
 	summary events.Summary
 }
 
 func (r *transcript) Handle(env events.Envelope) {
+	r.all = append(r.all, env)
 	switch e := env.Event.(type) {
 	case events.TaskStatus:
 		r.results = append(r.results, e)
@@ -82,6 +84,17 @@ func (r *transcript) Handle(env events.Envelope) {
 }
 
 func runPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) transcript {
+	t.Helper()
+	got, err := tryPlay(t, cfg, hosts, book, args...)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	return got
+}
+
+// tryPlay is runPlay for books expected to end in failure. Loading must
+// still succeed; only the run's own error is returned.
+func tryPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) (transcript, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "inventory.yml")
 	if err := os.WriteFile(path, []byte(hosts), 0600); err != nil {
@@ -103,10 +116,7 @@ func runPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) 
 	rs := state.NewRunState(flags, cfg, inv, &got)
 	err = p.Run(t.Context(), rs)
 	rs.Stop()
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	return got
+	return got, err
 }
 
 // TestSSHConvergence proves shell convergence over real SSH against a

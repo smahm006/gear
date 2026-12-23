@@ -1,0 +1,52 @@
+- name: combine remote data with controls
+  groups: [targets]
+  pre:
+    - !facts
+      name: gather
+      gather: [hostname, os_type, os_release_major]
+      save: gathered
+    - !shell
+      name: cpus
+      cmd: printf 4
+      report:
+        changed: false
+      save: cpu
+    - !set
+      name: derive
+      with:
+        condition: not .cpu.skipped
+      vars:
+        workers: "{{ mul (int .cpu.out) 2 }}"
+        settings:
+          enabled: "{{ eq .gear_facts.os_type \"linux\" }}"
+          label: "node {{ .gear_facts.hostname }}"
+    - !assert
+      name: platform
+      all:
+        - eq .gear_facts.os_type "linux"
+        - eq .gear_facts.os_release_major "13"
+    - !echo
+      name: announce
+      msg: "{{ .gear_facts.hostname }} {{ .dir }}"
+    - !debug
+      name: inspect
+      vars: [gear_facts, gathered, gear_check_mode]
+    - !debug
+      name: derived
+      with:
+        condition: not .cpu.skipped
+      vars: [workers, settings.enabled, settings.label]
+    - !fail
+      name: reject
+      msg: "{{ .gear_facts.hostname }} is not allowed"
+      with:
+        condition: eq .gear_facts.hostname "web02"
+      and:
+        errors: ignore
+
+- name: keep runtime values
+  groups: [targets]
+  pre:
+    - !debug
+      name: persisted
+      msg: "{{ .gear_facts.hostname }}{{ if not .gear_check_mode }} {{ .workers }} {{ .settings.label }}{{ end }}"

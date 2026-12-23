@@ -96,6 +96,20 @@ func TestRetryWithNoAndRetryNeverSetsAttempts(t *testing.T) {
 	}
 }
 
+func TestRetrySkippedPreviewReportsNoAttempts(t *testing.T) {
+	m := &fakeModule{verdict: exchange.Execute}
+	tasks := []Task{{Name: "t", Module: m, Retries: 5}}
+
+	var outcome TaskOutcome
+	Run(context.Background(), newHosts("solo"), tasks, Options{Forks: 1, Strategy: TaskOrder, CheckMode: true}, func(o TaskOutcome) {
+		outcome = o
+	})
+
+	if got, ok := outcome.Result["attempts"]; ok {
+		t.Fatalf("result[attempts] = %v, want absent - a previewed command was never attempted", got)
+	}
+}
+
 func TestRetrySixAttemptsOnFiveRetriesThenAppliesErrorPolicy(t *testing.T) {
 	m := &alwaysFailsModule{}
 	hosts := newHosts("solo")

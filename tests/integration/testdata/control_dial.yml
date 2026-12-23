@@ -1,0 +1,5 @@
+- name: facts need the host
+  groups: [targets]
+  pre:
+    - !facts
+      name: gather
