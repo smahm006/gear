@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -37,7 +38,18 @@ func (r *transcript) Handle(env events.Envelope) {
 	}
 }
 
+// runPlay runs a book that no host may fail.
 func runPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) transcript {
+	t.Helper()
+	got, err := tryPlay(t, cfg, hosts, book, args...)
+	if err != nil {
+		t.Fatalf("Run: %v, failures: %+v", err, got.failures)
+	}
+	return got
+}
+
+// tryPlay returns the run's own error and fails the test only on bad setup.
+func tryPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) (transcript, error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "inventory.yml")
 	if err := os.WriteFile(path, []byte(hosts), 0600); err != nil {
@@ -59,10 +71,7 @@ func runPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) 
 	rs := state.NewRunState(flags, cfg, inv, &got)
 	err = p.Run(t.Context(), rs)
 	rs.Stop()
-	if err != nil {
-		t.Fatalf("Run: %v, failures: %+v", err, got.failures)
-	}
-	return got
+	return got, err
 }
 
 func proveConvergence(t *testing.T, cfg *cli.Config, host, path, order string, drift func()) {
@@ -157,7 +166,11 @@ func TestFailedHostDropsOut(t *testing.T) {
     good:
       vars: {gear_connection: local, code: 0}
 `
-	got := runPlay(t, &cli.Config{}, hosts, "testdata/failure.yml", "--execution-order", cli.ExecutionOrderHost)
+	got, err := tryPlay(t, &cli.Config{}, hosts, "testdata/failure.yml", "--execution-order", cli.ExecutionOrderHost)
+	var failed *playbook.FailedHostsError
+	if !errors.As(err, &failed) || !slices.Equal(failed.Hosts, []string{"bad"}) {
+		t.Errorf("Run = %v, want FailedHostsError naming bad", err)
+	}
 	want := map[string]events.HostCounts{"bad": {Failed: 1}, "good": {OK: 2}}
 	if len(got.failures) != 1 || !maps.Equal(got.summary.Counts, want) {
 		t.Fatalf("run = %+v, want counts %v and one failure", got, want)

@@ -1,8 +1,10 @@
 package playbook
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/smahm006/gear/internal/cli"
@@ -136,5 +138,54 @@ func TestAndErrorsAbortPreventsLaterPlays(t *testing.T) {
 
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("second play ran (marker exists, stat error = %v) - abort must prevent later plays", err)
+	}
+}
+
+func TestRunReportsHostsThatFailedInAnyPlay(t *testing.T) {
+	tests := []struct {
+		name, first, second string
+		want                []string
+	}{
+		{name: "all succeed", first: "true", second: "true"},
+		{name: "one host in an earlier play", first: `test "{{.tag}}" != beta`, second: "true", want: []string{"b"}},
+		{name: "a different host in each play", first: `test "{{.tag}}" != gamma`, second: `test "{{.tag}}" != alpha`, want: []string{"a", "c"}},
+		{name: "the same host twice", first: `test "{{.tag}}" != beta`, second: `test "{{.tag}}" != beta`, want: []string{"b"}},
+	}
+	for _, tt := range tests {
+		for _, ignore := range []bool{false, true} {
+			name, policy, want := tt.name, "", tt.want
+			if ignore {
+				name, policy, want = tt.name+", ignored", ", and: {errors: ignore}", nil
+			}
+			t.Run(name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "site.yml")
+				var doc string
+				for _, command := range []string{tt.first, tt.second} {
+					doc += "- groups: [ga, gb, gc]\n  pre:\n    - !shell {cmd: '" + command + "'" + policy + "}\n"
+				}
+				if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				rs := buildThreeHostRunState(t, path, nil)
+				var p Playbook
+				if err := p.Load(rs.ParsedFlags, &cli.Config{}, rs.Inventory); err != nil {
+					t.Fatalf("Playbook.Load: %v", err)
+				}
+				err := p.Run(t.Context(), rs)
+				if len(want) == 0 {
+					if err != nil {
+						t.Fatalf("Playbook.Run = %v, want nil", err)
+					}
+					return
+				}
+				var failed *FailedHostsError
+				if !errors.As(err, &failed) {
+					t.Fatalf("Playbook.Run = %v, want *FailedHostsError", err)
+				}
+				if !slices.Equal(failed.Hosts, want) {
+					t.Errorf("failed hosts = %v, want %v", failed.Hosts, want)
+				}
+			})
+		}
 	}
 }

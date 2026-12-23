@@ -6,8 +6,10 @@ package playbook
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/engine"
@@ -165,7 +167,20 @@ func (play *Play) wrap(flags *cli.Flags, err error) error {
 	return fmt.Errorf("%s: play %q: %w", flags.PlaybookPath, play.Name, err)
 }
 
+// FailedHostsError reports the hosts that failed in at least one play of a
+// playbook that otherwise ran to the end.
+type FailedHostsError struct {
+	Hosts []string
+}
+
+func (e *FailedHostsError) Error() string {
+	return "failed hosts: " + strings.Join(e.Hosts, ", ")
+}
+
 // Run executes prepared plays in order and reuses connections across plays.
+// A failed host does not stop the others, but once every play has run it
+// makes Run return a FailedHostsError so the caller cannot mistake a partial
+// deployment for a complete one.
 func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
 	flags := run_state.ParsedFlags
 	run_state.Bus.Publish(events.PlaybookStart{Playbook: flags.PlaybookPath})
@@ -173,6 +188,7 @@ func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
 	for _, warning := range run_state.Inventory.Warnings {
 		run_state.Bus.Publish(events.Warning{Message: warning.String()})
 	}
+	var failed []string
 	for index := range *p {
 		play := &(*p)[index]
 		run_state.Bus.Publish(events.PlayStart{Play: play.Name})
@@ -192,6 +208,11 @@ func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
 		if err := play.sequence.Run(ctx, run_state); err != nil {
 			return err
 		}
+		failed = slices.AppendSeq(failed, maps.Keys(run_state.Status.FailedHosts))
+	}
+	if len(failed) > 0 {
+		slices.Sort(failed)
+		return &FailedHostsError{Hosts: slices.Compact(failed)}
 	}
 	return nil
 }

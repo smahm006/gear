@@ -268,6 +268,9 @@ last failure, `ignore` continues with a visible failed result, `fail`
 (the default) drops the host for this play, and `abort` stops the playbook.
 Connection and template errors remain fatal to the affected host.
 
+Gear exits with status 1 if any host failed in any play, even when the other
+hosts finished. Failures ignored with `errors: ignore` do not count.
+
 `with.delegate_to` selects the execution target. The original host keeps
 its variables and owns the result. **A templated target can run commands
 on the controller** through `localhost` or any local inventory alias.
