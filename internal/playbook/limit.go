@@ -6,6 +6,8 @@ package playbook
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/smahm006/gear/internal/expression"
 	"github.com/smahm006/gear/internal/inventory"
@@ -27,33 +29,35 @@ func (e *LimitValidationError) Unwrap() error { return e.Err }
 // hostResolver restricts inventory matches to the play. A known name selects
 // only those of its hosts that are in the play, possibly none.
 type hostResolver struct {
-	inv  *inventory.Inventory
-	play *Play
+	inv    *inventory.Inventory
+	inPlay map[string]*inventory.Host
 }
 
 func (r *hostResolver) Resolve(name string) (expression.Set, error) {
-	hosts, ok := r.inv.GroupHostsMembership.GroupToHosts[name]
-	if !ok {
-		if _, is_host := r.inv.LookupHost(name); is_host {
-			hosts = []string{name}
-		} else if _, is_group := r.inv.LookupGroup(name); !is_group {
-			// A group without hosts has no membership entry but is still known.
-			return nil, &expression.UnknownNameError{Name: name}
+	if members, ok := r.inv.GroupHostsMembership.GroupToHosts[name]; ok {
+		var matches []string
+		for _, member := range members {
+			if _, selected := r.inPlay[member]; selected {
+				matches = append(matches, member)
+			}
 		}
+		return expression.NewSet(matches...), nil
 	}
-	in_play, err := r.All()
-	if err != nil {
-		return nil, err
+	if _, ok := r.inPlay[name]; ok {
+		return expression.NewSet(name), nil
 	}
-	return expression.NewSet(hosts...).Intersect(in_play), nil
+	if _, ok := r.inv.LookupHost(name); ok {
+		return expression.NewSet(), nil
+	}
+	// Empty groups have no membership entry.
+	if _, ok := r.inv.LookupGroup(name); ok {
+		return expression.NewSet(), nil
+	}
+	return nil, &expression.UnknownNameError{Name: name}
 }
 
 func (r *hostResolver) All() (expression.Set, error) {
-	var hosts []string
-	for _, group := range r.play.Groups {
-		hosts = append(hosts, r.inv.GroupHostsMembership.GroupToHosts[group]...)
-	}
-	return expression.NewSet(hosts...), nil
+	return slices.Sorted(maps.Keys(r.inPlay)), nil
 }
 
 // resolveLimit returns the hosts in play that limit selects.
@@ -62,7 +66,7 @@ func resolveLimit(limit string, inv *inventory.Inventory, play *Play) (map[strin
 	if err != nil {
 		return nil, &LimitValidationError{Limit: limit, Err: err}
 	}
-	resolved, err := expression.Eval(node, &hostResolver{inv: inv, play: play})
+	resolved, err := expression.Eval(node, &hostResolver{inv: inv, inPlay: play.groupHosts(inv)})
 	if err != nil {
 		return nil, &LimitValidationError{Limit: limit, Err: err}
 	}
@@ -77,6 +81,12 @@ func (play *Play) collectHosts(inv *inventory.Inventory) map[string]*inventory.H
 	if play.limitedHosts != nil {
 		return play.limitedHosts
 	}
+	return play.groupHosts(inv)
+}
+
+// groupHosts defines the same starting scope for unrestricted plays and every
+// operand of a limit expression, including the complement taken by NOT.
+func (play *Play) groupHosts(inv *inventory.Inventory) map[string]*inventory.Host {
 	hosts := make(map[string]*inventory.Host)
 	for _, group := range play.Groups {
 		for _, name := range inv.GroupHostsMembership.GroupToHosts[group] {
