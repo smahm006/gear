@@ -31,13 +31,10 @@ Gear is built on four ideas.
   - [A single host](#a-single-host)
   - [A list](#a-list)
   - [A mapping](#a-mapping)
-- [Variables and expressions](#variables-and-expressions)
-- [Task results and execution](#task-results-and-execution)
 - [Interfaces](#interfaces)
   - [Command line](#command-line)
   - [Terminal UI (coming soon)](#terminal-ui-coming-soon)
 - [Learn more](#learn-more)
-- [Development](#development)
 - [Uninstall](#uninstall)
 - [License](#license)
 
@@ -157,9 +154,11 @@ reuse this role by passing a different `log_path`.
 
 ### 4. Preview the run
 
-Preview the three commands without running them.
+Validate the files offline, then preview changes on the host. Neither step
+creates the log or runs the shell commands.
 
 ```sh
+gear -i inventory.yml -p playbook.yml --syntax-check
 gear -i inventory.yml -p playbook.yml --check -vv
 ```
 
@@ -221,94 +220,6 @@ web:
         APP_ENV: staging
 ```
 
-A host may be listed in several groups and its settings are merged. For both
-`vars` and `env`, a host's own value wins, then the value from its nearest group.
-
-## Variables and expressions
-
-Play `vars_files` paths are literal and relative to the playbook. Later files
-override earlier ones. Inline `vars` win over files. Mappings merge recursively,
-while lists, scalars and explicit null replace weaker values. A shell `save`
-replaces the entire named value for that host and persists across plays.
-Repeated `--extra-vars key=value` arguments supply strings and the last value
-for a key wins, even over a save.
-
-Use `defined "cpu.out"` to test whether a path exists, including when its value
-is null. Conditions require a boolean. For example, `and (defined "enabled")
-(bool .enabled)` guards the lookup and converts a CLI string. A template in a
-variable definition stays literal. Gear evaluates expressions in module
-parameters and conditions.
-
-| Helper | Conversion and limits |
-| --- | --- |
-| `int` | Accepts integers, finite floats truncated toward zero, or decimal strings with optional surrounding whitespace. The result must fit a signed 64-bit integer. |
-| `float` | Accepts numbers or numeric strings with optional surrounding whitespace. The result must be finite and fit a 64-bit float. |
-| `bool` | Accepts booleans and the exact strings `true` and `false`. |
-| `string` | Accepts strings, booleans and finite numbers within the supported ranges. |
-
-Arithmetic requires numbers. Integer division truncates toward zero and
-`mod` takes integers only. A float operand promotes arithmetic to floating
-point. Overflow, non-finite results and zero divisors are errors. `ceil`,
-`floor` and `round` return signed 64-bit integers. Halfway values round away
-from zero, so `round -2.5` gives `-3`.
-
-## Task results and execution
-
-Use `save: cpu` to make the final result available to later tasks on the
-same host. An executed shell supplies `.cpu.rc`, `.cpu.out` and `.cpu.err`.
-In `--check`, Gear previews the command and counts it as skipped. A false
-condition also replaces any previous save with a skipped result. Guard
-dependent tasks with `with: {condition: "not .cpu.skipped"}`.
-
-Use `report.changed` and `report.failed` to classify the result of each
-attempt. Both expressions see the same original values. For example,
-`and: {retry: 2, delay: 3, errors: ignore}` permits three attempts with
-three seconds between them. The default delay is one second. After the
-last failure, `ignore` continues with a visible failed result, `fail`
-(the default) drops the host for this play, and `abort` stops the playbook.
-Connection and template errors remain fatal to the affected host.
-
-Gear exits with status 1 if any host failed in any play, even when the other
-hosts finished. Failures ignored with `errors: ignore` do not count.
-
-`with.delegate_to` selects the execution target. The original host keeps
-its variables and owns the result. **A templated target can run commands
-on the controller** through `localhost` or any local inventory alias.
-Treat remote values used in delegation and commands as untrusted.
-An explicit inventory entry for `localhost` takes precedence over the
-built-in local target.
-
-The effective `gear_sudo` comes from task `with.sudo`, play `sudo`, the
-target's inventory `gear_sudo`, then `--sudo USER`, in that order.
-Use YAML `false` to disable inherited escalation for that scope.
-
-`!set` assigns one or more runtime variables from `vars`, a non-empty
-mapping. Every assignment evaluates against the same pre-task values,
-regardless of mapping order, and none of them commit unless all of them
-succeed. A quoted single expression such as `"{{ int .cpu.out }}"` keeps
-its native type; surrounding text always renders to a string. Nested
-lists and mappings resolve the same way. `!set` never dials a target,
-runs under `--check` and reports unchanged by default. The loop binding
-`item` and names beginning with `gear_` are reserved for both `!set` and
-`save`. In a saved result, common fields such as `changed` retain their
-outcome values even if you assign a variable with the same name.
-
-`!facts` reads the target only when requested. Omit `gather` for all facts
-or supply a name or non-empty list to refresh part of `gear_facts`.
-A skipped or failed refresh leaves previously gathered values intact.
-
-`!echo` displays its message by default. At `-v` and above, `!debug` shows
-its message, selected dotted paths, or the entire effective host variable
-map when both arguments are omitted. Loop iterations are numbered from
-one. Hidden debug tasks still evaluate their inputs and count toward the
-summary. Rendered commands, error details, saved results, debug dumps
-and JSONL logs can expose credentials. Gear does not redact them.
-
-`!fail` stops a host by default. `!assert` checks one condition with `that`
-or a non-empty list with `all`, `any` or `none`. Its optional `msg` renders
-only on failure, alongside the failing expression or alternatives.
-Both controls run under `--check` and follow the usual error policy.
-
 ## Interfaces
 
 ### Command line
@@ -318,27 +229,15 @@ inventory with `-i`, a playbook with `-p`, add `--check` to preview and
 repeat `-v` to raise the detail. Run `gear --help` for the full list of
 options.
 
-By default, every host finishes a task before any starts the next.
-Set `execution_order: host` on a play to let each host advance through its
-tasks and roles independently. Every play waits for all hosts to finish.
-Pass `--execution-order task` or `--execution-order host` to override all
-plays. The concurrency limit defaults to `--forks 20`.
-
 ### Terminal UI (coming soon)
 
 A terminal user interface for following playbook runs is planned.
 
 ## Learn more
 
-See the [examples](examples/) for roles, variables and conditions.
-
-## Development
-
-`make test` runs the dependency-free unit suite. `make test-integration` and
-`make test-system` add real SSH and VM proofs and need Docker or Vagrant
-respectively. `make test-all` runs all three in that order, even under
-parallel make. See [tests/README.md](tests/README.md) for what each level
-covers.
+- [Run the local example](examples/README.md) to see loops, handlers and saved results.
+- [Migrate an existing playbook](examples/README.md#migrate-from-m0).
+- [Run the test suites](tests/README.md).
 
 ## Uninstall
 

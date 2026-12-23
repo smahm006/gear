@@ -4,10 +4,12 @@ package examples_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook"
 	"github.com/smahm006/gear/internal/playbook/state"
@@ -51,63 +53,88 @@ func TestEveryExampleFileParses(t *testing.T) {
 	}
 }
 
-func TestExamplePlaybookRunsToCompletion(t *testing.T) {
-	dir := t.TempDir()
-	marker := filepath.Join(dir, "marker")
-	retry_marker := filepath.Join(dir, "retry marker")
+type echoSink []string
 
-	// Exercise and.errors: ignore without invoking the machine's sudo.
-	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+func (s *echoSink) Handle(env events.Envelope) {
+	if e, ok := env.Event.(events.TaskEcho); ok {
+		*s = append(*s, e.Message)
+	}
+}
+
+func TestPrivateLogs(t *testing.T) {
+	root, err := os.Getwd()
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	dir := t.TempDir()
+	t.Chdir(dir)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "hostname"), []byte("#!/bin/sh\necho demo\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("HOME", dir)
 
-	inv := inventory.NewInventory()
-	if err := inv.Load("inventory/inventory.yml"); err != nil {
-		t.Fatalf("Inventory.Load: %v", err)
-	}
-
-	flags := &cli.Flags{
-		PlaybookPath: "playbook/playbook.yml",
-		Forks:        1,
-		ExtraVars:    []string{"workfile=" + marker, "retry_marker=" + retry_marker},
-	}
-	cfg := &cli.Config{}
-	rs := state.NewRunState(flags, cfg, inv)
-	t.Cleanup(rs.Stop)
-
-	var p playbook.Playbook
-	if err := p.Load(flags, cfg, inv); err != nil {
-		t.Fatalf("Playbook.Load: %v", err)
-	}
-	if err := p.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Playbook.Run: %v", err)
-	}
-
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Errorf("post task should have removed %s, stat error = %v", marker, err)
-	}
-	if _, err := os.Stat(retry_marker); err != nil {
-		t.Errorf("retry task should have left %s behind, stat error = %v", retry_marker, err)
-	}
-
-	ladder, _ := rs.Status.HostVariables["localhost"]["ladder_output"].(map[string]any)
-	ladder_out, _ := ladder["out"].(string)
-	want := "role_default_var=set from role.yml's defaults role_level_var=set from role.yml's vars role_assignment_var=set from the play's roles entry play_note=set from the play's vars"
-	if !strings.Contains(ladder_out, want) {
-		t.Errorf("ladder_output.out = %q, want it to contain %q", ladder_out, want)
-	}
-
-	greeting, _ := rs.Status.HostVariables["localhost"]["greeting_output"].(map[string]any)
-	results, _ := greeting["results"].([]interface{})
-	if len(results) != 2 {
-		t.Fatalf("greeting_output.results = %#v, want 2 entries", results)
-	}
-	for i, want := range []string{"good morning, hello from localhost - local tier", "good evening, hello from localhost - local tier"} {
-		entry, _ := results[i].(map[string]interface{})
-		out, _ := entry["out"].(string)
-		if !strings.Contains(out, want) {
-			t.Errorf("greeting_output.results[%d].out = %q, want it to contain %q", i, out, want)
+	const announcement = "Log changes on demo"
+	const report = "2 logs ready for staging"
+	run := func(check bool, changes int, modes []os.FileMode, want_messages ...string) {
+		t.Helper()
+		inv := inventory.NewInventory()
+		if err := inv.Load(filepath.Join(root, "inventory/inventory.yml")); err != nil {
+			t.Fatal(err)
+		}
+		flags := &cli.Flags{PlaybookPath: filepath.Join(root, "playbook/playbook.yml"), Forks: 1, CheckMode: check}
+		cfg := &cli.Config{}
+		book := playbook.NewPlaybook()
+		if err := book.Load(flags, cfg, inv); err != nil {
+			t.Fatal(err)
+		}
+		var messages echoSink
+		tally := events.NewTally()
+		rs := state.NewRunState(flags, cfg, inv, tally, &messages)
+		err := book.Run(t.Context(), rs)
+		rs.Stop()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tally.Counts()["localhost"]; got.Changed != changes || got.Failed != 0 {
+			t.Errorf("counts = %+v, want %d changes and no failures", got, changes)
+		}
+		if !slices.Equal(messages, want_messages) {
+			t.Errorf("messages = %q, want %q", messages, want_messages)
+		}
+		shell, _ := rs.Runtime["localhost"]["environment"].(map[string]any)
+		if check {
+			if shell["skip_reason"] != "check_mode" || shell["out"] != nil || shell["rc"] != nil || shell["err"] != nil {
+				t.Errorf("shell preview = %#v, want skip without command results", shell)
+			}
+		} else if shell["out"] != "staging" || shell["rc"] != 0 {
+			t.Errorf("shell result = %#v, want staging and exit 0", shell)
+		}
+		for i, path := range []string{"deploy.log", "audit.log"} {
+			info, err := os.Stat(path)
+			if modes == nil {
+				if !os.IsNotExist(err) {
+					t.Errorf("stat %s = %v, want absent", path, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode(); got != modes[i] {
+				t.Errorf("%s mode = %o, want %o", path, got, modes[i])
+			}
 		}
 	}
+
+	private := []os.FileMode{0o600, 0o600}
+	run(true, 0, nil, announcement)
+	run(false, 2, private, announcement, report)
+	run(false, 0, private, report)
+	if err := os.Chmod("deploy.log", 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(true, 0, []os.FileMode{0o644, 0o600}, announcement)
+	run(false, 1, private, announcement, report)
 }

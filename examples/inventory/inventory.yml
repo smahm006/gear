@@ -1,9 +1,4 @@
 local:
-  vars:
-    tier: local
+  hosts: localhost
   env:
-    GEAR_EXAMPLE_ENV: demo
-  hosts:
-    localhost:
-      vars:
-        greeting: hello from localhost
+    DEPLOY_ENV: staging

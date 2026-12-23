@@ -1,27 +1,38 @@
----
-# gear --inventory examples/inventory/inventory.yml --playbook examples/playbook/playbook.yml
-# Add --check to preview changes without running the shell tasks.
-- name: gear example playbook
-  groups:
-    - local
+- name: Prepare deployment logs
+  groups: [local]
   defaults:
-    workfile: /tmp/gear-example-marker
-    retry_marker: /tmp/gear-example-retry-marker
-  vars:
-    play_note: set from the play's vars
-    greetings:
-      - morning
-      - evening
+    log_dir: .
   pre:
-    - !shell
-      name: start with no leftover retry marker
-      cmd: 'rm -f -- "{{ .retry_marker }}"'
-  roles:
-    - role: example
+    - !facts
+      name: Identify the host
+      gather: hostname
+    - !set
+      name: Choose deployment logs
       vars:
-        role_assignment_var: set from the play's roles entry
-      tags: ["demo"]
-  post:
+        logs: [deploy, audit]
+  roles:
+    - role: private_logs
+  handlers:
+    - !echo
+      name: Announce log changes
+      msg: "Log changes on {{ .gear_facts.hostname }}"
+      with:
+        subscribe: logs changed
+
+- name: Report deployment settings
+  groups: [local]
+  pre:
+    - !debug
+      name: Inspect the deployment log result
+      vars: log_files.results.deploy
     - !shell
-      name: remove the example marker file
-      cmd: 'rm -f -- "{{ .workfile }}"'
+      name: Read the deployment environment
+      cmd: printf '%s' "$DEPLOY_ENV"
+      report:
+        changed: false
+      save: environment
+    - !echo
+      name: Report the deployment environment
+      msg: "{{ len .logs }} logs ready for {{ .environment.out }}"
+      with:
+        condition: not .environment.skipped

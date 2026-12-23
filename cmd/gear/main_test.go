@@ -138,3 +138,15 @@ func TestSyntaxCheckRequiresBothInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestShippedExampleSyntax(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir)
+	t.Setenv("GEAR_ROLES_PATH", "")
+	t.Setenv("GEAR_LOG", "")
+	t.Setenv("SSH_AUTH_SOCK", "")
+	if err := run([]string{"--syntax-check", "-i", "../../examples/inventory/inventory.yml", "-p", "../../examples/playbook/playbook.yml"}); err != nil {
+		t.Fatal(err)
+	}
+}
