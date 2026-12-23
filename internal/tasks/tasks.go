@@ -220,9 +220,10 @@ type scope struct {
 }
 
 // root returns the outermost scope in s's chain - the role or pre/post
-// section a block, however deeply nested, ultimately belongs to.
+// section a block, however deeply nested, ultimately belongs to - nil for
+// a task with no scope at all.
 func (s *scope) root() *scope {
-	for s.parent != nil {
+	for s != nil && s.parent != nil {
 		s = s.parent
 	}
 	return s

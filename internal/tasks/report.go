@@ -119,6 +119,11 @@ func (r *Report) apply(out *engine.TaskOutcome, vars map[string]any, notify bool
 	if r.Changed != nil {
 		resp.Potential = false
 	}
+	if r.Failed != nil {
+		// An explicit verdict is judged by this task's own and.errors, not
+		// by the policy that let a block's child failure pass.
+		resp.Disposition = exchange.Drop
+	}
 	switch {
 	case failed:
 		resp.Type = exchange.Failed

@@ -95,6 +95,19 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 	})
 }
 
+// publishDiagnostic reports a failure of structural work: an error, or a
+// block that its own report.failed rejected.
+func publishDiagnostic(bus *events.Bus, outcome engine.TaskOutcome) {
+	failed := events.TaskFailed{Role: outcome.Role, Host: outcome.Host, Task: outcome.Task, Diagnostic: true}
+	if outcome.Err != nil {
+		failed.Message = outcome.Err.Error()
+	} else {
+		failed.Message = failureMessage(outcome.Response)
+		failed.Ignored = outcome.Response.Disposition == exchange.Ignore
+	}
+	bus.Publish(failed)
+}
+
 // commandFields reads resp.CommandResult defensively - nil for a module
 // that never ran a single command end to end (a condition skip),
 // so the event it publishes never claims an invented exit code.

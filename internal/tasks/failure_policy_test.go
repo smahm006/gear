@@ -4,8 +4,10 @@ package tasks
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templar"
@@ -178,4 +180,38 @@ func TestReportFailedFalseContrastsWithAndErrorsIgnore(t *testing.T) {
 			t.Fatalf("TaskFailed events = %d, want 1", n)
 		}
 	})
+}
+
+// Cancelling the peers of an aborting host makes their current tasks fail
+// too. The final error must still name the task that aborted the run.
+func TestAbortErrorNamesAbortingTask(t *testing.T) {
+	started := filepath.Join(t.TempDir(), "started")
+	rs := newTestRunState(t, &collectSink{}, "bad", "peer")
+	rs.Status.PlayExecutionOrder = engine.HostOrder
+	rs.ParsedFlags.Forks = 2
+	for host, vars := range rs.Status.HostVariables {
+		vars["label"] = host
+		vars["started"] = started
+	}
+	ts := mustDecodeTasks(t, `
+- !shell
+  name: interrupted
+  cmd: 'touch {{ .started }}; exec sleep 30'
+  with: {condition: 'eq .label "peer"'}
+- !shell
+  name: wait for peer
+  cmd: 'until test -e {{ .started }}; do sleep 0.01; done'
+- !fail
+  name: culprit
+  and: {errors: abort}
+`)
+	err := ts.Run(t.Context(), rs)
+	rs.Stop()
+	var no_hosts *NoLiveHostsError
+	if !errors.As(err, &no_hosts) {
+		t.Fatalf("Run = %v, want *NoLiveHostsError", err)
+	}
+	if no_hosts.Task != "culprit" {
+		t.Errorf("Run error names %q, want %q", no_hosts.Task, "culprit")
+	}
 }

@@ -57,11 +57,12 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	if len(hosts) == 0 {
 		return &NoLiveHostsError{Task: ts[0].Name}
 	}
-	steps := ts.steps(rs, targets, false)
+	steps := ts.steps(rs, targets, nil, false)
 	flags := rs.ParsedFlags
 	opts := engine.Options{Forks: flags.Forks, Strategy: rs.Status.PlayExecutionOrder, CheckMode: flags.CheckMode}
 	var mu sync.Mutex
 	var lastFailure string
+	var aborted bool
 	failed := engine.Run(ctx, hosts, steps, opts, func(out engine.TaskOutcome) {
 		if out.Save != "" && out.Result != nil {
 			rs.Save(out.Host, map[string]interface{}{out.Save: out.Result})
@@ -84,13 +85,17 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 		}
 		if out.Failed() {
 			mu.Lock()
-			lastFailure = out.Task
+			// Tasks cancelled by an abort fail after it, but did not cause it.
+			if !aborted {
+				lastFailure = out.Task
+				aborted = out.Response != nil && out.Response.Disposition == exchange.Abort
+			}
 			mu.Unlock()
 		}
 		// A loop's own aggregate outcome never gets its own event -
 		// every item it rolls up already published one (D34).
 		if out.Diagnostic {
-			rs.Bus.Publish(events.TaskFailed{Role: out.Role, Host: out.Host, Task: out.Task, Message: out.Err.Error(), Diagnostic: true})
+			publishDiagnostic(rs.Bus, out)
 		} else if !out.Aggregate {
 			publishOutcome(rs.Bus, out)
 		}
@@ -107,11 +112,13 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	return nil
 }
 
-// steps keeps loops intact. Only a shell that can affect a notification
-// needs to distinguish a potential change from an ordinary preview.
-func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target, parentNotifies bool) []engine.Task {
+// steps keeps loops intact. entered is the role or section already
+// announced, nil at the start of a play. Only a shell that can affect a
+// notification needs to distinguish a potential change from an ordinary
+// preview.
+func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target, entered *scope, parentNotifies bool) []engine.Task {
 	var steps []engine.Task
-	var previous *scope
+	previous := entered
 	for _, t := range ts {
 		var role string
 		var root *scope
@@ -140,11 +147,12 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 		step.Retries, step.Delay, step.OnFailure = retryPolicy(t.And)
 		if t.loop() {
 			step.Items = func(ctx context.Context, h *engine.Host) ([]engine.LoopItem, bool, error) {
+				banner()
 				return t.resolveItems(t.baseVars(rs, h))
 			}
 		}
 		if t.Block != nil {
-			step.Children = t.Block.Tasks.steps(rs, targets, notifies)
+			step.Children = t.Block.Tasks.steps(rs, targets, root, notifies)
 			step.Enter = func(ctx context.Context, h *engine.Host, item any) (bool, error) {
 				banner()
 				return t.blockEnter(rs, h, item)
@@ -186,6 +194,10 @@ func (t *Task) blockEnter(rs *state.RunState, h *engine.Host, item any) (bool, e
 // block's item. A nested loop shadows it only in its own attempt.
 func (t *Task) baseVars(rs *state.RunState, h *engine.Host) map[string]any {
 	vars := rs.TaskVariables(h.Name, t.scope.effectiveDefaults())
+	// gear_check_mode is bound in both modes (D38), not only under
+	// --check, so a condition or template never has to guess whether the
+	// variable exists at all.
+	vars["gear_check_mode"] = rs.ParsedFlags.CheckMode
 	if item, ok := h.Vars["item"]; ok {
 		vars["item"] = merge.Copy(item)
 	}
@@ -199,10 +211,6 @@ func (t *Task) resolveVars(rs *state.RunState, h *engine.Host, item any, sudo st
 		vars["item"] = merge.Copy(item)
 	}
 	vars["gear_sudo"] = sudo
-	// gear_check_mode is bound in both modes (D38), not only under
-	// --check, so a condition or template never has to guess whether the
-	// variable exists at all.
-	vars["gear_check_mode"] = rs.ParsedFlags.CheckMode
 	if t.condition != nil {
 		ok, err := t.condition.Eval(vars)
 		if !ok || err != nil {
@@ -257,14 +265,17 @@ func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, ow
 		return func() {}, nil
 	}
 	h.Vars = vars
-	if engine.Passive(t.Module) {
-		return func() {}, nil
-	}
-	h.Target, _, err = t.resolveTarget(rs, own, vars)
+	// Resolve the delegate for passive work too, so an unknown host is an
+	// error and gear_delegate_host is available whichever module runs (D10).
+	target, _, err := t.resolveTarget(rs, own, vars)
 	if err != nil {
 		return nil, err
 	}
-	return h.Target.Admit(ctx)
+	if engine.Passive(t.Module) {
+		return func() {}, nil
+	}
+	h.Target = target
+	return target.Admit(ctx)
 }
 
 func prepare(ctx context.Context, h *engine.Host) (bool, error) {

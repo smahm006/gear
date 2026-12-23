@@ -305,3 +305,58 @@ func TestNotifyHandlerFailureStopsSubsequentWork(t *testing.T) {
 		t.Error("a task after a handler failure must never run on the dropped host")
 	}
 }
+
+func TestRoleIsAnnouncedOnceAcrossBlocksAndHandlers(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "a", "b")
+	handlers := Tasks{echoTask("restart", "changed")}.Scoped("web", nil, nil, nil, nil)
+	ts := mustDecodeTasks(t, `
+- !echo {name: none, msg: hi, with: {items: []}}
+- !block
+  tasks:
+    - !shell {cmd: "true", and: {notify: changed}}
+`).Scoped("web", nil, nil, handlers, nil)
+	if err := ts.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	rs.Stop()
+
+	var roles, empty_banners int
+	for _, ev := range sink.events() {
+		switch e := ev.(type) {
+		case events.RoleStart:
+			roles++
+		case events.TaskBanner:
+			if e.Task == "none" {
+				empty_banners++
+			}
+		}
+	}
+	if roles != 1 {
+		t.Errorf("RoleStart published %d times, want 1", roles)
+	}
+	if empty_banners != 1 {
+		t.Errorf("empty loop banner published %d times, want 1", empty_banners)
+	}
+}
+
+func TestNotifyTemplateCanReadCheckMode(t *testing.T) {
+	for _, check := range []bool{false, true} {
+		sink := &collectSink{}
+		rs := newTestRunState(t, sink, "solo")
+		rs.ParsedFlags.CheckMode = check
+		handlers := Tasks{echoTask("restart", "check-true"), echoTask("restart", "check-false")}.Scoped("", nil, nil, nil, nil)
+		ts := Tasks{{
+			Name:   "t",
+			Module: shellModule(t, "true"),
+			And:    &modules.And{Notify: "check-{{ .gear_check_mode }}"},
+		}}.Scoped("", nil, nil, nil, handlers)
+		if err := ts.Run(t.Context(), rs); err != nil {
+			t.Errorf("check %v: Run: %v", check, err)
+		}
+		rs.Stop()
+		if got := echoMessages(sink.events(), "restart"); len(got) != 1 {
+			t.Errorf("check %v: handler ran %d times, want 1", check, len(got))
+		}
+	}
+}

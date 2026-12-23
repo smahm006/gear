@@ -231,3 +231,31 @@ func TestImplicitLocalhostDelegate(t *testing.T) {
 		t.Errorf("delegated output = %q, want localhost", got)
 	}
 }
+
+func TestPassiveTaskResolvesItsDelegate(t *testing.T) {
+	tests := []struct {
+		name     string
+		delegate string
+		wantErr  bool
+	}{
+		{name: "known host", delegate: "worker"},
+		{name: "unknown host", delegate: "missing", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rs := newTestRunState(t, &collectSink{}, "origin", "worker")
+			delete(rs.Status.Hosts, "worker")
+			ts := mustDecodeTasks(t, "- !echo {msg: \"{{ .gear_delegate_host }}\", save: said, with: {delegate_to: "+tt.delegate+"}}\n")
+			err := ts.Run(t.Context(), rs)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Run error = %v, want error = %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if got := rs.Status.HostVariables["origin"]["said"].(map[string]any)["msg"]; got != tt.delegate {
+				t.Errorf("msg = %v, want %q", got, tt.delegate)
+			}
+		})
+	}
+}

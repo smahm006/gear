@@ -51,6 +51,8 @@ func (t *Task) handlerDispatcher(rs *state.RunState, targets map[string]*connect
 		if rs.ParsedFlags.CheckMode {
 			rs.Bus.Publish(events.NotificationPreview{Host: h.Name, Role: trigger.Role, Task: t.Name, Name: name, Potential: trigger.Result["changed"] != true})
 		}
-		return matches.steps(rs, targets, false), nil
+		// The trigger's role is already announced, and a handler does not
+		// start it again.
+		return matches.steps(rs, targets, matches[0].scope.root(), false), nil
 	}
 }

@@ -117,8 +117,9 @@ type TaskOutcome struct {
 	// Aggregate marks a loop or block result. Its leaves already
 	// contributed their own events and summary counts.
 	Aggregate bool
-	// Diagnostic identifies an error in structural work (loop resolution,
-	// block evaluation or notification routing) without counting a leaf.
+	// Diagnostic identifies a failure in structural work (loop resolution,
+	// block evaluation or reporting, notification routing) without
+	// counting a leaf.
 	Diagnostic bool
 	Request    *exchange.TaskRequest
 	Response   *exchange.TaskResponse
@@ -253,10 +254,6 @@ func (r *runner) complete(h *orderedHost, out TaskOutcome, onDelay func()) {
 // runTaskOrder waits for each round, including handlers, before starting
 // the next. A host has only one worker in a round.
 func (r *runner) runTaskOrder(ctx context.Context, hosts []*orderedHost, tasks []Task, forks int, publish func(TaskOutcome)) {
-	run := func(h *orderedHost, t Task) {
-		t.abort = r.abort
-		r.complete(h, t.run(ctx, h.Host, r.checkMode, r.sem, publish), t.onDelay)
-	}
 	for _, t := range tasks {
 		if ctx.Err() != nil {
 			return
@@ -269,29 +266,37 @@ func (r *runner) runTaskOrder(ctx context.Context, hosts []*orderedHost, tasks [
 			r.runBlockTaskOrder(ctx, hosts, t, forks, publish)
 			continue
 		}
-		// Target waiters must not occupy workers needed by unrelated hosts.
-		// Capacity bounds the active attempts in either order.
-		var wg sync.WaitGroup
-		for _, h := range hosts {
-			if forks > 1 {
-				wg.Go(func() { run(h, t) })
-				continue
-			}
-			if t.Retries == 0 && t.Handlers == nil && t.Children == nil && h.fold == nil {
-				run(h, t)
-				continue
-			}
+		wait := startHosts(hosts, forks, func(h *orderedHost, onDelay func()) {
 			step := t
-			next := make(chan struct{})
-			step.onDelay = sync.OnceFunc(func() { close(next) })
-			wg.Go(func() {
-				defer step.onDelay()
-				run(h, step)
-			})
-			<-next
-		}
-		wg.Wait()
+			step.abort = r.abort
+			step.onDelay = onDelay
+			r.complete(h, step.run(ctx, h.Host, r.checkMode, r.sem, publish), onDelay)
+		})
+		wait()
 	}
+}
+
+// startHosts gives every host its own worker and returns a function that
+// waits for them all. Target waiters must not occupy workers needed by
+// unrelated hosts, so capacity rather than worker count bounds the active
+// attempts. With one fork, each host starts only once the previous one has
+// finished or begun its first retry delay, which keeps host order stable.
+func startHosts(hosts []*orderedHost, forks int, work func(h *orderedHost, onDelay func())) (wait func()) {
+	var wg sync.WaitGroup
+	for _, h := range hosts {
+		if forks > 1 {
+			wg.Go(func() { work(h, nil) })
+			continue
+		}
+		next := make(chan struct{})
+		onDelay := sync.OnceFunc(func() { close(next) })
+		wg.Go(func() {
+			defer onDelay()
+			work(h, onDelay)
+		})
+		<-next
+	}
+	return wg.Wait
 }
 
 // runHostOrder runs each host through its full task list on its own
@@ -315,14 +320,18 @@ func runHostOrder(hosts []*Host, tasks []Task, runOne func(*Host, Task) bool) {
 // runBlockTaskOrder gives each entering host a private child scope.
 // Finalize inside the last child's worker so a fast host can start its
 // handlers before slower peers finish. Never hold a fork across recursion.
+// A host that does not enter completes on its own worker too: it may be
+// finishing an enclosing block, whose handlers must not delay its peers.
 func (r *runner) runBlockTaskOrder(ctx context.Context, hosts []*orderedHost, block Task, forks int, publish func(TaskOutcome)) {
 	block.abort = r.abort
-	var entered []*orderedHost
+	var entered, bypassed []*orderedHost
+	outcomes := make(map[*orderedHost]TaskOutcome)
 	for _, parent := range hosts {
 		h := &orderedHost{Host: parent.Host}
 		if out, ok := block.begin(ctx, &h.Host, nil, r.checkMode); !ok {
 			publish(out)
-			r.complete(parent, out, nil)
+			bypassed = append(bypassed, parent)
+			outcomes[parent] = out
 			continue
 		}
 		var result blockResult
@@ -341,7 +350,11 @@ func (r *runner) runBlockTaskOrder(ctx context.Context, hosts []*orderedHost, bl
 		}
 		entered = append(entered, h)
 	}
+	wait := startHosts(bypassed, forks, func(parent *orderedHost, onDelay func()) {
+		r.complete(parent, outcomes[parent], onDelay)
+	})
 	r.runTaskOrder(ctx, entered, block.Children, forks, publish)
+	wait()
 }
 
 // Failed reports whether this outcome drops its host from the play - the
@@ -445,13 +458,14 @@ func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, ite
 	if len(items) == 0 {
 		out.Response = &exchange.TaskResponse{Type: exchange.Skipped, SkipReason: exchange.SkipEmptyItems, CheckMode: check}
 		out.Result = exchange.EmptyAggregate(keyed)
+		markPreview(out.Result, check)
 		return out
 	}
 
 	save := t.Save != ""
 	var entries []exchange.AggregateEntry
 	changed, failed, allSkipped := false, false, true
-	potential := false
+	potential, previewed := false, false
 	disposition := exchange.Drop
 	stopped := false
 
@@ -464,7 +478,9 @@ func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, ite
 		}
 		one.Iteration = i + 1
 		one.Save = ""
-		if publish != nil && !one.Aggregate {
+		// An item's block already published its leaves. Only a failure the
+		// block itself reported still needs announcing.
+		if publish != nil && (!one.Aggregate || (one.Diagnostic && one.Err == nil)) {
 			publish(one)
 		}
 		if one.Err != nil {
@@ -488,6 +504,7 @@ func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, ite
 		if one.Response.Potential {
 			potential = true
 		}
+		previewed = previewed || one.Result["check_mode"] == true
 		if save {
 			entries = append(entries, exchange.AggregateEntry{Key: item.Key, Item: item.Value, Result: one.Result})
 		}
@@ -509,6 +526,7 @@ func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, ite
 
 	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check, Potential: potential}
 	out.Result = exchange.BuildAggregate(keyed, entries, changed, failed, allSkipped)
+	markPreview(out.Result, previewed)
 	return out
 }
 

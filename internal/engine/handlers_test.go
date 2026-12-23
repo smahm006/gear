@@ -225,3 +225,61 @@ func TestHandlerOneForkSameTargetReentryNeverDeadlocks(t *testing.T) {
 }
 
 var errAlways = errors.New("handler always fails")
+
+// rendezvousModule succeeds only once every expected host is running it.
+type rendezvousModule struct {
+	recordingHandlerModule
+	arrived sync.WaitGroup
+}
+
+func (m *rendezvousModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	m.arrived.Done()
+	m.arrived.Wait()
+	return m.recordingHandlerModule.Execute(ctx, conn, req, vars)
+}
+
+// A nested block that a host does not enter can be the last child of an
+// enclosing block. Its handlers must still run beside those of its peers
+// (D34), whether or not the peers entered.
+func TestHandlersRunConcurrentlyAfterBypassedNestedBlock(t *testing.T) {
+	tests := []struct {
+		name  string
+		enter map[string]bool
+	}{
+		{name: "no host enters"},
+		{name: "one host enters", enter: map[string]bool{"a": true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				handler := &rendezvousModule{}
+				handler.arrived.Add(2)
+				change := &perHostModule{verdict: exchange.Execute, succeeded: exchange.Executed}
+				outer := Task{
+					Name:  "outer",
+					Enter: alwaysEnter,
+					Children: []Task{
+						{Name: "change", Module: change, Admit: hostVarsAdmit()},
+						{
+							Name:     "inner",
+							Enter:    conditionEnter(tt.enter),
+							Children: []Task{{Name: "child", Module: change, Admit: hostVarsAdmit()}},
+						},
+					},
+					Handlers: func(context.Context, *Host, TaskOutcome) ([]Task, error) {
+						return []Task{{Name: "handler", Module: handler, Admit: hostVarsAdmit()}}, nil
+					},
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				failed := Run(ctx, newHosts("a", "b"), []Task{outer}, Options{Forks: 2, Strategy: TaskOrder}, func(TaskOutcome) {})
+				if len(failed) != 0 {
+					t.Fatalf("failed = %v, want none", failed)
+				}
+				if got := len(handler.Runs()); got != 2 {
+					t.Errorf("handler ran %d times, want once per host", got)
+				}
+			})
+		})
+	}
+}

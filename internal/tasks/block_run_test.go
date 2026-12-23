@@ -359,3 +359,63 @@ func TestBlockExecutionBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestBlockReportFailureIsVisibleAndObeysItsOwnPolicy(t *testing.T) {
+	tests := []struct {
+		name        string
+		modifiers   string
+		child       string
+		wantIgnored bool
+	}{
+		{name: "healthy child", child: "!echo {msg: hi}"},
+		{name: "ignored child failure", child: "!fail {and: {errors: ignore}}"},
+		{name: "ignored by the block", modifiers: "  and: {errors: ignore}\n", child: "!echo {msg: hi}", wantIgnored: true},
+		{name: "looped block", modifiers: "  with: {items: [1]}\n", child: "!echo {msg: hi}"},
+	}
+	for _, tt := range tests {
+		for _, order := range []engine.Strategy{engine.TaskOrder, engine.HostOrder} {
+			t.Run(tt.name+"/"+order.String(), func(t *testing.T) {
+				sink := &collectSink{}
+				rs := newTestRunState(t, sink, "localhost")
+				rs.Status.PlayExecutionOrder = order
+				ts := mustDecodeTasks(t, "- !block\n  name: outer\n  save: b\n  report: {failed: \"true\"}\n"+tt.modifiers+"  tasks: ["+tt.child+"]\n")
+
+				err := ts.Run(t.Context(), rs)
+				rs.Stop()
+
+				if survived := err == nil; survived != tt.wantIgnored {
+					t.Errorf("Run error = %v, want host kept = %v", err, tt.wantIgnored)
+				}
+				var reported []events.TaskFailed
+				for _, ev := range sink.events() {
+					if failed, ok := ev.(events.TaskFailed); ok && failed.Task == "outer" {
+						reported = append(reported, failed)
+					}
+				}
+				if len(reported) != 1 || !reported[0].Diagnostic || reported[0].Ignored != tt.wantIgnored {
+					t.Errorf("block failures = %+v, want one diagnostic with Ignored = %v", reported, tt.wantIgnored)
+				}
+			})
+		}
+	}
+}
+
+func TestAggregatesCarryCheckModeOnlyForPreviews(t *testing.T) {
+	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs.ParsedFlags.CheckMode = true
+	ts := mustDecodeTasks(t, `
+- !shell {cmd: "true", with: {items: [1]}, save: loop}
+- !block {save: block, tasks: [!shell {cmd: "true"}]}
+- !shell {cmd: "true", with: {items: []}, save: empty}
+- !block {save: bypassed, with: {condition: "false"}, tasks: [!shell {cmd: "true"}]}
+- !echo {msg: hi, with: {items: [1]}, save: passive}
+`)
+	if err := ts.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	for name, want := range map[string]any{"loop": true, "block": true, "empty": true, "bypassed": true, "passive": nil} {
+		if got := rs.Status.HostVariables["localhost"][name].(map[string]any)["check_mode"]; got != want {
+			t.Errorf("%s.check_mode = %v, want %v", name, got, want)
+		}
+	}
+}

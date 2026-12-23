@@ -10,6 +10,7 @@ import (
 // Both schedulers use the same failure and reporting rules at block exit.
 type blockResult struct {
 	changed, failed, executed, potential bool
+	previewed                            bool
 	stopped                              bool
 	disposition                          exchange.Disposition
 	err                                  error
@@ -26,6 +27,7 @@ func (b *blockResult) add(out TaskOutcome, save bool) {
 	b.changed = b.changed || out.Result["changed"] == true
 	b.failed = b.failed || out.Result["failed"] == true
 	b.potential = b.potential || out.Response.Potential
+	b.previewed = b.previewed || out.Result["check_mode"] == true
 	if save && out.Save != "" {
 		b.entries = append(b.entries, exchange.BlockChildEntry{Save: out.Save, Result: out.Result})
 	}
@@ -40,6 +42,14 @@ func blockOutcome(t Task, host string) TaskOutcome {
 	return TaskOutcome{Host: host, Task: t.Name, Role: t.Role, Save: t.Save, Aggregate: true}
 }
 
+// markPreview gives an aggregate the check_mode field its leaves carry, so
+// a predicted change stays distinguishable from a real one (D38).
+func markPreview(result exchange.Result, previewed bool) {
+	if previewed {
+		result["check_mode"] = true
+	}
+}
+
 func (b *blockResult) finalize(t Task, h Host, check bool) TaskOutcome {
 	out := blockOutcome(t, h.Name)
 	if b.err != nil {
@@ -48,9 +58,14 @@ func (b *blockResult) finalize(t Task, h Host, check bool) TaskOutcome {
 	}
 	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(b.changed, b.failed, !b.executed), CheckMode: check, Potential: b.potential}
 	out.Result = exchange.BuildBlockAggregate(t.Save != "", b.entries, b.changed, b.failed, !b.executed)
+	markPreview(out.Result, b.previewed)
 	if b.disposition == exchange.Abort {
 		out.Response.Disposition = exchange.Abort
 		return out
+	}
+	if b.failed && !b.stopped {
+		// An ignored child remains visible without escalating at its parent.
+		out.Response.Disposition = exchange.Ignore
 	}
 	if t.Report != nil {
 		if err := t.Report(&out, h.Vars); err != nil {
@@ -60,12 +75,13 @@ func (b *blockResult) finalize(t Task, h Host, check bool) TaskOutcome {
 			return out
 		}
 	}
-	if out.Response.Type == exchange.Failed {
-		// An ignored child remains visible without escalating at its parent.
-		if b.failed && !b.stopped {
-			out.Response.Disposition = exchange.Ignore
-		} else {
-			out.Response.Disposition = t.OnFailure
+	if out.Response.Type == exchange.Failed && out.Response.Disposition != exchange.Ignore {
+		out.Response.Disposition = t.OnFailure
+		if !b.stopped {
+			// No leaf failed the block, so nothing else explains it.
+			out.Diagnostic = true
+			out.Response.Message = "block failed by report.failed"
+			out.Result["msg"] = out.Response.Message
 		}
 		if out.Response.Disposition == exchange.Abort && t.abort != nil {
 			t.abort()
@@ -90,6 +106,7 @@ func (t Task) begin(ctx context.Context, h *Host, item any, check bool) (TaskOut
 	}
 	out.Response = &exchange.TaskResponse{Type: exchange.Skipped, SkipReason: exchange.SkipCondition, CheckMode: check}
 	out.Result = exchange.EmptyBlockAggregate(t.Save != "")
+	markPreview(out.Result, check)
 	return out, false
 }
 

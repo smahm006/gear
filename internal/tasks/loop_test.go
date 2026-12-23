@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/tasks/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templar"
 )
@@ -204,4 +205,18 @@ func TestLoopSourceFailureIsVisible(t *testing.T) {
 		}
 	}
 	t.Error("missing loop source produced no diagnostic")
+}
+
+func TestLoopOverSavedChanges(t *testing.T) {
+	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs.ParsedFlags.CheckMode = true
+	ts := mustDecodeTasks(t, "- !echo {msg: '{{ .item }}', with: {items: made.changes, key: item}, save: said}\n")
+	ts = append(Tasks{&Task{Module: &previewModule{verdict: exchange.NeedsModification}, Save: "made"}}, ts...)
+	if err := ts.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	results := rs.Status.HostVariables["localhost"]["said"].(map[string]any)["results"].(map[string]any)
+	if _, ok := results["mode"]; !ok || len(results) != 1 {
+		t.Errorf("results = %v, want exactly the changed field \"mode\"", results)
+	}
 }
