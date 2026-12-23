@@ -2,7 +2,9 @@ package render
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"github.com/smahm006/gear/internal/events"
@@ -130,7 +132,7 @@ func (j *JSONL) Handle(env events.Envelope) {
 		l.Role = e.Role
 		l.Task = e.Task
 		l.Message = e.Message
-		l.Vars = e.Vars
+		l.Vars, _ = jsonValue(e.Vars).(map[string]any)
 	case events.TaskFailed:
 		l.Diagnostic = e.Diagnostic
 		l.Kind = "task_failed"
@@ -165,6 +167,38 @@ func (j *JSONL) Handle(env events.Envelope) {
 
 	// Encode errors are silently absorbed rather than bubbled, same as
 	// every other renderer: log output falling behind a run must not
-	// abort the run. Every field here is JSON-safe by construction.
+	// abort the run. Vars is the only field that can hold a value JSON
+	// cannot represent, and jsonValue has already converted those.
 	_ = j.enc.Encode(l)
+}
+
+// jsonValue converts the YAML values encoding/json rejects - mappings with
+// non-string keys and non-finite floats - to text. One of them anywhere in
+// a dump would otherwise drop the whole event from the log.
+func jsonValue(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, nested := range v {
+			out[key] = jsonValue(nested)
+		}
+		return out
+	case map[any]any:
+		out := make(map[string]any, len(v))
+		for key, nested := range v {
+			out[fmt.Sprint(key)] = jsonValue(nested)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, nested := range v {
+			out[i] = jsonValue(nested)
+		}
+		return out
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Sprint(v)
+		}
+	}
+	return value
 }

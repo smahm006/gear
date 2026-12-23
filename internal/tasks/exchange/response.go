@@ -184,7 +184,13 @@ func BuildResult(req *TaskRequest, resp *TaskResponse) (Result, error) {
 		"skipped": resp.Type == Skipped,
 	}
 	if len(resp.Changes) > 0 {
-		result["changes"] = resp.Changes
+		// Published as a YAML-native list so a later with.items or
+		// template treats it like any other.
+		changes := make([]any, len(resp.Changes))
+		for i, change := range resp.Changes {
+			changes[i] = change
+		}
+		result["changes"] = changes
 	}
 	if resp.Message != "" {
 		result["msg"] = resp.Message

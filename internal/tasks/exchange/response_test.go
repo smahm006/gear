@@ -50,7 +50,7 @@ func TestBuildResultCheckModePreviewReportsPredictedChange(t *testing.T) {
 	if result["skip_reason"] != "check_mode" {
 		t.Errorf("skip_reason = %v, want check_mode", result["skip_reason"])
 	}
-	changes, _ := result["changes"].([]string)
+	changes, _ := result["changes"].([]any)
 	if len(changes) != 1 || changes[0] != "mode" {
 		t.Errorf("changes = %v, want [mode]", result["changes"])
 	}

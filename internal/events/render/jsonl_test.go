@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -255,5 +257,22 @@ func TestJSONLNotificationPreview(t *testing.T) {
 	lines := parseLines(t, &buf)
 	if len(lines) != 1 || lines[0].Kind != "notification_preview" || !lines[0].Potential || lines[0].Host != "a" || lines[0].Message != "reload" {
 		t.Errorf("notification preview = %+v, want potential reload on a", lines)
+	}
+}
+
+func TestJSONLDebugKeepsValuesJSONCannotRepresent(t *testing.T) {
+	var buf bytes.Buffer
+	sink := NewJSONL(&buf, "run", time.Now(), 1)
+	sink.Handle(events.Envelope{Time: time.Now(), Event: events.TaskDebug{Host: "web", Vars: map[string]any{
+		"limit": math.Inf(1),
+		"ports": []any{map[any]any{80: "http"}},
+	}}})
+	lines := parseLines(t, &buf)
+	if len(lines) != 1 {
+		t.Fatalf("got %d lines, want the debug event kept", len(lines))
+	}
+	want := map[string]any{"limit": "+Inf", "ports": []any{map[string]any{"80": "http"}}}
+	if !reflect.DeepEqual(lines[0].Vars, want) {
+		t.Errorf("vars = %v, want %v", lines[0].Vars, want)
 	}
 }
