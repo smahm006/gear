@@ -183,6 +183,35 @@ type TaskFailed struct {
 
 func (TaskFailed) event() {}
 
+// TaskEcho reports !echo's rendered message for one host. Rendered at
+// every verbosity level (D22): an operator message is something the task
+// asked to say, never ordinary status to hide behind -v.
+type TaskEcho struct {
+	Role    string
+	Host    string
+	Task    string
+	Message string
+}
+
+func (TaskEcho) event() {}
+
+// TaskDebug reports !debug's typed snapshot for one host: either the
+// rendered msg, the selected dotted paths keyed by the path the task
+// asked for, or - a bare !debug - the host's entire effective variable
+// map. Vars is an immutable copy taken when the module ran, so a later
+// task mutating the host's variables never changes what this event
+// reports (D22). Hidden below -v, banner included: a debug dump is a
+// deliberate drill-down, not ordinary status.
+type TaskDebug struct {
+	Role    string
+	Host    string
+	Task    string
+	Message string
+	Vars    map[string]interface{}
+}
+
+func (TaskDebug) event() {}
+
 // HostConnectFailed reports a host dropped before any task ran because the
 // connection itself failed.
 type HostConnectFailed struct {

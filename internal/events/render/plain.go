@@ -48,6 +48,10 @@ func (p *Plain) Handle(env events.Envelope) {
 		p.handleCheckStatus(e)
 	case events.TaskStatus:
 		p.handleStatus(e)
+	case events.TaskEcho:
+		fmt.Fprintf(p.w, "  %s: %s\n", p.label(e.Host, e.Role, e.Task), e.Message)
+	case events.TaskDebug:
+		p.handleDebug(e)
 	case events.TaskFailed:
 		p.handleFailed(e)
 	case events.HostConnectFailed:
@@ -76,6 +80,22 @@ func (p *Plain) handleStatus(e events.TaskStatus) {
 	}
 	if p.verbosity >= 3 {
 		writeOutput(p.w, e.Stdout, e.Stderr)
+	}
+}
+
+// handleDebug renders !debug's snapshot below -v (D22): the whole block,
+// banner included, is a deliberate drill-down rather than ordinary status.
+func (p *Plain) handleDebug(e events.TaskDebug) {
+	if p.verbosity < 1 {
+		return
+	}
+	fmt.Fprintf(p.w, "  %s: DEBUG\n", p.label(e.Host, e.Role, e.Task))
+	if e.Message != "" {
+		fmt.Fprintf(p.w, "    %s\n", e.Message)
+		return
+	}
+	for _, name := range slices.Sorted(maps.Keys(e.Vars)) {
+		fmt.Fprintf(p.w, "    %s: %v\n", name, e.Vars[name])
 	}
 }
 

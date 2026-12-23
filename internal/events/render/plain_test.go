@@ -118,6 +118,37 @@ func TestPlainSummary(t *testing.T) {
 	}
 }
 
+func TestPlainEchoIsVisibleAtLevelZero(t *testing.T) {
+	out := renderEvents(t, 0, events.TaskEcho{Host: "h1", Message: "hello world"})
+	if !strings.Contains(out, "h1: hello world") {
+		t.Errorf("level 0 output missing echo message: %q", out)
+	}
+}
+
+func TestPlainDebugHiddenBelowV(t *testing.T) {
+	out := renderEvents(t, 0, events.TaskDebug{Host: "h1", Vars: map[string]interface{}{"env": "prod"}})
+	if out != "" {
+		t.Errorf("level 0 output should not include debug: %q", out)
+	}
+}
+
+func TestPlainDebugShowsSelectedVarsAtV(t *testing.T) {
+	out := renderEvents(t, 1, events.TaskDebug{Host: "h1", Vars: map[string]interface{}{"env": "prod", "count": 3}})
+	if !strings.Contains(out, "h1: DEBUG") {
+		t.Errorf("-v output missing debug banner: %q", out)
+	}
+	if !strings.Contains(out, "env: prod") || !strings.Contains(out, "count: 3") {
+		t.Errorf("-v output missing selected vars: %q", out)
+	}
+}
+
+func TestPlainDebugShowsMsgAtV(t *testing.T) {
+	out := renderEvents(t, 1, events.TaskDebug{Host: "h1", Message: "cpu count is 4"})
+	if !strings.Contains(out, "cpu count is 4") {
+		t.Errorf("-v output missing debug message: %q", out)
+	}
+}
+
 func TestPlainIdentifiesLateResults(t *testing.T) {
 	out := renderEvents(t, 0, events.TaskBanner{Task: "next"}, events.TaskStatus{Host: "slow", Task: "previous", Role: "web"})
 	if !strings.Contains(out, "slow [web/previous]: ok") {

@@ -13,7 +13,7 @@ import (
 func TestJSONLRoundTrips(t *testing.T) {
 	start := time.Unix(1000, 0)
 	var buf bytes.Buffer
-	j := NewJSONL(&buf, "run-123", start)
+	j := NewJSONL(&buf, "run-123", start, 0)
 
 	j.Handle(events.Envelope{Time: start, Event: events.PlaybookStart{Playbook: "site.yml"}})
 	j.Handle(events.Envelope{Time: start, Event: events.PlayStart{Play: "web"}})
@@ -69,7 +69,7 @@ func TestJSONLRoundTrips(t *testing.T) {
 
 func TestJSONLHostConnectFailedCarriesError(t *testing.T) {
 	var buf bytes.Buffer
-	j := NewJSONL(&buf, "run-1", time.Unix(0, 0))
+	j := NewJSONL(&buf, "run-1", time.Unix(0, 0), 0)
 	j.Handle(events.Envelope{
 		Time:  time.Unix(0, 0),
 		Event: events.HostConnectFailed{Host: "h1", Err: errString("dial tcp: refused")},
@@ -86,7 +86,7 @@ func TestJSONLHostConnectFailedCarriesError(t *testing.T) {
 
 func TestJSONLTaskFailedCarriesIgnored(t *testing.T) {
 	var buf bytes.Buffer
-	j := NewJSONL(&buf, "run-1", time.Unix(0, 0))
+	j := NewJSONL(&buf, "run-1", time.Unix(0, 0), 0)
 	j.Handle(events.Envelope{
 		Time:  time.Unix(0, 0),
 		Event: events.TaskFailed{Host: "h1", Message: "boom", Ignored: true},
@@ -98,6 +98,41 @@ func TestJSONLTaskFailedCarriesIgnored(t *testing.T) {
 	}
 	if !lines[0].Ignored {
 		t.Error("Ignored = false, want true - and.errors: ignore must be visible in the log line")
+	}
+}
+
+func TestJSONLEchoAlwaysEmitted(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSONL(&buf, "run-1", time.Unix(0, 0), 0)
+	j.Handle(events.Envelope{Event: events.TaskEcho{Host: "h1", Message: "hi"}})
+
+	lines := parseLines(t, &buf)
+	if len(lines) != 1 || lines[0].Kind != "task_echo" || lines[0].Message != "hi" {
+		t.Fatalf("lines = %+v, want one task_echo line with message hi", lines)
+	}
+}
+
+func TestJSONLDebugSuppressedBelowV(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSONL(&buf, "run-1", time.Unix(0, 0), 0)
+	j.Handle(events.Envelope{Event: events.TaskDebug{Host: "h1", Vars: map[string]interface{}{"env": "prod"}}})
+
+	if lines := parseLines(t, &buf); len(lines) != 0 {
+		t.Fatalf("lines = %+v, want none below -v", lines)
+	}
+}
+
+func TestJSONLDebugEmittedAtV(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSONL(&buf, "run-1", time.Unix(0, 0), 1)
+	j.Handle(events.Envelope{Event: events.TaskDebug{Host: "h1", Vars: map[string]interface{}{"env": "prod"}}})
+
+	lines := parseLines(t, &buf)
+	if len(lines) != 1 || lines[0].Kind != "task_debug" {
+		t.Fatalf("lines = %+v, want one task_debug line", lines)
+	}
+	if lines[0].Vars["env"] != "prod" {
+		t.Errorf("Vars[env] = %v, want prod", lines[0].Vars["env"])
 	}
 }
 
@@ -124,7 +159,7 @@ func parseLines(t *testing.T, buf *bytes.Buffer) []line {
 
 func TestJSONLInterleavedRoles(t *testing.T) {
 	var buf bytes.Buffer
-	j := NewJSONL(&buf, "run", time.Time{})
+	j := NewJSONL(&buf, "run", time.Time{}, 0)
 	for _, event := range []events.Event{
 		events.RoleStart{Role: "first"},
 		events.RoleStart{Role: "second"},
@@ -141,7 +176,7 @@ func TestJSONLInterleavedRoles(t *testing.T) {
 
 func TestJSONLSkipHasNoExitStatus(t *testing.T) {
 	var buf bytes.Buffer
-	j := NewJSONL(&buf, "run", time.Time{})
+	j := NewJSONL(&buf, "run", time.Time{}, 0)
 	j.Handle(events.Envelope{Event: events.TaskStatus{Verdict: events.VerdictSkipped}})
 	if got := parseLines(t, &buf)[0]; got.RC != nil {
 		t.Errorf("skipped task rc = %d, want omitted", *got.RC)

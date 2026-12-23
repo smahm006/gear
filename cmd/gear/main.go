@@ -72,7 +72,7 @@ func run(args []string) error {
 	defer stop()
 
 	sinks := []events.Sink{render.NewPlain(os.Stdout, os.Stderr, flags.Verbosity)}
-	if sink, file := logSink(cfg.LogPath); sink != nil {
+	if sink, file := logSink(cfg.LogPath, flags.Verbosity); sink != nil {
 		defer file.Close()
 		sinks = append(sinks, sink)
 	}
@@ -85,7 +85,7 @@ func run(args []string) error {
 // logSink opens the JSON-lines sink for --log/GEAR_LOG, or returns nil if
 // no path was set. A path that cannot be opened is reported and skipped:
 // losing the log is not a reason to refuse to run the playbook.
-func logSink(path string) (events.Sink, io.Closer) {
+func logSink(path string, verbosity int) (events.Sink, io.Closer) {
 	if path == "" {
 		return nil, nil
 	}
@@ -94,5 +94,5 @@ func logSink(path string) (events.Sink, io.Closer) {
 		fmt.Fprintln(os.Stderr, "warning:", err)
 		return nil, nil
 	}
-	return render.NewJSONL(file, rand.Text(), time.Now()), file
+	return render.NewJSONL(file, rand.Text(), time.Now(), verbosity), file
 }

@@ -33,22 +33,26 @@ type line struct {
 	Error           string                       `json:"error,omitempty"`
 	Ignored         bool                         `json:"ignored,omitempty"`
 	Counts          map[string]events.HostCounts `json:"counts,omitempty"`
+	Vars            map[string]interface{}       `json:"vars,omitempty"`
 }
 
 // JSONL writes one JSON object per event, off unless the caller wires it
 // up - gear does so only when --log or GEAR_LOG is set.
 type JSONL struct {
-	enc   *json.Encoder
-	runID string
-	start time.Time
+	enc       *json.Encoder
+	runID     string
+	start     time.Time
+	verbosity int
 
 	playbook, play string
 }
 
 // NewJSONL returns a JSONL writing to w, stamping every line with runID and
-// an elapsed time measured from start.
-func NewJSONL(w io.Writer, runID string, start time.Time) *JSONL {
-	return &JSONL{enc: json.NewEncoder(w), runID: runID, start: start}
+// an elapsed time measured from start. verbosity gates the same events
+// Plain hides below -v (D22) - a log file honours the same threshold as
+// the terminal, rather than always capturing everything.
+func NewJSONL(w io.Writer, runID string, start time.Time, verbosity int) *JSONL {
+	return &JSONL{enc: json.NewEncoder(w), runID: runID, start: start, verbosity: verbosity}
 }
 
 // Handle implements events.Sink.
@@ -95,6 +99,22 @@ func (j *JSONL) Handle(env events.Envelope) {
 		if e.Command != "" {
 			l.RC = &e.RC
 		}
+	case events.TaskEcho:
+		l.Kind = "task_echo"
+		l.Host = e.Host
+		l.Role = e.Role
+		l.Task = e.Task
+		l.Message = e.Message
+	case events.TaskDebug:
+		if j.verbosity < 1 {
+			return
+		}
+		l.Kind = "task_debug"
+		l.Host = e.Host
+		l.Role = e.Role
+		l.Task = e.Task
+		l.Message = e.Message
+		l.Vars = e.Vars
 	case events.TaskFailed:
 		l.Kind = "task_failed"
 		l.Host = e.Host

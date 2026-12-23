@@ -132,6 +132,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 				Save:          t.Save,
 				RuntimeAssign: engine.AssignsRuntime(t.Module),
 				GathersFacts:  engine.GathersFacts(t.Module),
+				Presents:      engine.Presents(t.Module),
 				Prepare:       prepare,
 				Admit:         admit,
 				Retries:       retries,

@@ -38,6 +38,11 @@ type Task struct {
 	// onto every TaskOutcome purely for the caller to decide whether the
 	// response's Fields commit into gear_facts.
 	GathersFacts bool
+	// Presents mirrors Module's PresenterModule opt-in (D22), copied onto
+	// every TaskOutcome purely for the caller to decide which distinct
+	// event - echo, debug or an ordinary TaskStatus - this outcome
+	// publishes.
+	Presents string
 	// Prepare binds task-local variables and a connection under the forks cap.
 	// It receives a copy of the host. Returning false skips the query.
 	Prepare func(context.Context, *Host) (bool, error)
@@ -85,8 +90,10 @@ type TaskOutcome struct {
 	// GathersFacts mirrors Task.GathersFacts for the task this outcome
 	// belongs to.
 	GathersFacts bool
-	Request      *exchange.TaskRequest
-	Response     *exchange.TaskResponse
+	// Presents mirrors Task.Presents for the task this outcome belongs to.
+	Presents string
+	Request  *exchange.TaskRequest
+	Response *exchange.TaskResponse
 	// Result is the D1 envelope built from Request and Response - nil
 	// when Err is set, since there is nothing to bind on a Go error.
 	Result exchange.Result
@@ -269,7 +276,7 @@ func (o TaskOutcome) Failed() bool {
 // every attempt still Failed stamps t.OnFailure; nothing about an
 // intermediate attempt is ever reported to the caller.
 func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOutcome {
-	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, RuntimeAssign: t.RuntimeAssign, GathersFacts: t.GathersFacts}
+	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, RuntimeAssign: t.RuntimeAssign, GathersFacts: t.GathersFacts, Presents: t.Presents}
 	for attempt := 1; ; attempt++ {
 		out.Request, out.Response, out.Result = nil, nil, nil
 		if err := ctx.Err(); err != nil {

@@ -80,6 +80,13 @@ type TaskResponse struct {
 	// level as the common result fields once saved. Nil for a module with
 	// nothing of its own to report.
 	Fields map[string]interface{}
+	// Presented holds a presenter module's own immutable snapshot - debug's
+	// selected paths or bare variable dump (D22) - published only through
+	// that module's own distinct event, never merged into Result: unlike
+	// Fields, its keys are whatever the operator asked for (a dotted path,
+	// an arbitrary variable name) and would otherwise collide with
+	// BuildResult's reserved names and gear_ namespace check.
+	Presented map[string]interface{}
 	// Disposition is meaningful only when Type is Failed (D13); see its
 	// own doc comment.
 	Disposition Disposition

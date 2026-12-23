@@ -75,3 +75,25 @@ func GathersFacts(m Module) bool {
 	fm, ok := m.(FactsModule)
 	return ok && fm.GathersFacts()
 }
+
+// PresenterModule is optionally implemented by a module whose response
+// exists only to surface information to the operator - echo and debug -
+// rather than to report a changed remote state (D22). Presents names
+// which distinct event the caller should publish instead of an ordinary
+// TaskStatus.
+type PresenterModule interface {
+	Module
+	Presents() string
+}
+
+// Presents reports the presentation kind m opts into ("echo", "debug"),
+// or the empty string for any module that does not implement
+// PresenterModule at all - the safe default, since an ordinary module's
+// response must never be mistaken for operator-facing presentation data.
+func Presents(m Module) string {
+	pm, ok := m.(PresenterModule)
+	if !ok {
+		return ""
+	}
+	return pm.Presents()
+}
