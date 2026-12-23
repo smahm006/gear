@@ -120,3 +120,5 @@ its file. A second run changes nothing and reports nothing. Add `--tags extra`
 to run only the second invocation.
 
 For a larger role, see [your first playbook](../getting-started/local).
+
+Next: [Variables](./variable).

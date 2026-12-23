@@ -17,6 +17,16 @@ export default defineConfig({
   base,
   srcExclude: ['MAINTENANCE.md'],
   sitemap: { hostname: siteUrl },
+  // Vue interpolates braces in inline code, which would eat Go templates.
+  markdown: {
+    config(md) {
+      const inline = md.renderer.rules.code_inline!
+      md.renderer.rules.code_inline = (tokens, idx, options, env, self) => {
+        tokens[idx].attrSet('v-pre', '')
+        return inline(tokens, idx, options, env, self)
+      }
+    },
+  },
   // An empty icon stops browsers requesting a missing /favicon.ico.
   head: [['link', { rel: 'icon', href: 'data:,' }]],
 
@@ -48,6 +58,10 @@ export default defineConfig({
                 { text: 'Playbooks', link: '/guide/playbook' },
                 { text: 'Tasks', link: '/guide/task' },
                 { text: 'Roles', link: '/guide/role' },
+                { text: 'Variables', link: '/guide/variable' },
+                { text: 'Templates', link: '/guide/template' },
+                { text: 'Conditions', link: '/guide/condition' },
+                { text: 'Facts', link: '/guide/fact' },
               ],
             }
           : section,

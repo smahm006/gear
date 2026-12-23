@@ -21,6 +21,10 @@ differs. Use `report.changed` to tell Gear how to interpret the result.
 2. [Playbooks](./playbook) - choose hosts and order the work.
 3. [Tasks](./task) - add conditions, loops, tags and failure settings.
 4. [Roles](./role) - move repeated tasks somewhere they can be reused.
+5. [Variables](./variable) - know which value each host sees.
+6. [Templates](./template) - put values into task parameters.
+7. [Conditions](./condition) - decide whether a task runs.
+8. [Facts](./fact) - learn about a host before acting on it.
 
 Blocks marked **Fragment** show part of a file. A set marked **Runnable input**
 is complete and can be saved and run as shown.
