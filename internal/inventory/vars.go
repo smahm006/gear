@@ -138,17 +138,6 @@ type PlayVars struct {
 	Inline, Extra map[string]any
 }
 
-// Values resolves the play-wide view used by item expansion.
-func (p PlayVars) Values() map[string]any {
-	out := make(map[string]any)
-	for _, file := range p.Files {
-		merge.Overlay(out, file.Values)
-	}
-	merge.Overlay(out, p.Inline)
-	merge.Overlay(out, p.Extra)
-	return out
-}
-
 // ResolvedVariables holds a host's effective variables and conflict warnings.
 type ResolvedVariables struct {
 	Values   map[string]any

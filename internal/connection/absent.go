@@ -6,9 +6,8 @@ import (
 	"github.com/smahm006/gear/internal/tasks/exchange"
 )
 
-// Absent answers every command without touching a machine. It
-// exists for engine tests that need a Connection but must never actually
-// dial, fork or write anything.
+// Absent answers every command without touching a machine. Passive modules
+// run against it, so a control task never dials, forks or writes anything.
 type Absent struct{}
 
 func NewAbsent() *Absent {

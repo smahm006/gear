@@ -32,7 +32,7 @@ func TestLoadVarsFilesMergesInOrderRelativeToPlaybook(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadVarsFiles: %v", err)
 	}
-	vars := inventory.PlayVars{Files: files}.Values()
+	vars := inventory.PlayVars{Files: files}.ResolveHostVariables(inventory.NewHost("web01"), nil).Values
 	if vars["port"] != 443 {
 		t.Fatalf("port = %v, want 443 (later file wins)", vars["port"])
 	}
@@ -50,7 +50,7 @@ func TestLoadVarsFilesReversedOrderFlipsWinner(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadVarsFiles: %v", err)
 	}
-	vars := inventory.PlayVars{Files: files}.Values()
+	vars := inventory.PlayVars{Files: files}.ResolveHostVariables(inventory.NewHost("web01"), nil).Values
 	if vars["port"] != 80 {
 		t.Fatalf("port = %v, want 80 (common.yml loaded last)", vars["port"])
 	}
@@ -100,7 +100,7 @@ func TestLoadVarsFilesNoneRequested(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadVarsFiles: %v", err)
 	}
-	vars := inventory.PlayVars{Files: files}.Values()
+	vars := inventory.PlayVars{Files: files}.ResolveHostVariables(inventory.NewHost("web01"), nil).Values
 	if len(vars) != 0 {
 		t.Fatalf("vars = %v, want empty", vars)
 	}

@@ -21,10 +21,6 @@ type RunStatus struct {
 	// HostVariables holds the effective values at play entry and after saves.
 	HostVariables map[string]map[string]interface{}
 	sources       inventory.PlayVars
-	// PlayVariables is extra-vars layered over play vars layered over
-	// vars_files, with no per-host component - used for play-scoped
-	// templating that is not run against a particular host.
-	PlayVariables map[string]interface{}
 	// PlaySudo is the current play's sudo: value, one tier of the
 	// CLI/inventory/play/task sudo precedence (D11).
 	PlaySudo modules.SudoSetting
@@ -51,7 +47,6 @@ func NewRunStatus(hosts map[string]*inventory.Host, sources inventory.PlayVars, 
 		sources:       sources,
 		FailedHosts:   make(map[string]*inventory.Host),
 		HostVariables: host_vars,
-		PlayVariables: sources.Values(),
 		Warnings:      warnings,
 	}
 }

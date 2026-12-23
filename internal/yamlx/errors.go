@@ -9,10 +9,7 @@ import (
 )
 
 // Error is a single positioned YAML error: the file it came from, its line
-// and column, and the offending source line rendered with a caret. Gear's
-// own semantic errors (an unknown module tag, a malformed condition) use
-// this same type via NewError, so a typo reads identically whether the
-// library or gear caught it.
+// and column, and the offending source line rendered with a caret.
 type Error struct {
 	Path   string
 	Line   int
@@ -44,14 +41,6 @@ func (es Errors) Error() string {
 		msgs[i] = e.Error()
 	}
 	return strings.Join(msgs, "\n\n")
-}
-
-// NewError builds an Error positioned at node's line and column, for gear's
-// own validation errors raised while walking a decoded Node. Like Decode,
-// it runs inside a custom UnmarshalYAML with no path or source bytes of its
-// own; the outer Unmarshal fills both in.
-func NewError(node *Node, msg string) *Error {
-	return newError("", nil, node.Line, node.Column, msg)
 }
 
 func newError(path string, data []byte, line, column int, msg string) *Error {
