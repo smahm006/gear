@@ -45,11 +45,6 @@ func (e *Echo) UnmarshalYAML(value *yamlx.Node) error {
 // only ever renders text against the variables it is already handed.
 func (e *Echo) Passive() bool { return true }
 
-// Presents reports that echo's response is an operator message, surfaced
-// through its own TaskEcho event rather than an ordinary TaskStatus
-// (D22).
-func (e *Echo) Presents() string { return "echo" }
-
 // Query always answers Execute: echo has no state to compare, the same
 // reason shell's Query does (D20).
 func (e *Echo) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {

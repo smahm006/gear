@@ -6,6 +6,7 @@ import (
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
 // publishOutcome turns one engine.TaskOutcome into the event it describes -
@@ -27,10 +28,6 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 		bus.Publish(events.TaskFailed{Role: outcome.Role, Host: outcome.Host, Task: outcome.Task, Message: "module returned no response"})
 		return
 	}
-	if outcome.Presents != "" {
-		publishPresentation(bus, outcome)
-		return
-	}
 	// resp.CheckMode, not the run's global --check flag, decides whether
 	// this is a genuine preview (D38): a passive module dispatches in
 	// full even under --check (D2), so its response never carries
@@ -49,11 +46,16 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 	}
 	cmd, stdout, stderr, rc := commandFields(resp)
 	if resp.Type == exchange.Failed {
+		message := failureMessage(resp)
+		// A debug message is a payload, even when report.failed rejects the task.
+		if _, debug := outcome.Module.(*modules.Debug); debug {
+			message = "debug task reported failure"
+		}
 		bus.Publish(events.TaskFailed{
 			Role:    outcome.Role,
 			Host:    outcome.Host,
 			Task:    outcome.Task,
-			Message: failureMessage(resp),
+			Message: message,
 			Command: cmd,
 			Stdout:  stdout,
 			Stderr:  stderr,
@@ -62,31 +64,34 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 		})
 		return
 	}
+	verdict := verdictFromResponse(resp.Type)
+	switch outcome.Module.(type) {
+	case *modules.Echo:
+		if resp.Type != exchange.Skipped {
+			bus.Publish(events.TaskEcho{
+				Host: outcome.Host, Role: outcome.Role, Task: outcome.Task, Iteration: outcome.Iteration,
+				Verdict: verdict, Message: resp.Message,
+			})
+			return
+		}
+	case *modules.Debug:
+		bus.Publish(events.TaskDebug{
+			Host: outcome.Host, Role: outcome.Role, Task: outcome.Task, Iteration: outcome.Iteration,
+			Verdict: verdict, Message: resp.Message, Vars: resp.Presented,
+		})
+		return
+	}
 	bus.Publish(events.TaskStatus{
 		Role:    outcome.Role,
 		Host:    outcome.Host,
 		Task:    outcome.Task,
-		Verdict: verdictFromResponse(resp.Type),
+		Verdict: verdict,
 		Changes: resp.Changes,
 		Command: cmd,
 		Stdout:  stdout,
 		Stderr:  stderr,
 		RC:      rc,
 	})
-}
-
-// publishPresentation turns an echo or debug outcome into its own
-// distinct event (D22) instead of the generic TaskStatus every other
-// module reports - resp.Presented already carries the module's immutable
-// typed snapshot, taken before this outcome ever reached the bus.
-func publishPresentation(bus *events.Bus, outcome engine.TaskOutcome) {
-	resp := outcome.Response
-	switch outcome.Presents {
-	case "echo":
-		bus.Publish(events.TaskEcho{Role: outcome.Role, Host: outcome.Host, Task: outcome.Task, Message: resp.Message})
-	case "debug":
-		bus.Publish(events.TaskDebug{Role: outcome.Role, Host: outcome.Host, Task: outcome.Task, Message: resp.Message, Vars: resp.Presented})
-	}
 }
 
 // commandFields reads resp.CommandResult defensively - nil for a module

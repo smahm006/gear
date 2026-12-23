@@ -172,6 +172,11 @@ func numberValue(n *parse.NumberNode) (any, error) {
 	}
 }
 
+// Lookup reads a dotted variable path without evaluating template syntax.
+func Lookup(vars map[string]any, path string) (any, error) {
+	return lookupField(vars, strings.Split(path, "."))
+}
+
 // lookupField walks vars by path, erroring on the first missing segment -
 // text/template's own missingkey=error behaviour for dot access, as
 // opposed to defined's tolerant probe.

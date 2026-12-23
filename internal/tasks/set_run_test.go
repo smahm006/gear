@@ -136,3 +136,43 @@ func TestSetChecksModeAssignsWithoutDialing(t *testing.T) {
 		t.Fatalf("greeting = %#v, want %q even under --check - set never dials", got, "hi")
 	}
 }
+
+func TestSetFinalAssignmentAndSave(t *testing.T) {
+	rs := newTestRunState(t, &collectSink{}, "localhost")
+	ts, err := decodeTasks(t, `
+- !set
+  vars: {a: 1, b: 2, config: {old: true}}
+- !set
+  vars: {a: "{{ .b }}", b: "{{ .a }}", config: {new: true}}
+  save: swap
+- !set
+  vars: {a: 3}
+  report: {failed: true}
+  and: {errors: ignore}
+  save: rejected
+- !set
+  vars: {changed: custom}
+  save: result
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.Run(t.Context(), rs); err != nil {
+		t.Fatal(err)
+	}
+	v := rs.Runtime["localhost"]
+	if v["a"] != 2 || v["b"] != 1 || len(v["config"].(map[string]any)) != 1 || v["swap"].(map[string]any)["a"] != 2 || v["rejected"].(map[string]any)["failed"] != true {
+		t.Errorf("runtime = %v, want swapped values, replaced config and saved failure", v)
+	}
+	if v["changed"] != "custom" || v["result"].(map[string]any)["changed"] != false {
+		t.Errorf("runtime = %v, want distinct variable and outcome", v)
+	}
+}
+
+func TestReservedItemBinding(t *testing.T) {
+	for _, doc := range []string{"- !set {vars: {item: 1}}", "- !echo {msg: hi, save: item}"} {
+		if _, err := decodeTasks(t, doc); err == nil {
+			t.Errorf("decodeTasks(%q) succeeded, want reserved name error", doc)
+		}
+	}
+}

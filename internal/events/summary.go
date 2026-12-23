@@ -54,6 +54,10 @@ func (t *Tally) Summary() Summary {
 // Handle counts predicted changes in check mode and actual changes otherwise.
 func (t *Tally) Handle(env Envelope) {
 	switch e := env.Event.(type) {
+	case TaskEcho:
+		t.Record(e.Host, e.Verdict)
+	case TaskDebug:
+		t.Record(e.Host, e.Verdict)
 	case TaskStatus:
 		t.Record(e.Host, e.Verdict)
 	case TaskFailed:

@@ -115,7 +115,7 @@ func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
 	t.Name = fields.Name
 	t.With = fields.With
 	t.And = fields.And
-	if strings.HasPrefix(fields.Save, "gear_") {
+	if fields.Save == "item" || strings.HasPrefix(fields.Save, "gear_") {
 		return &ValidationError{Name: fields.Name, Err: fmt.Errorf("save name %q is reserved", fields.Save)}
 	}
 	t.Save = fields.Save

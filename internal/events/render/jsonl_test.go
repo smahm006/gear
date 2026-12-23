@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,5 +181,43 @@ func TestJSONLSkipHasNoExitStatus(t *testing.T) {
 	j.Handle(events.Envelope{Event: events.TaskStatus{Verdict: events.VerdictSkipped}})
 	if got := parseLines(t, &buf)[0]; got.RC != nil {
 		t.Errorf("skipped task rc = %d, want omitted", *got.RC)
+	}
+}
+
+func TestInterleavedControlOutput(t *testing.T) {
+	stream := []events.Event{
+		events.PlayStart{Play: "deploy"},
+		events.TaskBanner{Role: "web", Task: "inspect", Debug: true},
+		events.TaskBanner{Role: "db", Task: "announce"},
+		events.TaskEcho{Host: "fast", Role: "db", Task: "announce", Iteration: 1, Message: "ready"},
+		events.TaskDebug{Host: "slow", Role: "web", Task: "inspect", Iteration: 2, Vars: map[string]any{"enabled": true}},
+	}
+	for level := 0; level <= 3; level++ {
+		plain := renderEvents(t, level, stream...)
+		var buf bytes.Buffer
+		sink := NewJSONL(&buf, "review", time.Time{}, level)
+		for _, event := range stream {
+			sink.Handle(events.Envelope{Event: event})
+		}
+		lines := parseLines(t, &buf)
+		if !strings.Contains(plain, "fast [iteration 1]: ready") {
+			t.Errorf("plain(%d) missing echo: %q", level, plain)
+		}
+		if level == 0 {
+			if strings.Contains(plain, "inspect") || strings.Contains(plain, "enabled") || len(lines) != 3 || lines[2].Kind != "task_echo" {
+				t.Errorf("default output = %q, %+v, want only play, echo banner and echo", plain, lines)
+			}
+			continue
+		}
+		if !strings.Contains(plain, "TASK [inspect]") || !strings.Contains(plain, "slow [web/inspect] [iteration 2]: DEBUG") || !strings.Contains(plain, "enabled: true") {
+			t.Errorf("plain(%d) lost debug context: %q", level, plain)
+		}
+		if len(lines) != 5 {
+			t.Fatalf("JSONL(%d) = %+v, want five records", level, lines)
+		}
+		echo, debug := lines[3], lines[4]
+		if echo.Play != "deploy" || echo.Host != "fast" || echo.Role != "db" || echo.Task != "announce" || echo.Iteration != 1 || debug.Play != "deploy" || debug.Host != "slow" || debug.Role != "web" || debug.Task != "inspect" || debug.Iteration != 2 || debug.Vars["enabled"] != true {
+			t.Errorf("JSONL(%d) lost context: %+v", level, lines)
+		}
 	}
 }

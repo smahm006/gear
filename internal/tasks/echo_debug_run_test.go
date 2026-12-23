@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 )
 
@@ -152,5 +153,76 @@ func TestEchoAndDebugDispatchInFullUnderCheckMode(t *testing.T) {
 	}
 	if !sawEcho || !sawDebug {
 		t.Errorf("sawEcho=%v sawDebug=%v, want both true under --check", sawEcho, sawDebug)
+	}
+}
+
+func TestInvalidControlInputs(t *testing.T) {
+	for _, doc := range []string{
+		"- !set {vars: {x: 1, x: 2}}",
+		"- !set {vars: {x: {key: 1, key: 2}}}",
+		"- !debug {vars: ''}",
+		"- !debug {vars: null}",
+		"- !debug {vars: [x, {}]}",
+		"- !debug {vars: 'x | upper'}",
+		"- !debug {vars: x, msg: ''}",
+		"- !facts {gather: ''}",
+		"- !facts {gather: []}",
+		"- !facts {gather: null}",
+	} {
+		if _, err := decodeTasks(t, doc); err == nil {
+			t.Errorf("decodeTasks(%q) succeeded, want invalid input error", doc)
+		}
+	}
+}
+
+func TestPresentationFinalOutcomes(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "one", "two")
+	rs.Status.PlayExecutionOrder = engine.HostOrder
+	ts, err := decodeTasks(t, `
+- !debug {name: inspect, vars: item, with: {items: [1, 2]}}
+- !echo {msg: ok, report: {changed: true}}
+- !echo {msg: hidden, with: {condition: "false"}}
+- !debug {msg: private, report: {failed: true}, and: {errors: ignore}}
+- !echo {msg: bad, report: {failed: true}, and: {errors: ignore}}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.Run(t.Context(), rs); err != nil {
+		t.Fatal(err)
+	}
+	rs.Stop()
+	tally := events.NewTally()
+	var banner bool
+	for _, event := range sink.events() {
+		tally.Handle(events.Envelope{Event: event})
+		switch e := event.(type) {
+		case events.TaskFailed:
+			if !e.Ignored || e.Message == "private" {
+				t.Errorf("unexpected failure = %+v", e)
+			}
+		case events.TaskBanner:
+			if e.Task == "inspect" {
+				banner = e.Debug
+			}
+		case events.TaskDebug:
+			if e.Iteration == 0 || e.Vars["item"] != e.Iteration {
+				t.Errorf("debug iteration = %+v", e)
+			}
+		case events.TaskEcho:
+			if e.Message != "ok" {
+				t.Errorf("unexpected echo = %+v", e)
+			}
+		}
+	}
+	if !banner {
+		t.Error("missing debug banner marker")
+	}
+	for _, host := range []string{"one", "two"} {
+		want := events.HostCounts{OK: 2, Changed: 1, Skipped: 1, Failed: 2}
+		if got := tally.Counts()[host]; got != want {
+			t.Errorf("counts[%q] = %+v, want %+v", host, got, want)
+		}
 	}
 }

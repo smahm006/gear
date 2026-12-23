@@ -80,6 +80,9 @@ type TaskResponse struct {
 	// level as the common result fields once saved. Nil for a module with
 	// nothing of its own to report.
 	Fields map[string]interface{}
+	// Assignments are host variables. Common result keys take precedence
+	// in the saved envelope only.
+	Assignments map[string]any
 	// Presented holds a presenter module's own immutable snapshot - debug's
 	// selected paths or bare variable dump (D22) - published only through
 	// that module's own distinct event, never merged into Result: unlike
@@ -180,6 +183,11 @@ func BuildResult(req *TaskRequest, resp *TaskResponse) (Result, error) {
 	}
 	if resp.Attempts > 0 {
 		result["attempts"] = resp.Attempts
+	}
+	for name, value := range resp.Assignments {
+		if !reservedResultFields[name] {
+			result[name] = value
+		}
 	}
 	for field, value := range resp.Fields {
 		if reservedResultFields[field] || strings.HasPrefix(field, "gear_") {

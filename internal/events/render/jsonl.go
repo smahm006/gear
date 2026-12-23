@@ -13,6 +13,7 @@ import (
 // from the events that announce them, since task-scoped events don't
 // repeat that context themselves.
 type line struct {
+	Iteration       int                          `json:"iteration,omitempty"`
 	PredictedChange *bool                        `json:"predicted_change,omitempty"`
 	RunID           string                       `json:"run_id"`
 	Time            time.Time                    `json:"time"`
@@ -74,6 +75,9 @@ func (j *JSONL) Handle(env events.Envelope) {
 		l.Role = e.Role
 		l.Kind = "role_start"
 	case events.TaskBanner:
+		if e.Debug && j.verbosity < 1 {
+			return
+		}
 		l.Kind = "task_banner"
 		l.Role = e.Role
 		l.Task = e.Task
@@ -101,6 +105,8 @@ func (j *JSONL) Handle(env events.Envelope) {
 		}
 	case events.TaskEcho:
 		l.Kind = "task_echo"
+		l.Iteration = e.Iteration
+		l.Verdict = e.Verdict.String()
 		l.Host = e.Host
 		l.Role = e.Role
 		l.Task = e.Task
@@ -110,6 +116,8 @@ func (j *JSONL) Handle(env events.Envelope) {
 			return
 		}
 		l.Kind = "task_debug"
+		l.Iteration = e.Iteration
+		l.Verdict = e.Verdict.String()
 		l.Host = e.Host
 		l.Role = e.Role
 		l.Task = e.Task

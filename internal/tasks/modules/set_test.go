@@ -53,8 +53,9 @@ func TestSetIsPassiveAndAssignsRuntime(t *testing.T) {
 	if !m.Passive() {
 		t.Fatal("Passive() = false, want true - set never touches a managed remote host")
 	}
-	if !m.AssignsRuntime() {
-		t.Fatal("AssignsRuntime() = false, want true - set's Fields are top-level variables")
+	resp, err := m.Execute(t.Context(), connection.NewAbsent(), nil, nil)
+	if err != nil || resp.Assignments["greeting"] != "hi" {
+		t.Fatalf("Execute = %v, %v, want greeting assignment", resp, err)
 	}
 }
 
@@ -76,8 +77,8 @@ func TestSetExecuteRetainsNativeTypesFromTypedExpression(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if got, ok := resp.Fields["cpu_count"].(int64); !ok || got != 4 {
-		t.Fatalf("cpu_count = %#v (%T), want int64(4)", resp.Fields["cpu_count"], resp.Fields["cpu_count"])
+	if got, ok := resp.Assignments["cpu_count"].(int64); !ok || got != 4 {
+		t.Fatalf("cpu_count = %#v (%T), want int64(4)", resp.Assignments["cpu_count"], resp.Assignments["cpu_count"])
 	}
 }
 
@@ -88,7 +89,7 @@ func TestSetExecuteMixedTextProducesString(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if got := resp.Fields["display"]; got != "Workers: 3" {
+	if got := resp.Assignments["display"]; got != "Workers: 3" {
 		t.Fatalf("display = %#v, want %q", got, "Workers: 3")
 	}
 }
@@ -105,9 +106,9 @@ func TestSetExecuteResolvesNestedListsAndMappings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	info, ok := resp.Fields["info"].(map[string]interface{})
+	info, ok := resp.Assignments["info"].(map[string]interface{})
 	if !ok {
-		t.Fatalf("info = %#v (%T), want map[string]interface{}", resp.Fields["info"], resp.Fields["info"])
+		t.Fatalf("info = %#v (%T), want map[string]interface{}", resp.Assignments["info"], resp.Assignments["info"])
 	}
 	if info["name"] != "web-01" {
 		t.Fatalf("info.name = %#v, want %q", info["name"], "web-01")
@@ -129,8 +130,8 @@ func TestSetExecuteEvaluatesEverySimultaneousAssignmentAgainstTheSamePreTaskSnap
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
-	if resp.Fields["a"] != int64(1) || resp.Fields["b"] != int64(1) {
-		t.Fatalf("fields = %#v, want a=1 b=1 - both read the same pre-task value regardless of order", resp.Fields)
+	if resp.Assignments["a"] != int64(1) || resp.Assignments["b"] != int64(1) {
+		t.Fatalf("fields = %#v, want a=1 b=1 - both read the same pre-task value regardless of order", resp.Assignments)
 	}
 }
 
@@ -150,8 +151,8 @@ func TestSetExecuteBadLastValueLeavesEveryOriginalValueIntact(t *testing.T) {
 	if resp.Type != exchange.Failed {
 		t.Fatalf("Type = %v, want Failed", resp.Type)
 	}
-	if resp.Fields != nil {
-		t.Fatalf("Fields = %#v, want nil - no partial commit on failure", resp.Fields)
+	if resp.Assignments != nil {
+		t.Fatalf("Fields = %#v, want nil - no partial commit on failure", resp.Assignments)
 	}
 }
 
@@ -178,8 +179,8 @@ func TestSetExecutesInCheckModeWithoutDialing(t *testing.T) {
 	if resp.Type != exchange.Validated {
 		t.Fatalf("response type = %v, want Validated - check mode still assigns, it never dials", resp.Type)
 	}
-	if resp.Fields["greeting"] != "hi" {
-		t.Fatalf("Fields[greeting] = %#v, want %q", resp.Fields["greeting"], "hi")
+	if resp.Assignments["greeting"] != "hi" {
+		t.Fatalf("Fields[greeting] = %#v, want %q", resp.Assignments["greeting"], "hi")
 	}
 }
 

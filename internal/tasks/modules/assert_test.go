@@ -75,10 +75,10 @@ func TestAssertDecodesAllFourForms(t *testing.T) {
 		selector assertSelector
 		n        int
 	}{
-		{"assert:\n  that: \"eq 1 1\"\n", selectorThat, 1},
-		{"assert:\n  all: [\"eq 1 1\", \"eq 2 2\"]\n", selectorAll, 2},
-		{"assert:\n  any: [\"eq 1 1\", \"eq 2 3\"]\n", selectorAny, 2},
-		{"assert:\n  none: [\"eq 1 2\"]\n", selectorNone, 1},
+		{doc: "assert:\n  that: \"eq 1 1\"\n", selector: selectorThat, n: 1},
+		{doc: "assert:\n  all: [\"eq 1 1\", \"eq 2 2\"]\n", selector: selectorAll, n: 2},
+		{doc: "assert:\n  any: [\"eq 1 1\", \"eq 2 3\"]\n", selector: selectorAny, n: 2},
+		{doc: "assert:\n  none: [\"eq 1 2\"]\n", selector: selectorNone, n: 1},
 	}
 	for _, c := range cases {
 		m := mustDecodeAssert(t, c.doc)
@@ -200,8 +200,8 @@ func TestAssertRendersMsgOnlyOnFailure(t *testing.T) {
 
 	failing := mustDecodeAssert(t, "assert:\n  that: \"eq 1 2\"\n  msg: 'custom: {{ .label }}'\n")
 	resp = execAssert(t, failing, map[string]interface{}{"label": "bad"})
-	if resp.Message != "custom: bad" {
-		t.Fatalf("Message = %q, want %q", resp.Message, "custom: bad")
+	if !strings.Contains(resp.Message, "custom: bad") || !strings.Contains(resp.Message, "eq 1 2") {
+		t.Fatalf("Message = %q, want custom reason and expression", resp.Message)
 	}
 }
 

@@ -29,20 +29,8 @@ type Task struct {
 	// Save is this task's save: name (D1), opaque to the engine - it is
 	// copied onto every TaskOutcome purely for the caller to key its own
 	// variable write, same as Role.
-	Save string
-	// RuntimeAssign reports whether Module is a RuntimeAssigner (D25),
-	// copied onto every TaskOutcome purely for the caller to decide
-	// whether the response's Fields commit as top-level variables.
-	RuntimeAssign bool
-	// GathersFacts reports whether Module is a FactsModule (D21), copied
-	// onto every TaskOutcome purely for the caller to decide whether the
-	// response's Fields commit into gear_facts.
-	GathersFacts bool
-	// Presents mirrors Module's PresenterModule opt-in (D22), copied onto
-	// every TaskOutcome purely for the caller to decide which distinct
-	// event - echo, debug or an ordinary TaskStatus - this outcome
-	// publishes.
-	Presents string
+	Save      string
+	Iteration int // One-based for loops, zero otherwise.
 	// Prepare binds task-local variables and a connection under the forks cap.
 	// It receives a copy of the host. Returning false skips the query.
 	Prepare func(context.Context, *Host) (bool, error)
@@ -80,20 +68,14 @@ type Host struct {
 // Run's onResult as they complete, from whichever goroutine produced
 // them - a caller that needs a stable order sorts by (Task, Host) itself.
 type TaskOutcome struct {
-	Host string
-	Task string
-	Role string
-	Save string
-	// RuntimeAssign mirrors Task.RuntimeAssign for the task this outcome
-	// belongs to.
-	RuntimeAssign bool
-	// GathersFacts mirrors Task.GathersFacts for the task this outcome
-	// belongs to.
-	GathersFacts bool
-	// Presents mirrors Task.Presents for the task this outcome belongs to.
-	Presents string
-	Request  *exchange.TaskRequest
-	Response *exchange.TaskResponse
+	Host      string
+	Task      string
+	Role      string
+	Save      string
+	Module    Module
+	Iteration int // One-based for loops, zero otherwise.
+	Request   *exchange.TaskRequest
+	Response  *exchange.TaskResponse
 	// Result is the D1 envelope built from Request and Response - nil
 	// when Err is set, since there is nothing to bind on a Go error.
 	Result exchange.Result
@@ -276,7 +258,7 @@ func (o TaskOutcome) Failed() bool {
 // every attempt still Failed stamps t.OnFailure; nothing about an
 // intermediate attempt is ever reported to the caller.
 func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOutcome {
-	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, RuntimeAssign: t.RuntimeAssign, GathersFacts: t.GathersFacts, Presents: t.Presents}
+	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module, Iteration: t.Iteration}
 	for attempt := 1; ; attempt++ {
 		out.Request, out.Response, out.Result = nil, nil, nil
 		if err := ctx.Err(); err != nil {

@@ -71,13 +71,10 @@ func TestDebugDecodesSingleAndListSelectors(t *testing.T) {
 	}
 }
 
-func TestDebugIsPassiveAndPresents(t *testing.T) {
+func TestDebugIsPassive(t *testing.T) {
 	m := mustDecodeDebug(t, "debug: {}\n")
-	if !m.Passive() {
-		t.Fatal("Passive() = false, want true - debug never touches a managed remote host")
-	}
-	if m.Presents() != "debug" {
-		t.Fatalf("Presents() = %q, want \"debug\"", m.Presents())
+	if !engine.Passive(m) {
+		t.Fatal("engine did not recognize passive module")
 	}
 }
 
@@ -145,6 +142,7 @@ func TestDebugExecuteSelectsDottedPathsPreservingTypeAndHierarchy(t *testing.T) 
 	if resp.Presented["gear_facts.hostname"] != "web-01" {
 		t.Fatalf(`Presented["gear_facts.hostname"] = %#v, want "web-01"`, resp.Presented["gear_facts.hostname"])
 	}
+	vars["services"].(map[string]any)["results"].(map[string]any)["redis"].(map[string]any)["port"] = 0
 	redis, ok := resp.Presented["services.results.redis"].(map[string]interface{})
 	if !ok || redis["port"] != int64(6379) {
 		t.Fatalf(`Presented["services.results.redis"] = %#v, want map with port=6379`, resp.Presented["services.results.redis"])

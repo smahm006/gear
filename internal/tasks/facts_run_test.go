@@ -1,15 +1,11 @@
-// Tests for !facts' runtime commit path (D20-D21, M1-19): the bare tag,
-// partial refresh merging into gear_facts across tasks, saves and
-// check-mode reads, all driven through Tasks.Run the same way a real
-// playbook would reach it. These run against the real local machine - the
-// discovery commands are read-only and loopback-only - so assertions stay
-// structural rather than asserting a particular distribution's values.
-
 package tasks
 
 import (
-	"github.com/smahm006/gear/internal/tasks/modules"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
 func TestFactsBareTagDecodesAsEveryField(t *testing.T) {
@@ -29,6 +25,7 @@ func TestFactsBareTagDecodesAsEveryField(t *testing.T) {
 func TestFactsCommitsIntoGearFactsDictionary(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
+	stubDiscovery(t)
 
 	ts, err := decodeTasks(t, "- !facts\n  gather: hostname\n")
 	if err != nil {
@@ -50,6 +47,7 @@ func TestFactsCommitsIntoGearFactsDictionary(t *testing.T) {
 func TestFactsPartialRefreshAcrossTasksRetainsEarlierFields(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
+	stubDiscovery(t)
 
 	ts, err := decodeTasks(t, "- !facts\n  gather: hostname\n- !facts\n  gather: arch\n")
 	if err != nil {
@@ -71,6 +69,7 @@ func TestFactsPartialRefreshAcrossTasksRetainsEarlierFields(t *testing.T) {
 func TestFactsUnchangedByDefaultAndCheckMode(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
+	stubDiscovery(t)
 	rs.ParsedFlags.CheckMode = true
 
 	ts, err := decodeTasks(t, "- !facts\n  gather: hostname\n")
@@ -87,5 +86,38 @@ func TestFactsUnchangedByDefaultAndCheckMode(t *testing.T) {
 	}
 	if _, ok := facts["hostname"]; !ok {
 		t.Fatalf("gear_facts = %v, want hostname read even under --check - facts is read-only", facts)
+	}
+}
+
+// stubDiscovery keeps L1 independent of the controller's hostname and kernel.
+func stubDiscovery(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, output := range map[string]string{"hostname": "web01", "uname": "Linux 6.1 x86_64"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho '"+output+"'\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+}
+
+func TestFactsOnlyCommitSuccessfulReads(t *testing.T) {
+	stubDiscovery(t)
+	rs := newTestRunState(t, &collectSink{}, "localhost")
+	ts, err := decodeTasks(t, `
+- !facts {gather: hostname, save: first}
+- !facts {gather: arch, with: {condition: "false"}, save: skipped}
+- !facts {gather: arch, report: {failed: true}, and: {errors: ignore}, save: rejected}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.Run(t.Context(), rs); err != nil {
+		t.Fatal(err)
+	}
+	v := rs.Runtime["localhost"]
+	facts, _ := v["gear_facts"].(map[string]any)
+	if len(facts) != 1 || facts["hostname"] != "web01" || v["first"].(map[string]any)["hostname"] != "web01" || v["skipped"].(map[string]any)["skipped"] != true || v["rejected"].(map[string]any)["failed"] != true {
+		t.Errorf("runtime = %v, want only the successful discovery committed and all results saved", v)
 	}
 }

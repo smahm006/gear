@@ -15,6 +15,7 @@ package modules
 
 import (
 	"context"
+	"regexp"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/merge"
@@ -25,11 +26,11 @@ import (
 
 // Debug carries vars - the dotted paths selected out of the host's
 // variable map, without their leading dot - and msg, a templated message
-// rendered instead of any selection. Exactly one of them may be set; both
-// empty is the bare form that dumps every variable.
+// rendered instead of any selection. Omitting both selects the entire map.
 type Debug struct {
-	Vars []string
-	Msg  string
+	Vars       []string
+	Msg        string
+	hasMessage bool
 }
 
 // InvalidDebugVarsError reports vars given as something other than a
@@ -56,6 +57,8 @@ func (e *MutuallyExclusiveDebugArgsError) Error() string {
 	return "debug: vars and msg are mutually exclusive"
 }
 
+var debugPath = regexp.MustCompile(`^[[:alnum:]_-]+(\.[[:alnum:]_-]+)*$`)
+
 func (d *Debug) UnmarshalYAML(value *yamlx.Node) error {
 	var fields struct {
 		Vars yamlx.Node `yaml:"vars"`
@@ -65,29 +68,27 @@ func (d *Debug) UnmarshalYAML(value *yamlx.Node) error {
 		return err
 	}
 
-	var paths []string
-	switch fields.Vars.Kind {
-	case 0:
-		// vars omitted entirely (D20) - nothing selected on its own.
-	case yamlx.ScalarNode:
-		if fields.Vars.Tag != "!!null" && fields.Vars.Value != "" {
-			paths = []string{fields.Vars.Value}
-		}
-	case yamlx.SequenceNode:
-		if len(fields.Vars.Content) == 0 {
-			return &EmptyDebugVarsError{}
-		}
-		for _, item := range fields.Vars.Content {
-			paths = append(paths, item.Value)
-		}
-	default:
-		return &InvalidDebugVarsError{}
-	}
-
-	if len(paths) > 0 && fields.Msg != "" {
+	has_message := findMappingValue(value, "msg") != nil
+	if fields.Vars.Kind != 0 && has_message {
 		return &MutuallyExclusiveDebugArgsError{}
 	}
-
+	var paths []string
+	if fields.Vars.Kind != 0 {
+		nodes := []*yamlx.Node{&fields.Vars}
+		if fields.Vars.Kind == yamlx.SequenceNode {
+			nodes = fields.Vars.Content
+		}
+		if len(nodes) == 0 {
+			return &EmptyDebugVarsError{}
+		}
+		for _, node := range nodes {
+			if node.Tag != "!!str" || !debugPath.MatchString(node.Value) {
+				return &InvalidDebugVarsError{}
+			}
+			paths = append(paths, node.Value)
+		}
+	}
+	d.hasMessage = has_message
 	d.Vars = paths
 	d.Msg = fields.Msg
 	return nil
@@ -96,11 +97,6 @@ func (d *Debug) UnmarshalYAML(value *yamlx.Node) error {
 // Passive reports that debug never touches a managed remote host (D2):
 // it only ever inspects the variables it is already handed.
 func (d *Debug) Passive() bool { return true }
-
-// Presents reports that debug's response is a diagnostic dump, surfaced
-// through its own TaskDebug event rather than an ordinary TaskStatus
-// (D22).
-func (d *Debug) Presents() string { return "debug" }
 
 // Query always answers Execute: debug has no state to compare, the same
 // reason shell's Query does (D20).
@@ -129,7 +125,7 @@ func (d *Debug) Execute(ctx context.Context, conn connection.Connection, req *ex
 	resp := exchange.NewTaskResponse()
 	resp.Type = exchange.Validated
 	switch {
-	case d.Msg != "":
+	case d.hasMessage || d.Msg != "":
 		message, err := templar.Render(d.Msg, vars)
 		if err != nil {
 			return nil, err
@@ -138,7 +134,7 @@ func (d *Debug) Execute(ctx context.Context, conn connection.Connection, req *ex
 	case len(d.Vars) > 0:
 		selected := make(map[string]interface{}, len(d.Vars))
 		for _, path := range d.Vars {
-			value, err := templar.Resolve("{{ ."+path+" }}", vars)
+			value, err := templar.Lookup(vars, path)
 			if err != nil {
 				return nil, err
 			}

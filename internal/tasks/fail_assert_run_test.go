@@ -213,3 +213,39 @@ func TestAssertNeverDialsAndEnforcesUnderCheckMode(t *testing.T) {
 		t.Fatalf("result[failed] = %v, want false", result["failed"])
 	}
 }
+
+func TestAssertAbortInCheckMode(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "one", "two")
+	rs.ParsedFlags.CheckMode = true
+	ts, err := decodeTasks(t, `
+- !assert
+  that: "false"
+  msg: blocked
+  save: check
+  and: {errors: abort}
+- !echo {msg: unreachable, save: later}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.Run(t.Context(), rs); err == nil {
+		t.Fatal("Run succeeded, want abort")
+	}
+	rs.Stop()
+	var failures int
+	for host, vars := range rs.Runtime {
+		if _, ok := vars["later"]; ok {
+			t.Errorf("%s continued after abort", host)
+		}
+		if result, ok := vars["check"].(map[string]any); ok {
+			failures++
+			if result["failed"] != true || result["changed"] != false || len(taskFailedEventsFor(sink, host)) != 1 {
+				t.Errorf("%s: inconsistent assertion failure: %v", host, result)
+			}
+		}
+	}
+	if failures == 0 {
+		t.Error("no assertion failure saved")
+	}
+}

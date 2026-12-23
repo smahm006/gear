@@ -42,6 +42,9 @@ func (p *Plain) Handle(env events.Envelope) {
 	case events.RoleStart:
 		fmt.Fprintf(p.w, "ROLE [%s]\n", e.Role)
 	case events.TaskBanner:
+		if e.Debug && p.verbosity < 1 {
+			return
+		}
 		p.task, p.role = e.Task, e.Role
 		fmt.Fprintf(p.w, "TASK [%s]\n", e.Task)
 	case events.TaskCheckStatus:
@@ -49,7 +52,7 @@ func (p *Plain) Handle(env events.Envelope) {
 	case events.TaskStatus:
 		p.handleStatus(e)
 	case events.TaskEcho:
-		fmt.Fprintf(p.w, "  %s: %s\n", p.label(e.Host, e.Role, e.Task), e.Message)
+		fmt.Fprintf(p.w, "  %s: %s\n", p.presentationLabel(e.Host, e.Role, e.Task, e.Iteration), e.Message)
 	case events.TaskDebug:
 		p.handleDebug(e)
 	case events.TaskFailed:
@@ -83,13 +86,24 @@ func (p *Plain) handleStatus(e events.TaskStatus) {
 	}
 }
 
-// handleDebug renders !debug's snapshot below -v (D22): the whole block,
-// banner included, is a deliberate drill-down rather than ordinary status.
+func (p *Plain) presentationLabel(host, role, task string, iteration int) string {
+	label := p.label(host, role, task)
+	if iteration == 0 {
+		return label
+	}
+	return fmt.Sprintf("%s [iteration %d]", label, iteration)
+}
+
 func (p *Plain) handleDebug(e events.TaskDebug) {
 	if p.verbosity < 1 {
 		return
 	}
-	fmt.Fprintf(p.w, "  %s: DEBUG\n", p.label(e.Host, e.Role, e.Task))
+	label := p.presentationLabel(e.Host, e.Role, e.Task, e.Iteration)
+	if e.Verdict == events.VerdictSkipped {
+		fmt.Fprintf(p.w, "  %s: skipped\n", label)
+		return
+	}
+	fmt.Fprintf(p.w, "  %s: DEBUG\n", label)
 	if e.Message != "" {
 		fmt.Fprintf(p.w, "    %s\n", e.Message)
 		return

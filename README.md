@@ -282,8 +282,26 @@ regardless of mapping order, and none of them commit unless all of them
 succeed. A quoted single expression such as `"{{ int .cpu.out }}"` keeps
 its native type; surrounding text always renders to a string. Nested
 lists and mappings resolve the same way. `!set` never dials a target,
-runs under `--check`, reports unchanged by default and rejects any
-`gear_*` variable name.
+runs under `--check` and reports unchanged by default. The loop binding
+`item` and names beginning with `gear_` are reserved for both `!set` and
+`save`. In a saved result, common fields such as `changed` retain their
+outcome values even if you assign a variable with the same name.
+
+`!facts` reads the target only when requested. Omit `gather` for all facts
+or supply a name or non-empty list to refresh part of `gear_facts`.
+A skipped or failed refresh leaves previously gathered values intact.
+
+`!echo` displays its message by default. At `-v` and above, `!debug` shows
+its message, selected dotted paths, or the entire effective host variable
+map when both arguments are omitted. Loop iterations are numbered from
+one. Hidden debug tasks still evaluate their inputs and count toward the
+summary. Rendered commands, error details, saved results, debug dumps
+and JSONL logs can expose credentials. Gear does not redact them.
+
+`!fail` stops a host by default. `!assert` checks one condition with `that`
+or a non-empty list with `all`, `any` or `none`. Its optional `msg` renders
+only on failure, alongside the failing expression or alternatives.
+Both controls run under `--check` and follow the usual error policy.
 
 ## Interfaces
 

@@ -17,6 +17,8 @@ import (
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/merge"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templar"
 )
 
@@ -67,11 +69,14 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 		if out.Save != "" && out.Result != nil {
 			rs.Save(out.Host, map[string]interface{}{out.Save: out.Result})
 		}
-		if out.RuntimeAssign && !out.Failed() && out.Response != nil {
-			rs.Save(out.Host, out.Response.Fields)
-		}
-		if out.GathersFacts && !out.Failed() && out.Response != nil {
-			rs.Save(out.Host, map[string]interface{}{"gear_facts": out.Response.Fields})
+		// Ignoring a failure keeps the host alive but cannot commit its updates.
+		if resp := out.Response; out.Err == nil && resp != nil && resp.Type != exchange.Failed && resp.Type != exchange.Skipped {
+			switch out.Module.(type) {
+			case *modules.Set:
+				rs.Save(out.Host, resp.Assignments)
+			case *modules.Facts:
+				rs.Save(out.Host, map[string]any{"gear_facts": resp.Fields})
+			}
 		}
 		if out.Failed() {
 			mu.Lock()
@@ -115,29 +120,32 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 			if first {
 				rs.Bus.Publish(events.RoleStart{Role: role})
 			}
-			rs.Bus.Publish(events.TaskBanner{Task: t.Name, Role: role})
+			_, debug := t.Module.(*modules.Debug)
+			rs.Bus.Publish(events.TaskBanner{Task: t.Name, Role: role, Debug: debug})
 		})
 
 		retries, delay, onFailure := retryPolicy(t.And)
-		for _, item := range items {
+		for i, item := range items {
+			var iteration int
+			if t.items() != nil {
+				iteration = i + 1
+			}
 			admit := func(ctx context.Context, h *engine.Host) (func(), error) {
 				banner()
 				return t.admit(ctx, rs, h, targets[h.Name], item)
 			}
 			steps = append(steps, engine.Task{
-				Name:          t.Name,
-				Role:          role,
-				Module:        t.Module,
-				Report:        t.Report.apply,
-				Save:          t.Save,
-				RuntimeAssign: engine.AssignsRuntime(t.Module),
-				GathersFacts:  engine.GathersFacts(t.Module),
-				Presents:      engine.Presents(t.Module),
-				Prepare:       prepare,
-				Admit:         admit,
-				Retries:       retries,
-				Delay:         delay,
-				OnFailure:     onFailure,
+				Name:      t.Name,
+				Role:      role,
+				Module:    t.Module,
+				Report:    t.Report.apply,
+				Save:      t.Save,
+				Iteration: iteration,
+				Prepare:   prepare,
+				Admit:     admit,
+				Retries:   retries,
+				Delay:     delay,
+				OnFailure: onFailure,
 			})
 		}
 	}

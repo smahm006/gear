@@ -101,8 +101,9 @@ func (RoleStart) event() {}
 // name is never templated (D29) precisely because this event is
 // play-scoped and cannot carry a per-host value.
 type TaskBanner struct {
-	Role string
-	Task string
+	Debug bool
+	Role  string
+	Task  string
 }
 
 func (TaskBanner) event() {}
@@ -187,10 +188,12 @@ func (TaskFailed) event() {}
 // every verbosity level (D22): an operator message is something the task
 // asked to say, never ordinary status to hide behind -v.
 type TaskEcho struct {
-	Role    string
-	Host    string
-	Task    string
-	Message string
+	Verdict   Verdict
+	Iteration int
+	Role      string
+	Host      string
+	Task      string
+	Message   string
 }
 
 func (TaskEcho) event() {}
@@ -203,11 +206,13 @@ func (TaskEcho) event() {}
 // reports (D22). Hidden below -v, banner included: a debug dump is a
 // deliberate drill-down, not ordinary status.
 type TaskDebug struct {
-	Role    string
-	Host    string
-	Task    string
-	Message string
-	Vars    map[string]interface{}
+	Verdict   Verdict
+	Iteration int
+	Role      string
+	Host      string
+	Task      string
+	Message   string
+	Vars      map[string]interface{}
 }
 
 func (TaskDebug) event() {}

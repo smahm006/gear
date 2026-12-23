@@ -40,13 +40,10 @@ func TestEchoRejectsMissingMsg(t *testing.T) {
 	}
 }
 
-func TestEchoIsPassiveAndPresents(t *testing.T) {
+func TestEchoIsPassive(t *testing.T) {
 	m := mustDecodeEcho(t, "echo:\n  msg: hi\n")
-	if !m.Passive() {
-		t.Fatal("Passive() = false, want true - echo never touches a managed remote host")
-	}
-	if m.Presents() != "echo" {
-		t.Fatalf("Presents() = %q, want \"echo\"", m.Presents())
+	if !engine.Passive(m) {
+		t.Fatal("engine did not recognize passive module")
 	}
 }
 

@@ -9,6 +9,8 @@ package modules
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -16,24 +18,6 @@ import (
 	"github.com/smahm006/gear/internal/tasks/exchange"
 	"github.com/smahm006/gear/internal/yamlx"
 )
-
-// factsFieldNames names every field !facts can gather (D21), in table
-// order. gather omitted or empty selects all of them.
-var factsFieldNames = []string{
-	"os_type", "os_flavor", "os_family", "os_release",
-	"os_release_major", "os_release_minor", "arch", "kernel",
-	"hostname", "fqdn",
-}
-
-var factsFieldSet = buildFactsFieldSet()
-
-func buildFactsFieldSet() map[string]bool {
-	set := make(map[string]bool, len(factsFieldNames))
-	for _, name := range factsFieldNames {
-		set[name] = true
-	}
-	return set
-}
 
 // factsGroup is one discovery command and the fields it answers - reads
 // are shared by source, so a group runs at most once per Query regardless
@@ -84,16 +68,26 @@ func (f *Facts) UnmarshalYAML(value *yamlx.Node) error {
 		return err
 	}
 
-	var names []string
+	var supported, names []string
+	for _, group := range factsGroups {
+		supported = append(supported, group.fields...)
+	}
 	switch fields.Gather.Kind {
 	case 0:
 		// gather omitted entirely (D20) - gather everything.
 	case yamlx.ScalarNode:
-		if fields.Gather.Tag != "!!null" && fields.Gather.Value != "" {
-			names = []string{fields.Gather.Value}
+		if fields.Gather.Tag != "!!str" || fields.Gather.Value == "" {
+			return &InvalidGatherError{}
 		}
+		names = []string{fields.Gather.Value}
 	case yamlx.SequenceNode:
+		if len(fields.Gather.Content) == 0 {
+			return &InvalidGatherError{}
+		}
 		for _, item := range fields.Gather.Content {
+			if item.Tag != "!!str" {
+				return &InvalidGatherError{}
+			}
 			names = append(names, item.Value)
 		}
 	default:
@@ -101,12 +95,12 @@ func (f *Facts) UnmarshalYAML(value *yamlx.Node) error {
 	}
 
 	for _, name := range names {
-		if !factsFieldSet[name] {
+		if !slices.Contains(supported, name) {
 			return &UnknownFactError{Name: name}
 		}
 	}
 	if len(names) == 0 {
-		names = factsFieldNames
+		names = supported
 	}
 	f.Gather = names
 	return nil
@@ -145,7 +139,9 @@ func (f *Facts) Query(ctx context.Context, conn connection.Connection, vars map[
 		requested[name] = true
 	}
 
-	gathered := make(map[string]interface{}, len(f.Gather))
+	existing, _ := vars["gear_facts"].(map[string]any)
+	merged := make(map[string]any, len(existing)+len(f.Gather))
+	maps.Copy(merged, existing)
 	for _, group := range factsGroups {
 		if !anyRequested(group.fields, requested) {
 			continue
@@ -156,12 +152,11 @@ func (f *Facts) Query(ctx context.Context, conn connection.Connection, vars map[
 		}
 		for name, value := range values {
 			if requested[name] {
-				gathered[name] = value
+				merged[name] = value
 			}
 		}
 	}
 
-	merged := mergeFacts(existingFacts(vars), gathered)
 	return &exchange.TaskRequest{Type: exchange.IsMatched, Observed: merged}, nil
 }
 
@@ -172,29 +167,6 @@ func anyRequested(fields []string, requested map[string]bool) bool {
 		}
 	}
 	return false
-}
-
-// existingFacts reads the host's current gear_facts value, or nil the
-// first time facts ever runs for this host.
-func existingFacts(vars map[string]interface{}) map[string]interface{} {
-	if vars == nil {
-		return nil
-	}
-	existing, _ := vars["gear_facts"].(map[string]interface{})
-	return existing
-}
-
-// mergeFacts overlays gathered on top of existing, so a field this Query
-// did not request keeps its last known value.
-func mergeFacts(existing, gathered map[string]interface{}) map[string]interface{} {
-	merged := make(map[string]interface{}, len(existing)+len(gathered))
-	for name, value := range existing {
-		merged[name] = value
-	}
-	for name, value := range gathered {
-		merged[name] = value
-	}
-	return merged
 }
 
 // readUname runs the command library's uname and reports os_type (the
@@ -271,7 +243,7 @@ func readOSRelease(ctx context.Context, conn connection.Connection) (map[string]
 		family = flavor
 	}
 	release := kv["VERSION_ID"]
-	major, minor := splitReleaseVersion(release)
+	major, minor, _ := strings.Cut(release, ".")
 
 	values := map[string]interface{}{
 		"os_flavor":        flavor,
@@ -319,18 +291,6 @@ func unquoteOSReleaseValue(value string) string {
 	return value
 }
 
-// splitReleaseVersion splits release on its first "." into major and
-// minor components. Never infers a minor version from anything but
-// release's own text (D21): a release with no "." reports an empty minor,
-// not a guess.
-func splitReleaseVersion(release string) (major, minor string) {
-	if release == "" {
-		return "", ""
-	}
-	major, minor, _ = strings.Cut(release, ".")
-	return major, minor
-}
-
 // runDiscovery executes one read-only discovery command and returns its
 // stdout, failing on a transport error or a nonzero exit.
 func runDiscovery(ctx context.Context, conn connection.Connection, command string) (string, error) {
@@ -346,11 +306,6 @@ func runDiscovery(ctx context.Context, conn connection.Connection, command strin
 	}
 	return resp.CommandResult.Out, nil
 }
-
-// GathersFacts reports that this response's Fields merge into gear_facts
-// (D21), rather than naming top-level runtime variables (D25) or a single
-// task's save: name.
-func (f *Facts) GathersFacts() bool { return true }
 
 func (f *Facts) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	return nil, &UnsupportedVerdictError{Module: "facts", Method: "Create"}

@@ -103,23 +103,20 @@ func (a *Assert) UnmarshalYAML(value *yamlx.Node) error {
 		selectorNone: &fields.None,
 	}
 	var selector assertSelector
-	var count int
-	for _, s := range []assertSelector{selectorThat, selectorAll, selectorAny, selectorNone} {
-		if given[s].Kind != 0 {
-			selector = s
-			count++
+	var node *yamlx.Node
+	for key, candidate := range given {
+		if candidate.Kind == 0 {
+			continue
 		}
+		if node != nil {
+			return &MultipleAssertSelectorsError{}
+		}
+		selector, node = key, candidate
 	}
-	switch count {
-	case 0:
+	if node == nil {
 		return &MissingAssertSelectorError{}
-	case 1:
-	default:
-		return &MultipleAssertSelectorsError{}
 	}
-
 	var exprs []string
-	node := given[selector]
 	if selector == selectorThat {
 		if node.Kind != yamlx.ScalarNode || node.Tag != "!!str" {
 			return &InvalidAssertThatError{}
@@ -178,77 +175,46 @@ func (a *Assert) Remove(ctx context.Context, conn connection.Connection, req *ex
 	return nil, &UnsupportedVerdictError{Module: "assert", Method: "Remove"}
 }
 
-// Execute evaluates every condition against vars - the current per-host
-// view, the same snapshot with.condition itself sees - and reports
-// Failed with Disposition left at its zero value (Drop) the moment the
-// selector's own form is no longer satisfiable, so and.errors' actual
-// policy still applies exactly as it would to any other failed task
-// (D13, D24). A condition's own evaluation error (an undefined
-// reference) is a plain Go error, fatal regardless of and.errors, the
-// same as any other templating failure.
+// Execute stops once the selector has a definitive answer.
 func (a *Assert) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	switch a.Selector {
-	case selectorThat:
-		ok, err := a.Conditions[0].Eval(vars)
+	for i, condition := range a.Conditions {
+		ok, err := condition.Eval(vars)
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
-			return a.fail(vars, fmt.Sprintf("assert: condition failed: %s", a.Exprs[0]))
-		}
-	case selectorAll:
-		for i, c := range a.Conditions {
-			ok, err := c.Eval(vars)
-			if err != nil {
-				return nil, err
+		switch a.Selector {
+		case selectorThat:
+			if !ok {
+				return a.fail(vars, "assert: condition failed: "+a.Exprs[i])
 			}
+		case selectorAll:
 			if !ok {
 				return a.fail(vars, fmt.Sprintf("assert: all[%d] failed: %s", i, a.Exprs[i]))
 			}
-		}
-	case selectorAny:
-		matched := false
-		for _, c := range a.Conditions {
-			ok, err := c.Eval(vars)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return a.fail(vars, fmt.Sprintf("assert: none of any matched: %s", strings.Join(a.Exprs, ", ")))
-		}
-	case selectorNone:
-		for i, c := range a.Conditions {
-			ok, err := c.Eval(vars)
-			if err != nil {
-				return nil, err
-			}
+		case selectorNone:
 			if ok {
 				return a.fail(vars, fmt.Sprintf("assert: none[%d] matched: %s", i, a.Exprs[i]))
 			}
+		case selectorAny:
+			if ok {
+				return &exchange.TaskResponse{Type: exchange.Validated}, nil
+			}
 		}
 	}
-	resp := exchange.NewTaskResponse()
-	resp.Type = exchange.Validated
-	return resp, nil
+	if a.Selector == selectorAny {
+		return a.fail(vars, "assert: none of any matched: "+strings.Join(a.Exprs, ", "))
+	}
+	return &exchange.TaskResponse{Type: exchange.Validated}, nil
 }
 
-// fail builds a Failed response, rendering Msg in place of defaultMsg
-// only now that the assertion is known to have failed (D24) - a
-// condition template already validated at load, but msg is an ordinary
-// template and may reference anything in vars.
-func (a *Assert) fail(vars map[string]interface{}, defaultMsg string) (*exchange.TaskResponse, error) {
-	message := defaultMsg
+func (a *Assert) fail(vars map[string]interface{}, diagnostic string) (*exchange.TaskResponse, error) {
+	message := diagnostic
 	if a.Msg != "" {
 		rendered, err := templar.Render(a.Msg, vars)
 		if err != nil {
 			return nil, err
 		}
-		message = rendered
+		message = rendered + ": " + diagnostic
 	}
 	resp := exchange.NewTaskResponse()
 	resp.Type = exchange.Failed

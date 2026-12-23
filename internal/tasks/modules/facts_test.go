@@ -2,6 +2,7 @@ package modules
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,17 +33,17 @@ func mustDecodeFacts(t *testing.T, doc string) *Facts {
 	return m
 }
 
-// debianConn answers the handful of discovery commands facts.go issues
+// debianConnFake answers the handful of discovery commands facts.go issues
 // against a Debian 13 fixture, tracking every command it is asked to run
 // so a test can assert exactly which ones a given gather subset triggers.
-type debianConn struct {
+type debianConnFake struct {
 	commands  []string
 	osRelease string
 	fail      map[string]string // command -> stderr, forces a nonzero exit
 }
 
-func newDebianConn() *debianConn {
-	return &debianConn{
+func newDebianConn() *debianConnFake {
+	return &debianConnFake{
 		osRelease: "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\n" +
 			"NAME=\"Debian GNU/Linux\"\n" +
 			"VERSION_ID=\"13\"\n" +
@@ -50,7 +51,7 @@ func newDebianConn() *debianConn {
 	}
 }
 
-func (d *debianConn) Execute(ctx context.Context, command string) *exchange.TaskResponse {
+func (d *debianConnFake) Execute(ctx context.Context, command string) *exchange.TaskResponse {
 	d.commands = append(d.commands, command)
 	resp := exchange.NewTaskResponse()
 	if stderr, ok := d.fail[command]; ok {
@@ -80,7 +81,7 @@ func (d *debianConn) Execute(ctx context.Context, command string) *exchange.Task
 
 func TestFactsAcceptsEmptyMapping(t *testing.T) {
 	m := mustDecodeFacts(t, "facts: {}\n")
-	if len(m.Gather) != len(factsFieldNames) {
+	if len(m.Gather) != 10 {
 		t.Fatalf("Gather = %v, want every field", m.Gather)
 	}
 }
@@ -137,6 +138,9 @@ func TestFactsQueryCoversAllD21FieldsFromDebianFixture(t *testing.T) {
 		"hostname":         "web01",
 		"fqdn":             "web01.example.com",
 	}
+	if !slices.Equal(conn.commands, []string{"uname -srm", "cat /etc/os-release", "hostname", "hostname -f"}) {
+		t.Errorf("commands = %v, want one read per source", conn.commands)
+	}
 	for field, value := range want {
 		if got := req.Observed[field]; got != value {
 			t.Errorf("Observed[%q] = %#v, want %#v", field, got, value)
@@ -150,7 +154,7 @@ func TestFactsMinimumCommandsForASingleGroupSubset(t *testing.T) {
 	if _, err := m.Query(context.Background(), conn, nil); err != nil {
 		t.Fatalf("Query: %v", err)
 	}
-	if len(conn.commands) != 1 {
+	if !slices.Equal(conn.commands, []string{"uname -srm"}) {
 		t.Fatalf("commands = %v, want exactly the uname read", conn.commands)
 	}
 }
@@ -161,7 +165,7 @@ func TestFactsMinimumCommandsAcrossGroups(t *testing.T) {
 	if _, err := m.Query(context.Background(), conn, nil); err != nil {
 		t.Fatalf("Query: %v", err)
 	}
-	if len(conn.commands) != 2 {
+	if !slices.Equal(conn.commands, []string{"uname -srm", "hostname"}) {
 		t.Fatalf("commands = %v, want exactly uname and hostname", conn.commands)
 	}
 }
@@ -172,7 +176,7 @@ func TestFactsSharesOneReadForEveryOSReleaseField(t *testing.T) {
 	if _, err := m.Query(context.Background(), conn, nil); err != nil {
 		t.Fatalf("Query: %v", err)
 	}
-	if len(conn.commands) != 1 {
+	if !slices.Equal(conn.commands, []string{"cat /etc/os-release"}) {
 		t.Fatalf("commands = %v, want a single shared os-release read", conn.commands)
 	}
 }
@@ -286,9 +290,11 @@ func TestFactsIsNotPassive(t *testing.T) {
 }
 
 func TestFactsGathersRuntimeFacts(t *testing.T) {
-	if !engine.GathersFacts(&Facts{Gather: []string{"hostname"}}) {
-		t.Fatal("Facts must report GathersFacts true")
+	m := mustDecodeFacts(t, "facts: {gather: hostname}")
+	_, resp, err := engine.RunTask(t.Context(), newDebianConn(), m, nil, false)
+	if err != nil || resp.Fields["hostname"] != "web01" {
+		t.Fatalf("RunTask = %v, %v, want hostname", resp, err)
 	}
 }
 
-var _ connection.Connection = (*debianConn)(nil)
+var _ connection.Connection = (*debianConnFake)(nil)
