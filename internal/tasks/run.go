@@ -69,13 +69,20 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 		if out.Save != "" && out.Result != nil {
 			rs.Save(out.Host, map[string]interface{}{out.Save: out.Result})
 		}
-		// Ignoring a failure keeps the host alive but cannot commit its updates.
+		// Ignoring a failure keeps the host alive but cannot commit its
+		// updates. A loop's own aggregate outcome never carries these
+		// fields itself - only each item's own outcome does - so this is
+		// a no-op for it, never an overwrite with nothing.
 		if resp := out.Response; out.Err == nil && resp != nil && resp.Type != exchange.Failed && resp.Type != exchange.Skipped {
 			switch out.Module.(type) {
 			case *modules.Set:
-				rs.Save(out.Host, resp.Assignments)
+				if resp.Assignments != nil {
+					rs.Save(out.Host, resp.Assignments)
+				}
 			case *modules.Facts:
-				rs.Save(out.Host, map[string]any{"gear_facts": resp.Fields})
+				if resp.Fields != nil {
+					rs.Save(out.Host, map[string]any{"gear_facts": resp.Fields})
+				}
 			}
 		}
 		if out.Failed() {
@@ -83,7 +90,11 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 			lastFailure = out.Task
 			mu.Unlock()
 		}
-		publishOutcome(rs.Bus, out)
+		// A loop's own aggregate outcome never gets its own event -
+		// every item it rolls up already published one (D34).
+		if !out.Aggregate {
+			publishOutcome(rs.Bus, out)
+		}
 	})
 	for name := range failed {
 		status.FailedHosts[name] = status.Hosts[name]
@@ -97,19 +108,15 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	return nil
 }
 
-// Each item is a scheduling step. Banners are shared across hosts and
-// items, while conditions see the saved values from the preceding step.
+// steps builds one engine.Task per original task - a loop is one
+// scheduling unit regardless of how many items it resolves to (D34), so
+// unlike items themselves, which differ per host, this list never
+// expands per item. Banners are shared across hosts and items, while
+// conditions see the saved values from the preceding step.
 func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target) ([]engine.Task, error) {
 	var steps []engine.Task
 	var previous *scope
 	for _, t := range ts {
-		items, err := t.items().Resolve(rs.Status.PlayVariables)
-		if err != nil {
-			return nil, err
-		}
-		if len(items) == 0 {
-			continue
-		}
 		var role string
 		if t.scope != nil {
 			role = t.scope.role
@@ -125,41 +132,47 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 		})
 
 		retries, delay, onFailure := retryPolicy(t.And)
-		for i, item := range items {
-			var iteration int
-			if t.items() != nil {
-				iteration = i + 1
-			}
-			admit := func(ctx context.Context, h *engine.Host) (func(), error) {
-				banner()
-				return t.admit(ctx, rs, h, targets[h.Name], item)
-			}
-			steps = append(steps, engine.Task{
-				Name:      t.Name,
-				Role:      role,
-				Module:    t.Module,
-				Report:    t.Report.apply,
-				Save:      t.Save,
-				Iteration: iteration,
-				Prepare:   prepare,
-				Admit:     admit,
-				Retries:   retries,
-				Delay:     delay,
-				OnFailure: onFailure,
-			})
+		admit := func(ctx context.Context, h *engine.Host, item any) (func(), error) {
+			banner()
+			return t.admit(ctx, rs, h, targets[h.Name], item)
 		}
+		step := engine.Task{
+			Name:      t.Name,
+			Role:      role,
+			Module:    t.Module,
+			Report:    t.Report.apply,
+			Save:      t.Save,
+			Prepare:   prepare,
+			Admit:     admit,
+			Retries:   retries,
+			Delay:     delay,
+			OnFailure: onFailure,
+		}
+		if t.loop() {
+			step.Items = func(ctx context.Context, h *engine.Host) ([]engine.LoopItem, bool, error) {
+				return t.resolveItems(t.baseVars(rs, h.Name))
+			}
+		}
+		steps = append(steps, step)
 	}
 	return steps, nil
 }
 
-// resolveVars builds a private view once per attempt, before target selection.
-func (t *Task) resolveVars(rs *state.RunState, host string, item any, sudo string) (map[string]any, bool, error) {
+// baseVars is a host's view before any loop item, sudo assignment or
+// condition evaluation - with.items is resolved against exactly this
+// view (D15), once per host, before any attempt.
+func (t *Task) baseVars(rs *state.RunState, host string) map[string]any {
 	var defaults map[string]any
 	if t.scope != nil {
 		defaults = t.scope.defaults
 	}
-	vars := rs.TaskVariables(host, defaults)
-	if t.items() != nil {
+	return rs.TaskVariables(host, defaults)
+}
+
+// resolveVars builds a private view once per attempt, before target selection.
+func (t *Task) resolveVars(rs *state.RunState, host string, item any, sudo string) (map[string]any, bool, error) {
+	vars := t.baseVars(rs, host)
+	if t.loop() {
 		vars["item"] = merge.Copy(item)
 	}
 	vars["gear_sudo"] = sudo

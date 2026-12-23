@@ -91,14 +91,26 @@ func TestExamplePlaybookRunsToCompletion(t *testing.T) {
 		t.Errorf("retry task should have left %s behind, stat error = %v", retry_marker, err)
 	}
 
-	for key, want := range map[string]string{
-		"greeting_output": "hello from localhost",
-		"ladder_output":   "role_default_var=set from role.yml's defaults role_level_var=set from role.yml's vars role_assignment_var=set from the play's roles entry play_note=set from the play's vars",
-	} {
-		result, _ := rs.Status.HostVariables["localhost"][key].(map[string]any)
-		out, _ := result["out"].(string)
+	ladder, _ := rs.Status.HostVariables["localhost"]["ladder_output"].(map[string]any)
+	ladder_out, _ := ladder["out"].(string)
+	want := "role_default_var=set from role.yml's defaults role_level_var=set from role.yml's vars role_assignment_var=set from the play's roles entry play_note=set from the play's vars"
+	if !strings.Contains(ladder_out, want) {
+		t.Errorf("ladder_output.out = %q, want it to contain %q", ladder_out, want)
+	}
+
+	// greeting_output is a loop's saved aggregate (D15): with.items named
+	// a variable and no key was selected, so results is an ordered list,
+	// one entry per greeting, each carrying its own item's shell output.
+	greeting, _ := rs.Status.HostVariables["localhost"]["greeting_output"].(map[string]any)
+	results, _ := greeting["results"].([]interface{})
+	if len(results) != 2 {
+		t.Fatalf("greeting_output.results = %#v, want 2 entries", results)
+	}
+	for i, want := range []string{"good morning, hello from localhost - local tier", "good evening, hello from localhost - local tier"} {
+		entry, _ := results[i].(map[string]interface{})
+		out, _ := entry["out"].(string)
 		if !strings.Contains(out, want) {
-			t.Errorf("%s.out = %q, want it to contain %q", key, out, want)
+			t.Errorf("greeting_output.results[%d].out = %q, want it to contain %q", i, out, want)
 		}
 	}
 }

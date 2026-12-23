@@ -15,24 +15,15 @@ func (e *UnsupportedVerdictError) Error() string {
 	return fmt.Sprintf("module %q: %s not supported", e.Module, e.Method)
 }
 
-// UndefinedItemsVariableError reports with.items naming a variable that is
-// not set in the task's effective vars.
-type UndefinedItemsVariableError struct {
-	Name string
-}
+// InvalidItemsSourceError reports with.items decoding to something that
+// can never be a loop source - a number, a boolean, an explicit null
+// (D15). A variable name that turns out to resolve to the wrong shape at
+// run time is a separate, task-level error, since only package tasks ever
+// sees the resolved value.
+type InvalidItemsSourceError struct{}
 
-func (e *UndefinedItemsVariableError) Error() string {
-	return fmt.Sprintf("items: variable %q is not defined", e.Name)
-}
-
-// InvalidItemsVariableError reports with.items naming a variable that is
-// set but is not a list.
-type InvalidItemsVariableError struct {
-	Name string
-}
-
-func (e *InvalidItemsVariableError) Error() string {
-	return fmt.Sprintf("items: variable %q is not a list", e.Name)
+func (e *InvalidItemsSourceError) Error() string {
+	return "items: must be a list, a mapping or a variable name"
 }
 
 // MissingCmdError reports a shell task with no cmd - a bare !shell names

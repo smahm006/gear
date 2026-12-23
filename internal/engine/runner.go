@@ -29,14 +29,13 @@ type Task struct {
 	// Save is this task's save: name (D1), opaque to the engine - it is
 	// copied onto every TaskOutcome purely for the caller to key its own
 	// variable write, same as Role.
-	Save      string
-	Iteration int // One-based for loops, zero otherwise.
+	Save string
 	// Prepare binds task-local variables and a connection under the forks cap.
 	// It receives a copy of the host. Returning false skips the query.
 	Prepare func(context.Context, *Host) (bool, error)
 	// Retries is and.retry (D14): the number of attempts allowed beyond
-	// the first. Zero means a Failed response is final on the first
-	// attempt, subject only to OnFailure.
+	// the first, per host and per item. Zero means a Failed response is
+	// final on the first attempt, subject only to OnFailure.
 	Retries int
 	// Delay is and.delay: how long a failed attempt waits, cancellably
 	// and without holding a fork, before the next one.
@@ -45,13 +44,31 @@ type Task struct {
 	// still Failed after every attempt is stamped with (D13) - the zero
 	// value, exchange.Drop, drops the host.
 	OnFailure exchange.Disposition
-	// Admit resolves and serializes access to this attempt's target
-	// before a fork is requested (D35, D10): ordinary and delegated work
-	// sharing one target queue here instead of racing for forks while
-	// blocked on each other. The returned release must run before the
-	// next retry's delay, never during it. nil admits unconditionally -
+	// Admit resolves and serializes access to one attempt's target before
+	// a fork is requested (D35, D10): ordinary and delegated work sharing
+	// one target queue here instead of racing for forks while blocked on
+	// each other. item is the loop binding for this attempt, nil for an
+	// ordinary task. The returned release must run before the next
+	// retry's delay, never during it. nil admits unconditionally -
 	// callers with no shared target to protect need not supply one.
-	Admit func(ctx context.Context, h *Host) (release func(), err error)
+	Admit func(ctx context.Context, h *Host, item any) (release func(), err error)
+	// Items resolves this host's ordered loop bindings once at task
+	// entry, before any attempt (D15) - snapshotted by the caller, never
+	// re-evaluated per item. nil for an ordinary, non-looping task.
+	// keyed reports whether the loop selected a key (with.key, or an
+	// automatic dictionary key); it is still meaningful for a
+	// zero-length result, which must still know which empty shape - an
+	// ordered list or a mapping - to save.
+	Items func(ctx context.Context, h *Host) (items []LoopItem, keyed bool, err error)
+}
+
+// LoopItem is one loop iteration's entry-time binding (D15): Value is
+// bound as vars["item"] for every attempt of this iteration; Key is its
+// canonical saved-result key, meaningful only when the loop is keyed -
+// an unkeyed loop saves its results as an ordered list instead.
+type LoopItem struct {
+	Value any
+	Key   string
 }
 
 // Host is one target of a play: its connection and the per-host variable
@@ -74,6 +91,13 @@ type TaskOutcome struct {
 	Save      string
 	Module    Module
 	Iteration int // One-based for loops, zero otherwise.
+	// Aggregate reports whether this is a loop's own rolled-up final
+	// outcome (D15), as opposed to a non-looping task's single outcome or
+	// one item inside a still-running loop - both of which carry
+	// Iteration 0 and 1-plus respectively but are never Aggregate. A
+	// caller publishing per-outcome events must skip an Aggregate one:
+	// every item it rolls up already published its own.
+	Aggregate bool
 	Request   *exchange.TaskRequest
 	Response  *exchange.TaskResponse
 	// Result is the D1 envelope built from Request and Response - nil
@@ -136,7 +160,7 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 
 	runOne := func(h *Host, t Task) bool {
 		t.abort = abort
-		outcome := t.run(ctx, *h, opts.CheckMode, sem)
+		outcome := t.run(ctx, *h, opts.CheckMode, sem, onResult)
 		onResult(outcome)
 		if !outcome.Failed() {
 			return true
@@ -249,16 +273,124 @@ func (o TaskOutcome) Failed() bool {
 	return o.Response != nil && o.Response.Type == exchange.Failed && o.Response.Disposition != exchange.Ignore
 }
 
-// run executes t against h, repeating preparation, query and dispatch for
-// as many attempts as and.retry allows (D14, D35): a fork is acquired
-// fresh for each attempt and released before any retry delay, so a host
-// waiting out and.delay never holds capacity another eligible host could
-// use. Only a Failed response - never a Go error, always one of the fatal
-// classes D13 carves out - is eligible for another attempt. Exhausting
-// every attempt still Failed stamps t.OnFailure; nothing about an
-// intermediate attempt is ever reported to the caller.
-func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOutcome {
-	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module, Iteration: t.Iteration}
+// run executes t against h. An ordinary, non-looping task (t.Items nil)
+// runs exactly one item-less attempt sequence and that is also the
+// returned outcome. A looping task (D15) resolves its items once here,
+// at entry, then runs each one through the same attempt sequence as one
+// scheduling unit (D34): no task barrier appears between items, only
+// between whole loops. onItem is called once per completed item, purely
+// to publish its event - never to decide whether the host survives,
+// which only the single aggregate outcome this method returns controls.
+func (t Task) run(ctx context.Context, h Host, check bool, sem capacity, onItem func(TaskOutcome)) TaskOutcome {
+	if t.Items == nil {
+		return t.runAttempts(ctx, h, check, sem, nil)
+	}
+	items, keyed, err := t.Items(ctx, &h)
+	if err != nil {
+		return TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module, Aggregate: true, Err: err}
+	}
+	return t.runLoop(ctx, h, check, sem, items, keyed, onItem)
+}
+
+// runLoop drives one host through every item of a loop task, in order,
+// as one scheduling unit (D34). Each item gets its own condition
+// evaluation and attempt/retry cycle (D14-D15) through runAttempts,
+// unaffected by looping. An item left Failed and unhandled - and.errors
+// other than ignore - stops the loop, retaining every entry completed so
+// far; ignore continues to the next item. The returned aggregate rolls
+// every executed item's changed/failed/skipped verdict into one outcome,
+// so the caller's ordinary single-task host-drop logic applies unchanged.
+func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, items []LoopItem, keyed bool, onItem func(TaskOutcome)) TaskOutcome {
+	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module, Aggregate: true}
+	if len(items) == 0 {
+		out.Response = &exchange.TaskResponse{Type: exchange.Skipped, SkipReason: exchange.SkipEmptyItems, CheckMode: check}
+		out.Result = exchange.EmptyAggregate(keyed)
+		return out
+	}
+
+	save := t.Save != ""
+	var entries []exchange.AggregateEntry
+	changed, failed, allSkipped := false, false, true
+	disposition := exchange.Drop
+	stopped := false
+
+	for i, item := range items {
+		one := t.runAttempts(ctx, h, check, sem, item.Value)
+		one.Iteration = i + 1
+		one.Save = ""
+		if onItem != nil {
+			onItem(one)
+		}
+		if one.Err != nil {
+			out.Err = one.Err
+			return out
+		}
+		if one.Response == nil {
+			out.Err = fmt.Errorf("task %q: item %d: module returned no response", t.Name, i+1)
+			return out
+		}
+		if one.Response.Type != exchange.Skipped {
+			allSkipped = false
+		}
+		if c, _ := one.Result["changed"].(bool); c {
+			changed = true
+		}
+		if f, _ := one.Result["failed"].(bool); f {
+			failed = true
+		}
+		if save {
+			entries = append(entries, exchange.AggregateEntry{Key: item.Key, Item: item.Value, Result: one.Result})
+		}
+		if one.Failed() {
+			// Never reached with Disposition == Ignore: outcome.Failed()
+			// is false for an ignored failure, so only an unhandled one
+			// stops the loop here.
+			disposition = one.Response.Disposition
+			stopped = true
+			break
+		}
+	}
+	if failed && !stopped {
+		// The loop ran to completion despite a failure, so every one it
+		// saw must have been ignored - an unhandled failure would have
+		// broken out above instead, stamping its own disposition.
+		disposition = exchange.Ignore
+	}
+
+	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check}
+	out.Result = exchange.BuildAggregate(keyed, entries, changed, failed, allSkipped)
+	return out
+}
+
+// aggregateVerdict rolls every executed item's verdict into the single
+// Response.Type a loop's aggregate outcome carries (D15): any failure,
+// even one every item ignored, reports Failed so the saved result and
+// outcome.Failed's Disposition check see it; outcome.Failed() itself
+// still tells an ignored-only loop from one that must drop its host.
+func aggregateVerdict(changed, failed, allSkipped bool) exchange.Response {
+	switch {
+	case failed:
+		return exchange.Failed
+	case changed:
+		return exchange.Executed
+	case allSkipped:
+		return exchange.Skipped
+	default:
+		return exchange.Validated
+	}
+}
+
+// runAttempts executes one item (or the task itself, when item is nil),
+// repeating preparation, query and dispatch for as many attempts as
+// and.retry allows (D14, D35): a fork is acquired fresh for each attempt
+// and released before any retry delay, so a host waiting out and.delay
+// never holds capacity another eligible host could use. Only a Failed
+// response - never a Go error, always one of the fatal classes D13
+// carves out - is eligible for another attempt. Exhausting every attempt
+// still Failed stamps t.OnFailure; nothing about an intermediate attempt
+// is ever reported to the caller.
+func (t Task) runAttempts(ctx context.Context, h Host, check bool, sem capacity, item any) TaskOutcome {
+	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module}
 	for attempt := 1; ; attempt++ {
 		out.Request, out.Response, out.Result = nil, nil, nil
 		if err := ctx.Err(); err != nil {
@@ -266,7 +398,7 @@ func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOut
 			return out
 		}
 		host := h
-		release, err := t.admit(ctx, &host)
+		release, err := t.admit(ctx, &host, item)
 		if err != nil {
 			out.Err = err
 			return out
@@ -312,11 +444,11 @@ func (t Task) run(ctx context.Context, h Host, check bool, sem capacity) TaskOut
 
 // admit resolves and locks this attempt's target ahead of fork
 // acquisition (D35), or no-ops when t.Admit is nil.
-func (t Task) admit(ctx context.Context, h *Host) (func(), error) {
+func (t Task) admit(ctx context.Context, h *Host, item any) (func(), error) {
 	if t.Admit == nil {
 		return func() {}, nil
 	}
-	return t.Admit(ctx, h)
+	return t.Admit(ctx, h, item)
 }
 
 // attempt executes one admitted operation. A false condition never queries.

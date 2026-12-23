@@ -33,6 +33,11 @@ type With struct {
 	// this template carry that risk.
 	DelegateTo string `yaml:"delegate_to"`
 	Subscribe  string `yaml:"subscribe"`
+	// Key is with.key (D15): the field or selector naming each loop
+	// iteration's canonical result key. Resolution and validation belong
+	// to package tasks, since a loop is a scheduling concept, not a
+	// module concern.
+	Key string `yaml:"key"`
 }
 
 // ErrorPolicy names and.errors (D13): what happens to a host once a
@@ -168,48 +173,40 @@ func (a *And) EffectiveDelay() time.Duration {
 	return time.Duration(a.Delay) * time.Second
 }
 
-// ItemsSpec is with.items (D28): either an inline list, decoded as-is, or
-// the name of a variable that resolves to a list at run time. A scalar
-// node is a variable name; anything else decodes as the literal list.
+// ItemsSpec is with.items (D15): an inline list, an inline direct
+// dictionary, or the name - bare or dotted - of a variable resolving to
+// one of those shapes at run time. Decoding only distinguishes the
+// source's shape; resolving it against a host's variables, selecting
+// keys and validating them belongs to package tasks, which owns loop
+// scheduling, not any one module.
 type ItemsSpec struct {
-	Literal []interface{}
-	VarName string
+	Literal    []interface{}
+	LiteralMap map[string]interface{}
+	VarName    string
 }
 
-// UnmarshalYAML implements custom decoding so items: foo (a variable name)
-// and items: [a, b] (an inline list) both decode without one being mistaken
-// for the other.
+// UnmarshalYAML accepts the three source shapes D15 allows: items: foo (a
+// variable name, bare or dotted), items: [a, b] (an inline list, possibly
+// empty) and items: {a: 1, b: 2} (an inline direct dictionary, possibly
+// empty). Anything else - a number, a boolean, an explicit null - is never
+// a valid items source.
 func (i *ItemsSpec) UnmarshalYAML(value *yamlx.Node) error {
-	if value.Kind == yamlx.ScalarNode {
+	switch value.Kind {
+	case yamlx.ScalarNode:
+		if value.Tag != "!!str" {
+			return &InvalidItemsSourceError{}
+		}
 		i.VarName = value.Value
 		return nil
+	case yamlx.MappingNode:
+		i.LiteralMap = map[string]interface{}{}
+		return yamlx.Decode(value, &i.LiteralMap)
+	case yamlx.SequenceNode:
+		i.Literal = []interface{}{}
+		return yamlx.Decode(value, &i.Literal)
+	default:
+		return &InvalidItemsSourceError{}
 	}
-	return yamlx.Decode(value, &i.Literal)
-}
-
-// Resolve returns the concrete item list for spec against vars: the literal
-// list when items was written inline, or vars[VarName] when items named a
-// variable. A nil spec (with: or items: omitted) resolves to a single
-// empty-string item, so a task always runs exactly once.
-func (i *ItemsSpec) Resolve(vars map[string]interface{}) ([]interface{}, error) {
-	if i == nil {
-		return []interface{}{""}, nil
-	}
-	if i.VarName == "" {
-		if len(i.Literal) == 0 {
-			return []interface{}{""}, nil
-		}
-		return i.Literal, nil
-	}
-	value, ok := vars[i.VarName]
-	if !ok {
-		return nil, &UndefinedItemsVariableError{Name: i.VarName}
-	}
-	list, ok := value.([]interface{})
-	if !ok {
-		return nil, &InvalidItemsVariableError{Name: i.VarName}
-	}
-	return list, nil
 }
 
 // findMappingValue looks up a key in a YAML mapping's alternating key and value nodes.

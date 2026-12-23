@@ -214,10 +214,10 @@ func TestRetryReleasesCapacityForAnotherHostDuringDelay(t *testing.T) {
 		sem := newCapacity(1)
 		m := &alwaysFailsModule{}
 		slow := Task{Module: m, Retries: 1, Delay: time.Hour}
-		go slow.run(t.Context(), Host{Name: "slow"}, false, sem)
+		go slow.run(t.Context(), Host{Name: "slow"}, false, sem, nil)
 		synctest.Wait()
 		fast := Task{Module: &countingModule{}}
-		if out := fast.run(t.Context(), Host{Name: "fast"}, false, sem); out.Failed() || m.Calls() != 1 {
+		if out := fast.run(t.Context(), Host{Name: "fast"}, false, sem, nil); out.Failed() || m.Calls() != 1 {
 			t.Errorf("fast outcome = %+v, slow attempts = %d, want success before retry", out, m.Calls())
 		}
 	})

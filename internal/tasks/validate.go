@@ -47,6 +47,9 @@ func Validate(ts []*Task, handlers bool) error {
 		case !handlers && subscribed:
 			return &ValidationError{Name: t.Name, Err: ErrSubscribeOutsideHandlers}
 		}
+		if err := validateItemsLiteral(t.items(), t.key()); err != nil {
+			return &ValidationError{Name: t.Name, Err: err}
+		}
 	}
 	return nil
 }

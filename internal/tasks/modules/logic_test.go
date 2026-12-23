@@ -1,7 +1,6 @@
 package modules
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -12,13 +11,20 @@ import (
 
 func decodeItems(t *testing.T, doc string) *ItemsSpec {
 	t.Helper()
+	holder, err := decodeItemsErr(t, doc)
+	if err != nil {
+		t.Fatalf("Unmarshal(%q): %v", doc, err)
+	}
+	return holder
+}
+
+func decodeItemsErr(t *testing.T, doc string) (*ItemsSpec, error) {
+	t.Helper()
 	var holder struct {
 		Items *ItemsSpec `yaml:"items"`
 	}
-	if err := yamlx.Unmarshal("", []byte(doc), &holder); err != nil {
-		t.Fatalf("Unmarshal(%q): %v", doc, err)
-	}
-	return holder.Items
+	err := yamlx.Unmarshal("", []byte(doc), &holder)
+	return holder.Items, err
 }
 
 func TestItemsSpecUnmarshalInlineList(t *testing.T) {
@@ -26,18 +32,35 @@ func TestItemsSpecUnmarshalInlineList(t *testing.T) {
 	if spec.VarName != "" {
 		t.Fatalf("VarName = %q, want empty for an inline list", spec.VarName)
 	}
-	got, err := spec.Resolve(nil)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
 	want := []interface{}{"a", "b", "c"}
-	if len(got) != len(want) {
-		t.Fatalf("Resolve() = %v, want %v", got, want)
+	if len(spec.Literal) != len(want) {
+		t.Fatalf("Literal = %v, want %v", spec.Literal, want)
 	}
 	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("Resolve()[%d] = %v, want %v", i, got[i], want[i])
+		if spec.Literal[i] != want[i] {
+			t.Errorf("Literal[%d] = %v, want %v", i, spec.Literal[i], want[i])
 		}
+	}
+}
+
+func TestItemsSpecUnmarshalInlineEmptyList(t *testing.T) {
+	spec := decodeItems(t, "items: []\n")
+	if spec.Literal == nil || len(spec.Literal) != 0 {
+		t.Fatalf("Literal = %#v, want a non-nil empty list distinct from an omitted source", spec.Literal)
+	}
+}
+
+func TestItemsSpecUnmarshalInlineDictionary(t *testing.T) {
+	spec := decodeItems(t, "items: {a: 1, b: 2}\n")
+	if spec.LiteralMap == nil || spec.LiteralMap["a"] != 1 || spec.LiteralMap["b"] != 2 {
+		t.Fatalf("LiteralMap = %#v, want {a: 1, b: 2}", spec.LiteralMap)
+	}
+}
+
+func TestItemsSpecUnmarshalInlineEmptyDictionary(t *testing.T) {
+	spec := decodeItems(t, "items: {}\n")
+	if spec.LiteralMap == nil || len(spec.LiteralMap) != 0 {
+		t.Fatalf("LiteralMap = %#v, want a non-nil empty mapping distinct from an omitted source", spec.LiteralMap)
 	}
 }
 
@@ -51,51 +74,27 @@ func TestItemsSpecUnmarshalVariableName(t *testing.T) {
 	}
 }
 
-func TestItemsSpecResolveFromVariable(t *testing.T) {
-	spec := decodeItems(t, "items: my_list\n")
-	vars := map[string]interface{}{"my_list": []interface{}{"x", "y"}}
-	got, err := spec.Resolve(vars)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if len(got) != 2 || got[0] != "x" || got[1] != "y" {
-		t.Fatalf("Resolve() = %v, want [x y]", got)
+func TestItemsSpecUnmarshalDottedVariablePath(t *testing.T) {
+	spec := decodeItems(t, "items: some.nested.list\n")
+	if spec.VarName != "some.nested.list" {
+		t.Fatalf("VarName = %q, want %q", spec.VarName, "some.nested.list")
 	}
 }
 
-func TestItemsSpecResolveUndefinedVariable(t *testing.T) {
-	spec := decodeItems(t, "items: missing\n")
-	_, err := spec.Resolve(nil)
+func TestItemsSpecUnmarshalNullBehavesLikeOmitted(t *testing.T) {
+	// A pointer field never calls UnmarshalYAML for an explicit null -
+	// the same as with.items being absent entirely, not a rejected
+	// source.
+	spec, err := decodeItemsErr(t, "items: null\n")
+	if err != nil || spec != nil {
+		t.Fatalf("decodeItemsErr(items: null) = %v, %v, want a nil spec and no error", spec, err)
+	}
+}
+
+func TestItemsSpecUnmarshalRejectsScalarNumber(t *testing.T) {
+	_, err := decodeItemsErr(t, "items: 8\n")
 	if err == nil {
-		t.Fatal("expected an error for an undefined items variable")
-	}
-	var undefined *UndefinedItemsVariableError
-	if !errors.As(err, &undefined) {
-		t.Fatalf("expected *UndefinedItemsVariableError, got %T: %v", err, err)
-	}
-}
-
-func TestItemsSpecResolveNonListVariable(t *testing.T) {
-	spec := decodeItems(t, "items: not_a_list\n")
-	vars := map[string]interface{}{"not_a_list": "just a string"}
-	_, err := spec.Resolve(vars)
-	if err == nil {
-		t.Fatal("expected an error for a variable that is not a list")
-	}
-	var invalid *InvalidItemsVariableError
-	if !errors.As(err, &invalid) {
-		t.Fatalf("expected *InvalidItemsVariableError, got %T: %v", err, err)
-	}
-}
-
-func TestItemsSpecResolveNilIsOneEmptyItem(t *testing.T) {
-	var spec *ItemsSpec
-	got, err := spec.Resolve(nil)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if len(got) != 1 || got[0] != "" {
-		t.Fatalf("Resolve() on nil spec = %v, want one empty-string item", got)
+		t.Fatal("expected items: 8 to be rejected - a number is never a valid items source")
 	}
 }
 

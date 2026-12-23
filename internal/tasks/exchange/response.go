@@ -51,6 +51,10 @@ const (
 	// SkipCheckMode reports --check suppressing a write that Query found
 	// necessary - the response names what would have happened.
 	SkipCheckMode SkipReason = "check_mode"
+	// SkipEmptyItems reports with.items resolving to an explicit, empty
+	// collection (D15) - the loop never opens a connection or queries
+	// anything, distinct from with.items being omitted entirely.
+	SkipEmptyItems SkipReason = "empty_items"
 )
 
 type CommandResult struct {

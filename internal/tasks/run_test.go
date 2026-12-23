@@ -158,7 +158,10 @@ func TestRunTaskItemsFromInlineList(t *testing.T) {
 func TestRunTaskItemsFromVariable(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
-	rs.Status.PlayVariables = map[string]interface{}{"my_list": []interface{}{"x", "y"}}
+	// with.items is resolved per host against that host's own current
+	// variables (D15), not a play-wide list, so a prior save is what
+	// exposes my_list to the task's items resolution.
+	rs.Save("localhost", map[string]interface{}{"my_list": []interface{}{"x", "y"}})
 
 	task := &Task{
 		Name:   "fan out",
