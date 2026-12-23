@@ -35,14 +35,18 @@ type Task struct {
 	Prepare func(context.Context, *Host) (bool, error)
 	// Retries is and.retry (D14): the number of attempts allowed beyond
 	// the first, per host and per item. Zero means a Failed response is
-	// final on the first attempt, subject only to OnFailure.
+	// final on the first attempt, subject only to OnFailure. Always zero
+	// for a block (D9) - rejected at load time.
 	Retries int
 	// Delay is and.delay: how long a failed attempt waits, cancellably
 	// and without holding a fork, before the next one.
 	Delay time.Duration
 	// OnFailure is and.errors resolved to the disposition a response
 	// still Failed after every attempt is stamped with (D13) - the zero
-	// value, exchange.Drop, drops the host.
+	// value, exchange.Drop, drops the host. For a block, this is the
+	// disposition an unhandled child failure propagated to the block
+	// boundary resolves to (D9), applied only when the child's own
+	// disposition was itself the default Drop.
 	OnFailure exchange.Disposition
 	// Admit resolves and serializes access to one attempt's target before
 	// a fork is requested (D35, D10): ordinary and delegated work sharing
@@ -60,6 +64,21 @@ type Task struct {
 	// zero-length result, which must still know which empty shape - an
 	// ordered list or a mapping - to save.
 	Items func(ctx context.Context, h *Host) (items []LoopItem, keyed bool, err error)
+	// Children holds a block's own nested steps (D8-D9) - nil for an
+	// ordinary task. A block has no Module, Retries or Admit for a
+	// connection of its own: the scheduler recurses into Children
+	// instead of calling RunTask. A non-looping block's children
+	// synchronise across every host entering it, recursively, in task
+	// order (D34); a looping block, like an ordinary loop, runs each
+	// host's whole loop as one independent scheduling unit instead.
+	Children []Task
+	// Enter resolves whether this block's own with.condition holds for h
+	// (D9) - evaluated once per entry, never per child, and once per
+	// item for a looping block - and leaves h.Vars set to whatever its
+	// children's own variable resolution reads back out. It never
+	// acquires a fork or a target: a block never connects, so capacity
+	// is released before any child runs (D35). nil for an ordinary task.
+	Enter func(ctx context.Context, h *Host, item any) (bool, error)
 }
 
 // LoopItem is one loop iteration's entry-time binding (D15): Value is
@@ -91,12 +110,13 @@ type TaskOutcome struct {
 	Save      string
 	Module    Module
 	Iteration int // One-based for loops, zero otherwise.
-	// Aggregate reports whether this is a loop's own rolled-up final
-	// outcome (D15), as opposed to a non-looping task's single outcome or
-	// one item inside a still-running loop - both of which carry
-	// Iteration 0 and 1-plus respectively but are never Aggregate. A
-	// caller publishing per-outcome events must skip an Aggregate one:
-	// every item it rolls up already published its own.
+	// Aggregate reports whether this is a loop's or a block's own
+	// rolled-up final outcome, as opposed to a non-looping, non-block
+	// task's single outcome or one item inside a still-running loop -
+	// both of which carry Iteration 0 and 1-plus respectively but are
+	// never Aggregate. A caller publishing per-outcome events must skip
+	// an Aggregate one: every item or child it rolls up already
+	// published its own.
 	Aggregate bool
 	Request   *exchange.TaskRequest
 	Response  *exchange.TaskResponse
@@ -136,14 +156,83 @@ type abortedError struct{}
 
 func (e *abortedError) Error() string { return "playbook aborted" }
 
+// runner holds the state shared across one Run call's whole dispatch
+// tree, including every block nested inside it: which hosts have already
+// dropped out of the play, the fork semaphore every ordinary attempt
+// competes for, and the cancellation hook and.errors: abort fires (D13,
+// D35). A single instance is threaded through every recursive call a
+// block's own children trigger, so a host failing three blocks deep still
+// updates the one map the whole play's scheduling decisions read.
+type runner struct {
+	mu        sync.Mutex
+	failed    map[string]error
+	abort     func()
+	sem       capacity
+	checkMode bool
+}
+
+func (r *runner) markFailed(host string, err error) {
+	r.mu.Lock()
+	r.failed[host] = err
+	r.mu.Unlock()
+}
+
+// unmarkFailed reverses a failure a block's own and.errors: ignore (D9)
+// overrides - the host propagated an unhandled child failure to the
+// block boundary, but the block itself chooses to resume outside it. A
+// no-op if host was never marked, so a caller never needs to check first.
+func (r *runner) unmarkFailed(host string) {
+	r.mu.Lock()
+	delete(r.failed, host)
+	r.mu.Unlock()
+}
+
+func (r *runner) isFailed(host string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.failed[host] != nil
+}
+
+func (r *runner) liveHosts(hosts []*Host) []*Host {
+	live := make([]*Host, 0, len(hosts))
+	for _, h := range hosts {
+		if !r.isFailed(h.Name) {
+			live = append(live, h)
+		}
+	}
+	return live
+}
+
+// runOne dispatches t against h to completion - every attempt, every
+// loop item or, for a block, every descendant - and publishes exactly
+// one TaskOutcome for t itself via publish, which every child or item
+// along the way has already published its own through. A Failed result
+// not overridden to Ignore drops h from the rest of this play (D7).
+func (r *runner) runOne(ctx context.Context, h *Host, t Task, publish func(TaskOutcome)) bool {
+	t.abort = r.abort
+	outcome := t.run(ctx, *h, r.checkMode, r.sem, publish)
+	publish(outcome)
+	if !outcome.Failed() {
+		return true
+	}
+	err := outcome.Err
+	if err == nil {
+		err = &taskFailedError{Task: t.Name, Host: h.Name}
+	}
+	r.markFailed(h.Name, err)
+	return false
+}
+
 // Run executes every task in tasks, in order, against every host in
 // hosts, under opts.Strategy and bounded to opts.Forks concurrent task
-// executions. onResult is called for every (host, task) outcome; it must
-// be safe to call concurrently. Run returns every host that failed,
-// keyed by name, mapped to the error that dropped it from the play (D7).
-// A task failure removes that host from the remaining play; zero live
-// hosts aborts the run. ctx cancellation stops dispatch of further tasks
-// and marks any host not yet finished as failed with ctx.Err().
+// executions. onResult is called for every (host, task) outcome,
+// including one for each of a block's own descendants at whatever depth
+// it is nested; it must be safe to call concurrently. Run returns every
+// host that failed, keyed by name, mapped to the error that dropped it
+// from the play (D7). A task failure removes that host from the
+// remaining play; zero live hosts aborts the run. ctx cancellation stops
+// dispatch of further tasks and marks any host not yet finished as
+// failed with ctx.Err().
 //
 // With one fork in task order, first attempts start in inventory order.
 // A sleeping retry lets the next host proceed before the retry finishes.
@@ -151,35 +240,16 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 
-	var mu sync.Mutex
-	failed := make(map[string]error)
-	abort := func() { cancel(&abortedError{}) }
-
 	forks := max(1, opts.Forks)
-	sem := newCapacity(forks)
-
-	runOne := func(h *Host, t Task) bool {
-		t.abort = abort
-		outcome := t.run(ctx, *h, opts.CheckMode, sem, onResult)
-		onResult(outcome)
-		if !outcome.Failed() {
-			return true
-		}
-		err := outcome.Err
-		if err == nil {
-			err = &taskFailedError{Task: t.Name, Host: h.Name}
-		}
-		mu.Lock()
-		failed[h.Name] = err
-		mu.Unlock()
-		return false
-	}
+	r := &runner{failed: make(map[string]error), sem: newCapacity(forks), checkMode: opts.CheckMode}
+	r.abort = func() { cancel(&abortedError{}) }
 
 	switch opts.Strategy {
 	case HostOrder:
+		runOne := func(h *Host, t Task) bool { return r.runOne(ctx, h, t, onResult) }
 		runHostOrder(hosts, tasks, runOne)
 	default:
-		runTaskOrder(ctx, hosts, tasks, failed, forks, runOne)
+		r.runTaskOrder(ctx, hosts, tasks, forks, onResult, nil)
 	}
 
 	if _, aborted := context.Cause(ctx).(*abortedError); aborted {
@@ -188,49 +258,62 @@ func Run(ctx context.Context, hosts []*Host, tasks []Task, opts Options, onResul
 		// so no later task or play sees a host that survived only because
 		// it was never reached (D13, D35).
 		for _, h := range hosts {
-			if _, ok := failed[h.Name]; !ok {
-				failed[h.Name] = &abortedError{}
+			if _, ok := r.failed[h.Name]; !ok {
+				r.failed[h.Name] = &abortedError{}
 			}
 		}
 	}
 
-	return failed
+	return r.failed
 }
 
-// runTaskOrder runs every task across every still-live host before moving
-// to the next task, so task N+1 never starts anywhere until task N has
-// finished everywhere it is still running.
-// failed is read here without Run's mutex and written under it by the
-// workers. That is safe only because each round joins every worker before
-// returning, so each task's writes happen-before the next task's reads.
+// runTaskOrder runs every task in tasks across every still-live host in
+// hosts before moving to the next, so task N+1 never starts anywhere
+// until task N has finished everywhere it is still running.
+//
+// publish reaches the real top-level caller unchanged at every recursion
+// depth a block introduces, so a descendant - however deeply nested -
+// is always reported exactly once, at the moment it actually finishes.
+// fold, when non-nil, additionally reports every outcome produced
+// directly from this tasks list - never anything deeper, which the block
+// dispatching it has already folded into its own single outcome first -
+// to the block currently accumulating them (D16). It is nil only for the
+// play's own top-level dispatch, which has no enclosing block.
+//
 // ctx is checked between rounds, not just within one: an abort fired by
-// any host partway through a round must stop the next task entirely, even
-// for a host that finished that same round with no failure of its own
-// (D13).
-func runTaskOrder(ctx context.Context, hosts []*Host, tasks []Task, failed map[string]error, forks int, runOne func(*Host, Task) bool) {
+// any host partway through a round must stop the next task entirely,
+// even for a host that finished that same round with no failure of its
+// own (D13).
+func (r *runner) runTaskOrder(ctx context.Context, hosts []*Host, tasks []Task, forks int, publish func(TaskOutcome), fold func(TaskOutcome)) {
+	report := publish
+	if fold != nil {
+		report = func(out TaskOutcome) {
+			fold(out)
+			publish(out)
+		}
+	}
 	for _, t := range tasks {
 		if ctx.Err() != nil {
 			return
 		}
-		live := make([]*Host, 0, len(hosts))
-		for _, h := range hosts {
-			if failed[h.Name] == nil {
-				live = append(live, h)
-			}
-		}
+		live := r.liveHosts(hosts)
 		if len(live) == 0 {
 			return
+		}
+		if t.Children != nil && t.Items == nil {
+			r.runBlockTaskOrder(ctx, live, t, forks, publish, fold)
+			continue
 		}
 		// Target waiters must not occupy workers needed by unrelated hosts.
 		// Capacity bounds the active attempts in either order.
 		var wg sync.WaitGroup
 		for _, h := range live {
 			if forks > 1 {
-				wg.Go(func() { runOne(h, t) })
+				wg.Go(func() { r.runOne(ctx, h, t, report) })
 				continue
 			}
 			if t.Retries == 0 {
-				runOne(h, t)
+				r.runOne(ctx, h, t, report)
 				continue
 			}
 			step := t
@@ -238,7 +321,7 @@ func runTaskOrder(ctx context.Context, hosts []*Host, tasks []Task, failed map[s
 			step.onDelay = sync.OnceFunc(func() { close(next) })
 			wg.Go(func() {
 				defer step.onDelay()
-				runOne(h, step)
+				r.runOne(ctx, h, step, report)
 			})
 			<-next
 		}
@@ -248,6 +331,8 @@ func runTaskOrder(ctx context.Context, hosts []*Host, tasks []Task, failed map[s
 
 // runHostOrder runs each host through its full task list on its own
 // schedule - one host can be on task 3 while another is still on task 1.
+// A block, looping or not, needs no special case here: t.run already
+// dispatches its whole subtree for this one host alone (D34).
 func runHostOrder(hosts []*Host, tasks []Task, runOne func(*Host, Task) bool) {
 	var wg sync.WaitGroup
 	for _, h := range hosts {
@@ -262,6 +347,188 @@ func runHostOrder(hosts []*Host, tasks []Task, runOne func(*Host, Task) bool) {
 	wg.Wait()
 }
 
+// runBlockTaskOrder dispatches a non-looping block's own children across
+// every host currently entering it, synchronising each child recursively
+// across that set - the same barrier semantics an ordinary top-level
+// task already applies across the whole play, just scoped to the hosts
+// inside this block (D8-D9, D34). A block never acquires a fork itself
+// (D35): Enter resolves only its own with.condition, so every child
+// competes for the full pool its parent never held a slot of.
+func (r *runner) runBlockTaskOrder(ctx context.Context, hosts []*Host, block Task, forks int, publish func(TaskOutcome), fold func(TaskOutcome)) {
+	report := publish
+	if fold != nil {
+		report = func(out TaskOutcome) {
+			fold(out)
+			publish(out)
+		}
+	}
+
+	type entryResult struct {
+		entered bool
+		err     error
+	}
+	results := make([]entryResult, len(hosts))
+	var wg sync.WaitGroup
+	for i, h := range hosts {
+		wg.Go(func() {
+			entered, err := block.enter(ctx, h, nil)
+			results[i] = entryResult{entered: entered, err: err}
+		})
+	}
+	wg.Wait()
+
+	var entered []*Host
+	for i, h := range hosts {
+		switch {
+		case results[i].err != nil:
+			r.markFailed(h.Name, results[i].err)
+			out := blockOutcome(block, h.Name)
+			out.Err = results[i].err
+			report(out)
+		case !results[i].entered:
+			out := blockOutcome(block, h.Name)
+			out.Response = &exchange.TaskResponse{Type: exchange.Skipped, SkipReason: exchange.SkipCondition, CheckMode: r.checkMode}
+			out.Result = exchange.EmptyBlockAggregate(block.Save != "")
+			report(out)
+		default:
+			entered = append(entered, h)
+		}
+	}
+	if len(entered) == 0 {
+		return
+	}
+
+	acc := newBlockAccumulator()
+	r.runTaskOrder(ctx, entered, block.Children, forks, publish, acc.fold)
+
+	for _, h := range entered {
+		out := acc.finalize(block, h.Name, r.checkMode)
+		if out.Err == nil && out.Response != nil {
+			switch out.Response.Disposition {
+			case exchange.Abort:
+				if r.abort != nil {
+					r.abort()
+				}
+			case exchange.Ignore:
+				r.unmarkFailed(h.Name)
+			}
+		}
+		if out.Err == nil && block.Report != nil {
+			if err := block.Report(&out, h.Vars); err != nil {
+				out.Err = err
+			}
+		}
+		report(out)
+	}
+}
+
+// blockOutcome builds the shell of a block's own TaskOutcome - no
+// Module, always Aggregate, since a block is never one module's single
+// result (D8).
+func blockOutcome(block Task, host string) TaskOutcome {
+	return TaskOutcome{Host: host, Task: block.Name, Role: block.Role, Save: block.Save, Aggregate: true}
+}
+
+// blockAccumulator folds every immediate child's outcome from one
+// non-looping block's recursive dispatch (D16), per host, into the
+// rolled-up verdict and named results that block's own finalize builds.
+// A grandchild - anything beneath an immediate child that is itself a
+// block - never reaches this accumulator directly: it is already folded
+// into that nested block's own single outcome before fold ever sees it.
+type blockAccumulator struct {
+	mu          sync.Mutex
+	errs        map[string]error
+	changed     map[string]bool
+	failed      map[string]bool
+	sawExecuted map[string]bool
+	stopped     map[string]bool
+	disposition map[string]exchange.Disposition
+	entries     map[string][]exchange.BlockChildEntry
+}
+
+func newBlockAccumulator() *blockAccumulator {
+	return &blockAccumulator{
+		errs:        map[string]error{},
+		changed:     map[string]bool{},
+		failed:      map[string]bool{},
+		sawExecuted: map[string]bool{},
+		stopped:     map[string]bool{},
+		disposition: map[string]exchange.Disposition{},
+		entries:     map[string][]exchange.BlockChildEntry{},
+	}
+}
+
+// fold records one immediate child's finished outcome for out.Host. A Go
+// error is remembered but never evaluated further - the same convention
+// an ordinary loop's own aggregation already follows, since it can never
+// be ignored or hidden by reporting (D13). An unhandled failure (Failed,
+// Disposition still Drop or escalated to Abort by the child's own
+// and.errors) stops this host's remaining siblings - the caller's own
+// live-host filtering enforces that by excluding it from later rounds;
+// fold only remembers which disposition propagated.
+func (a *blockAccumulator) fold(out TaskOutcome) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if out.Err != nil {
+		if _, ok := a.errs[out.Host]; !ok {
+			a.errs[out.Host] = out.Err
+		}
+		return
+	}
+	if out.Response != nil && out.Response.Type != exchange.Skipped {
+		a.sawExecuted[out.Host] = true
+	}
+	if c, _ := out.Result["changed"].(bool); c {
+		a.changed[out.Host] = true
+	}
+	if f, _ := out.Result["failed"].(bool); f {
+		a.failed[out.Host] = true
+	}
+	if out.Save != "" {
+		a.entries[out.Host] = append(a.entries[out.Host], exchange.BlockChildEntry{Save: out.Save, Result: out.Result})
+	}
+	if out.Failed() {
+		if _, ok := a.disposition[out.Host]; !ok {
+			a.disposition[out.Host] = out.Response.Disposition
+			a.stopped[out.Host] = true
+		}
+	}
+}
+
+// finalize assembles block's own rolled-up TaskOutcome for host from
+// whatever immediate children fold observed. An unhandled propagated
+// failure (stopped) resolves through block's own and.errors (D9) exactly
+// as an ordinary task's does through its own; a host that ran to
+// completion despite only individually-ignored child failures reports
+// Ignore without the block's own policy ever applying, since nothing
+// propagated to this boundary at all.
+func (a *blockAccumulator) finalize(block Task, host string, check bool) TaskOutcome {
+	a.mu.Lock()
+	err := a.errs[host]
+	changed, failed, sawExecuted := a.changed[host], a.failed[host], a.sawExecuted[host]
+	stopped, disposition := a.stopped[host], a.disposition[host]
+	entries := a.entries[host]
+	a.mu.Unlock()
+
+	out := blockOutcome(block, host)
+	if err != nil {
+		out.Err = err
+		return out
+	}
+	switch {
+	case stopped:
+		if disposition == exchange.Drop {
+			disposition = block.OnFailure
+		}
+	case failed:
+		disposition = exchange.Ignore
+	}
+	allSkipped := !sawExecuted
+	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check}
+	out.Result = exchange.BuildBlockAggregate(block.Save != "", entries, changed, failed, allSkipped)
+	return out
+}
+
 // Failed reports whether this outcome drops its host from the play - the
 // scheduling disposition, kept distinct from whether the result reads as
 // failed in a save, event or total (D13). A Go error is always fatal; a
@@ -273,15 +540,37 @@ func (o TaskOutcome) Failed() bool {
 	return o.Response != nil && o.Response.Type == exchange.Failed && o.Response.Disposition != exchange.Ignore
 }
 
-// run executes t against h. An ordinary, non-looping task (t.Items nil)
-// runs exactly one item-less attempt sequence and that is also the
-// returned outcome. A looping task (D15) resolves its items once here,
-// at entry, then runs each one through the same attempt sequence as one
-// scheduling unit (D34): no task barrier appears between items, only
-// between whole loops. onItem is called once per completed item, purely
-// to publish its event - never to decide whether the host survives,
-// which only the single aggregate outcome this method returns controls.
+// enter evaluates this block's own with.condition for h, via Enter -
+// never for an ordinary task, which has no entry concept distinct from
+// its own attempt. true, nil for an ordinary task (Enter nil), so a
+// caller never needs to branch on which kind of Task it is dispatching.
+func (t Task) enter(ctx context.Context, h *Host, item any) (bool, error) {
+	if t.Enter == nil {
+		return true, nil
+	}
+	return t.Enter(ctx, h, item)
+}
+
+// run executes t against h. An ordinary, non-looping, non-block task
+// (t.Items and t.Children both nil) runs exactly one item-less attempt
+// sequence and that is also the returned outcome. A looping task (D15)
+// resolves its items once here, at entry, then runs each one through the
+// same attempt sequence as one scheduling unit (D34): no task barrier
+// appears between items, only between whole loops. A non-looping block
+// dispatches here only in host order, or for one host already selected
+// by runBlockTaskOrder in task order; a looping block, like an ordinary
+// loop, always dispatches here directly, in either order, since its own
+// iterations are never barriered against other hosts. onItem is called
+// once per completed item or child, purely to publish its event - never
+// to decide whether the host survives, which only the single outcome
+// this method returns controls.
 func (t Task) run(ctx context.Context, h Host, check bool, sem capacity, onItem func(TaskOutcome)) TaskOutcome {
+	if t.Children != nil {
+		if t.Items == nil {
+			return t.runBlockOnce(ctx, h, check, sem, nil, onItem)
+		}
+		return t.runBlockLoop(ctx, h, check, sem, onItem)
+	}
 	if t.Items == nil {
 		return t.runAttempts(ctx, h, check, sem, nil)
 	}
@@ -362,11 +651,166 @@ func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, ite
 	return out
 }
 
-// aggregateVerdict rolls every executed item's verdict into the single
-// Response.Type a loop's aggregate outcome carries (D15): any failure,
-// even one every item ignored, reports Failed so the saved result and
-// outcome.Failed's Disposition check see it; outcome.Failed() itself
-// still tells an ignored-only loop from one that must drop its host.
+// runBlockOnce runs block's own children in order, for exactly one host,
+// one entry (D8-D9): Enter resolves with.condition once, then each
+// child dispatches through its own ordinary attempt/retry/loop cycle via
+// child.run, entirely unaffected by being nested - a grandchild several
+// blocks deep still retries, reports and saves exactly as it would at
+// the top level. An unhandled child failure stops remaining siblings
+// (D9); and.errors: ignore on the child itself never reaches here, since
+// outcome.Failed() is already false for it, so the loop simply continues.
+// Never acquires sem for the block itself (D35): only Enter's condition
+// check runs here, outside any fork, so every child competes for the
+// full pool its parent never held a slot of.
+func (t Task) runBlockOnce(ctx context.Context, h Host, check bool, sem capacity, item any, onResult func(TaskOutcome)) TaskOutcome {
+	out := blockOutcome(t, h.Name)
+	entered, err := t.enter(ctx, &h, item)
+	if err != nil {
+		out.Err = err
+		return out
+	}
+	if !entered {
+		out.Response = &exchange.TaskResponse{Type: exchange.Skipped, SkipReason: exchange.SkipCondition, CheckMode: check}
+		out.Result = exchange.EmptyBlockAggregate(t.Save != "")
+		return out
+	}
+
+	var entries []exchange.BlockChildEntry
+	changed, failed, sawExecuted, stopped := false, false, false, false
+	disposition := exchange.Drop
+	for _, child := range t.Children {
+		child.abort = t.abort
+		one := child.run(ctx, h, check, sem, onResult)
+		if onResult != nil {
+			onResult(one)
+		}
+		if one.Err != nil {
+			out.Err = one.Err
+			return out
+		}
+		if one.Response == nil {
+			out.Err = fmt.Errorf("block %q: child %q: no response", t.Name, child.Name)
+			return out
+		}
+		if one.Response.Type != exchange.Skipped {
+			sawExecuted = true
+		}
+		if c, _ := one.Result["changed"].(bool); c {
+			changed = true
+		}
+		if f, _ := one.Result["failed"].(bool); f {
+			failed = true
+		}
+		if child.Save != "" {
+			entries = append(entries, exchange.BlockChildEntry{Save: child.Save, Result: one.Result})
+		}
+		if one.Failed() {
+			disposition = one.Response.Disposition
+			stopped = true
+			break
+		}
+	}
+	if stopped {
+		if disposition == exchange.Drop {
+			disposition = t.OnFailure
+		}
+		if disposition == exchange.Abort && t.abort != nil {
+			t.abort()
+		}
+	} else if failed {
+		disposition = exchange.Ignore
+	}
+
+	allSkipped := !sawExecuted
+	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check}
+	out.Result = exchange.BuildBlockAggregate(t.Save != "", entries, changed, failed, allSkipped)
+	if t.Report != nil {
+		if err := t.Report(&out, h.Vars); err != nil {
+			out.Err = err
+		}
+	}
+	return out
+}
+
+// runBlockLoop runs a block once per with.items entry, each iteration a
+// fully independent subtree sharing nothing with the others (D9): the
+// whole loop, not any one iteration, is the scheduling unit (D34),
+// exactly like an ordinary task's own loop - cross-host barriers never
+// apply inside it, in either execution order. Each call starts from h's
+// own unmodified copy, so an outer loop's own item, if this block is
+// itself nested inside one, is never shadowed beyond this call.
+func (t Task) runBlockLoop(ctx context.Context, h Host, check bool, sem capacity, onItem func(TaskOutcome)) TaskOutcome {
+	out := blockOutcome(t, h.Name)
+	items, keyed, err := t.Items(ctx, &h)
+	if err != nil {
+		out.Err = err
+		return out
+	}
+	if len(items) == 0 {
+		out.Response = &exchange.TaskResponse{Type: exchange.Skipped, SkipReason: exchange.SkipEmptyItems, CheckMode: check}
+		out.Result = exchange.EmptyAggregate(keyed)
+		return out
+	}
+
+	save := t.Save != ""
+	var entries []exchange.AggregateEntry
+	changed, failed, allSkipped := false, false, true
+	disposition := exchange.Drop
+	stopped := false
+
+	for i, item := range items {
+		one := t.runBlockOnce(ctx, h, check, sem, item.Value, onItem)
+		one.Iteration = i + 1
+		one.Save = ""
+		// One iteration's own rolled-up block result is not itself the
+		// loop's final aggregate - clearing this lets it publish its own
+		// per-iteration event, the same as an ordinary loop's per-item
+		// outcome already does.
+		one.Aggregate = false
+		if onItem != nil {
+			onItem(one)
+		}
+		if one.Err != nil {
+			out.Err = one.Err
+			return out
+		}
+		if one.Response == nil {
+			out.Err = fmt.Errorf("task %q: item %d: block produced no response", t.Name, i+1)
+			return out
+		}
+		if one.Response.Type != exchange.Skipped {
+			allSkipped = false
+		}
+		if c, _ := one.Result["changed"].(bool); c {
+			changed = true
+		}
+		if f, _ := one.Result["failed"].(bool); f {
+			failed = true
+		}
+		if save {
+			entries = append(entries, exchange.AggregateEntry{Key: item.Key, Item: item.Value, Result: one.Result})
+		}
+		if one.Failed() {
+			disposition = one.Response.Disposition
+			stopped = true
+			break
+		}
+	}
+	if failed && !stopped {
+		disposition = exchange.Ignore
+	}
+
+	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check}
+	out.Result = exchange.BuildAggregate(keyed, entries, changed, failed, allSkipped)
+	return out
+}
+
+// aggregateVerdict rolls every executed item or child's verdict into the
+// single Response.Type a loop's or block's own aggregate outcome carries
+// (D15-D16): any failure, even one every item ignored, reports Failed so
+// the saved result and outcome.Failed's Disposition check see it;
+// outcome.Failed() itself still tells an ignored-only aggregate from one
+// that must drop its host.
 func aggregateVerdict(changed, failed, allSkipped bool) exchange.Response {
 	switch {
 	case failed:

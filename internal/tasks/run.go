@@ -134,6 +134,34 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 		})
 
 		retries, delay, onFailure := retryPolicy(t.And)
+
+		if t.Block != nil {
+			children, err := t.Block.Tasks.steps(rs, targets)
+			if err != nil {
+				return nil, err
+			}
+			enter := func(ctx context.Context, h *engine.Host, item any) (bool, error) {
+				banner()
+				return t.blockEnter(rs, h, item)
+			}
+			step := engine.Task{
+				Name:      t.Name,
+				Role:      role,
+				Report:    t.Report.apply,
+				Save:      t.Save,
+				OnFailure: onFailure,
+				Enter:     enter,
+				Children:  children,
+			}
+			if t.loop() {
+				step.Items = func(ctx context.Context, h *engine.Host) ([]engine.LoopItem, bool, error) {
+					return t.resolveItems(t.baseVars(rs, h.Name))
+				}
+			}
+			steps = append(steps, step)
+			continue
+		}
+
 		admit := func(ctx context.Context, h *engine.Host, item any) (func(), error) {
 			banner()
 			return t.admit(ctx, rs, h, targets[h.Name], item)
@@ -158,6 +186,27 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 		steps = append(steps, step)
 	}
 	return steps, nil
+}
+
+// blockEnter resolves whether t's own with.condition holds for h,
+// evaluated once per entry (D9) - never per child, and once per item
+// when t itself loops - leaving h.Vars set to whatever the block's
+// children read back out via their own, independent variable
+// resolution. It never resolves a target: a block never connects, so
+// whatever capacity its own admission required is already released
+// before any child runs (D35).
+func (t *Task) blockEnter(rs *state.RunState, h *engine.Host, item any) (bool, error) {
+	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, t.scope, rs.Status.Hosts[h.Name])
+	vars, ready, err := t.resolveVars(rs, h.Name, item, sudo)
+	if err != nil {
+		return false, err
+	}
+	if !ready {
+		h.Vars = nil
+		return false, nil
+	}
+	h.Vars = vars
+	return true, nil
 }
 
 // baseVars is a host's view before any loop item, sudo assignment or
