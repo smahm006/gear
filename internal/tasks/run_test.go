@@ -71,6 +71,24 @@ func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state
 	return rs
 }
 
+func unreachableRunState(t *testing.T, sink events.Sink) *state.RunState {
+	t.Helper()
+	rs := newTestRunState(t, sink, "unreachable")
+	host := rs.Status.Hosts["unreachable"]
+	host.Variables["gear_connection"] = "ssh"
+	host.Variables["gear_ssh_private_key"] = filepath.Join(t.TempDir(), "missing")
+	return rs
+}
+
+func shellModule(t *testing.T, cmd string) *modules.Shell {
+	t.Helper()
+	m, err := modules.NewShell(cmd)
+	if err != nil {
+		t.Fatalf("NewShell: %v", err)
+	}
+	return m
+}
+
 // matchedModule always reports IsMatched - a no-op task, used where the
 // test only cares about the banner or the host fan-out, not the verdict.
 type matchedModule struct{}
@@ -445,5 +463,26 @@ func TestWrappedConnectFailure(t *testing.T) {
 	got := sink.events()
 	if len(got) != 1 || got[0] != (events.HostConnectFailed{Err: cause}) {
 		t.Errorf("events = %#v, want one HostConnectFailed with dial error", got)
+	}
+}
+
+// TestShellRunsUnderBothStrategies runs the same shell task across two
+// hosts under task order and then host order, asserting both complete
+// with the command's real exit code either way.
+func TestShellRunsUnderBothStrategies(t *testing.T) {
+	for _, strategy := range []engine.Strategy{engine.TaskOrder, engine.HostOrder} {
+		t.Run(strategy.String(), func(t *testing.T) {
+			sink := &collectSink{}
+			rs := newTestRunState(t, sink, "alpha", "beta")
+			rs.Status.PlayExecutionOrder = strategy
+
+			task := &Task{Name: "run under " + strategy.String(), Module: shellModule(t, "exit 7")}
+			if err := task.Run(t.Context(), rs); err == nil {
+				t.Fatal("expected Task.Run to report both hosts failed (rc=7, the shell default)")
+			}
+			if len(rs.Status.FailedHosts) != 2 {
+				t.Fatalf("FailedHosts = %v, want both alpha and beta", rs.Status.FailedHosts)
+			}
+		})
 	}
 }

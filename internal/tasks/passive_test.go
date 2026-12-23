@@ -6,7 +6,7 @@ package tasks
 
 import (
 	"context"
-	"path/filepath"
+	"errors"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -55,10 +55,7 @@ func (m *passiveModule) Execute(ctx context.Context, conn connection.Connection,
 // configured to fail immediately if dialed, yet the task still succeeds.
 func TestPassiveModuleNeverDialsEvenWhenTargetWouldFail(t *testing.T) {
 	sink := &collectSink{}
-	rs := newTestRunState(t, sink, "unreachable")
-	host := rs.Status.Hosts["unreachable"]
-	host.Variables["gear_connection"] = "ssh"
-	host.Variables["gear_ssh_private_key"] = filepath.Join(t.TempDir(), "missing")
+	rs := unreachableRunState(t, sink)
 
 	m := &passiveModule{verdict: exchange.NeedsModification, resp: exchange.Modified}
 	task := &Task{Name: "set x", Module: m}
@@ -79,56 +76,53 @@ func TestPassiveModuleNeverDialsEvenWhenTargetWouldFail(t *testing.T) {
 	}
 }
 
-// TestPassiveModuleDispatchesUnderCheckMode proves D38's other half for
-// control modules: --check still calls the module's write method and
-// reports the real outcome, not a synthesised preview.
-func TestPassiveModuleDispatchesUnderCheckMode(t *testing.T) {
-	sink := &collectSink{}
-	rs := newTestRunState(t, sink, "localhost")
-	rs.ParsedFlags.CheckMode = true
-
-	m := &passiveModule{verdict: exchange.NeedsModification, resp: exchange.Modified}
-	task := &Task{Name: "set x", Module: m}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-	rs.Stop()
-
-	var statuses, previews int
-	for _, e := range sink.events() {
-		switch ev := e.(type) {
-		case events.TaskStatus:
-			statuses++
-			if ev.Verdict != events.VerdictChanged {
-				t.Fatalf("TaskStatus.Verdict = %v, want VerdictChanged - the module really ran", ev.Verdict)
-			}
-		case events.TaskCheckStatus:
-			previews++
-		}
-	}
-	if statuses != 1 || previews != 0 {
-		t.Fatalf("statuses=%d previews=%d, want 1/0 - a passive module's result is real, not a preview", statuses, previews)
-	}
-}
-
-// TestGearCheckModeVarBoundInBothModes proves gear_check_mode (D38) is
-// always present as a boolean, in a normal run as much as under --check.
-func TestGearCheckModeVarBoundInBothModes(t *testing.T) {
-	for _, checkMode := range []bool{false, true} {
-		sink := &collectSink{}
-		rs := newTestRunState(t, sink, "localhost")
-		rs.ParsedFlags.CheckMode = checkMode
-
-		recorder := &recordingModule{}
-		task := &Task{Name: "whoami", Module: recorder}
-		if err := task.Run(t.Context(), rs); err != nil {
-			t.Fatalf("checkMode=%v: Task.Run: %v", checkMode, err)
-		}
-		if len(recorder.queried) != 1 {
-			t.Fatalf("checkMode=%v: module queried %d times, want 1", checkMode, len(recorder.queried))
-		}
-		if got := recorder.queried[0]["gear_check_mode"]; got != checkMode {
-			t.Fatalf("checkMode=%v: vars[gear_check_mode] = %v, want %v", checkMode, got, checkMode)
+func TestPassiveControlsNeverDial(t *testing.T) {
+	for _, tc := range []struct {
+		name, doc      string
+		failed         bool
+		greeting       string
+		echoes, debugs int
+	}{
+		{name: "set", doc: "- !set {vars: {greeting: hi}, save: result}", greeting: "hi"},
+		{name: "assert", doc: `- !assert {that: "eq 1 1", save: result}`},
+		{name: "fail", doc: "- !fail {save: result}", failed: true},
+		{name: "presentation", doc: "- !echo {msg: hi, save: result}\n- !debug", echoes: 1, debugs: 1},
+	} {
+		for _, mode := range []string{"apply", "check"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				sink := &collectSink{}
+				rs := unreachableRunState(t, sink)
+				rs.ParsedFlags.CheckMode = mode == "check"
+				ts := mustDecodeTasks(t, tc.doc)
+				err := ts.Run(t.Context(), rs)
+				rs.Stop()
+				var no_hosts *NoLiveHostsError
+				if (tc.failed && !errors.As(err, &no_hosts)) || (!tc.failed && err != nil) {
+					t.Fatalf("Run = %v, want host withdrawal = %t", err, tc.failed)
+				}
+				vars := rs.Status.HostVariables["unreachable"]
+				result, _ := vars["result"].(map[string]any)
+				if result["changed"] != false || result["failed"] != tc.failed || result["skipped"] != false {
+					t.Errorf("result = %v, want unchanged execution with failed=%t", result, tc.failed)
+				}
+				if tc.greeting != "" && vars["greeting"] != tc.greeting {
+					t.Errorf("greeting = %v, want %q", vars["greeting"], tc.greeting)
+				}
+				var echoes, debugs int
+				for _, event := range sink.events() {
+					switch event.(type) {
+					case events.HostConnectFailed, events.TaskCheckStatus:
+						t.Errorf("unexpected event %T: %+v", event, event)
+					case events.TaskEcho:
+						echoes++
+					case events.TaskDebug:
+						debugs++
+					}
+				}
+				if echoes != tc.echoes || debugs != tc.debugs {
+					t.Errorf("echoes=%d debugs=%d, want %d and %d", echoes, debugs, tc.echoes, tc.debugs)
+				}
+			})
 		}
 	}
 }

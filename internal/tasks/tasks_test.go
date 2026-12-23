@@ -16,6 +16,15 @@ func decodeTasks(t *testing.T, doc string) (Tasks, error) {
 	return ts, err
 }
 
+func mustDecodeTasks(t *testing.T, doc string) Tasks {
+	t.Helper()
+	ts, err := decodeTasks(t, doc)
+	if err != nil {
+		t.Fatalf("decodeTasks(%q): %v", doc, err)
+	}
+	return ts
+}
+
 func TestTaskNormalMappingSyntaxStillLoads(t *testing.T) {
 	ts, err := decodeTasks(t, "- !shell\n  name: greet\n  cmd: echo hi\n  save: result\n")
 	if err != nil {
@@ -132,6 +141,47 @@ func TestTaskRejectsInvalidModifiers(t *testing.T) {
 	for _, field := range []string{"save: gear_check_mode", "report: {changed: 5}", "and: {delay: 0}", "and: {errors: ''}", "with: {sudo: ''}"} {
 		if _, err := decodeTasks(t, "- !shell\n  cmd: echo hi\n  "+field+"\n"); err == nil {
 			t.Errorf("decodeTasks accepted %q", field)
+		}
+	}
+}
+
+func TestFactsBareTagDecodesAsEveryField(t *testing.T) {
+	ts, err := decodeTasks(t, "- !facts\n")
+	if err != nil {
+		t.Fatalf("decodeTasks: %v", err)
+	}
+	facts, ok := ts[0].Module.(*modules.Facts)
+	if !ok {
+		t.Fatalf("Module = %#v, want *modules.Facts", ts[0].Module)
+	}
+	if len(facts.Gather) == 0 {
+		t.Fatal("Gather is empty, want every supported field")
+	}
+}
+
+func TestInvalidControlInputs(t *testing.T) {
+	for _, doc := range []string{
+		"- !set {vars: {x: 1, x: 2}}",
+		"- !set {vars: {x: {key: 1, key: 2}}}",
+		"- !debug {vars: ''}",
+		"- !debug {vars: null}",
+		"- !debug {vars: [x, {}]}",
+		"- !debug {vars: 'x | upper'}",
+		"- !debug {vars: x, msg: ''}",
+		"- !facts {gather: ''}",
+		"- !facts {gather: []}",
+		"- !facts {gather: null}",
+	} {
+		if _, err := decodeTasks(t, doc); err == nil {
+			t.Errorf("decodeTasks(%q) succeeded, want invalid input error", doc)
+		}
+	}
+}
+
+func TestReservedItemBinding(t *testing.T) {
+	for _, doc := range []string{"- !set {vars: {item: 1}}", "- !echo {msg: hi, save: item}"} {
+		if _, err := decodeTasks(t, doc); err == nil {
+			t.Errorf("decodeTasks(%q) succeeded, want reserved name error", doc)
 		}
 	}
 }

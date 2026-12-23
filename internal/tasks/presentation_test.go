@@ -1,12 +1,6 @@
-// Tests for !echo and !debug driven through Tasks.Run the same way a real
-// playbook would reach them (TICKET-022, D22): each module's own distinct
-// event, host/play/role/task context preserved under interleaving, no
-// connection ever dialed and both still dispatching in full under --check.
-
 package tasks
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/smahm006/gear/internal/engine"
@@ -18,10 +12,7 @@ func TestEchoPublishesDistinctEventInsteadOfTaskStatus(t *testing.T) {
 	rs := newTestRunState(t, sink, "localhost")
 	rs.Status.HostVariables["localhost"]["env"] = "prod"
 
-	ts, err := decodeTasks(t, "- !echo\n  name: greet\n  msg: 'env is {{ .env }}'\n")
-	if err != nil {
-		t.Fatalf("decodeTasks: %v", err)
-	}
+	ts := mustDecodeTasks(t, "- !echo\n  name: greet\n  msg: 'env is {{ .env }}'\n")
 	ts = ts.Scoped("web", nil, nil)
 	if err := ts.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -54,10 +45,7 @@ func TestDebugPublishesDistinctEventWithSelectedVars(t *testing.T) {
 	rs := newTestRunState(t, sink, "localhost")
 	rs.Status.HostVariables["localhost"]["gear_facts"] = map[string]interface{}{"hostname": "web-01"}
 
-	ts, err := decodeTasks(t, "- !debug\n  name: inspect\n  vars: gear_facts.hostname\n")
-	if err != nil {
-		t.Fatalf("decodeTasks: %v", err)
-	}
+	ts := mustDecodeTasks(t, "- !debug\n  name: inspect\n  vars: gear_facts.hostname\n")
 	if err := ts.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -81,10 +69,7 @@ func TestDebugRejectsUndefinedPathAsTaskFailure(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
 
-	ts, err := decodeTasks(t, "- !debug\n  vars: missing.path\n")
-	if err != nil {
-		t.Fatalf("decodeTasks: %v", err)
-	}
+	ts := mustDecodeTasks(t, "- !debug\n  vars: missing.path\n")
 	if err := ts.Run(t.Context(), rs); err == nil {
 		t.Fatal("Run: want an error for an undefined debug selector")
 	}
@@ -97,98 +82,17 @@ func TestDebugRejectsUndefinedPathAsTaskFailure(t *testing.T) {
 	}
 }
 
-// TestEchoAndDebugNeverDial proves D2/D22: a host whose connection would
-// fail to dial still runs echo and debug cleanly, because passive
-// dispatch never reaches the connection at all.
-func TestEchoAndDebugNeverDial(t *testing.T) {
-	sink := &collectSink{}
-	rs := newTestRunState(t, sink, "unreachable")
-	host := rs.Status.Hosts["unreachable"]
-	host.Variables["gear_connection"] = "ssh"
-	host.Variables["gear_ssh_private_key"] = filepath.Join(t.TempDir(), "missing")
-
-	ts, err := decodeTasks(t, "- !echo\n  msg: hi\n- !debug\n")
-	if err != nil {
-		t.Fatalf("decodeTasks: %v", err)
-	}
-	if err := ts.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Run: %v, want success - neither module ever dials", err)
-	}
-	rs.Stop()
-
-	for _, e := range sink.events() {
-		if _, ok := e.(events.HostConnectFailed); ok {
-			t.Errorf("echo/debug must never attempt a connection: %+v", e)
-		}
-	}
-}
-
-// TestEchoAndDebugDispatchInFullUnderCheckMode proves D2/D22/D38: a
-// passive module's response never carries CheckMode, so --check never
-// suppresses its own distinct event.
-func TestEchoAndDebugDispatchInFullUnderCheckMode(t *testing.T) {
-	sink := &collectSink{}
-	rs := newTestRunState(t, sink, "localhost")
-	rs.ParsedFlags.CheckMode = true
-
-	ts, err := decodeTasks(t, "- !echo\n  msg: hi\n- !debug\n")
-	if err != nil {
-		t.Fatalf("decodeTasks: %v", err)
-	}
-	if err := ts.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Run under --check: %v", err)
-	}
-	rs.Stop()
-
-	var sawEcho, sawDebug bool
-	for _, e := range sink.events() {
-		switch e.(type) {
-		case events.TaskEcho:
-			sawEcho = true
-		case events.TaskDebug:
-			sawDebug = true
-		case events.TaskCheckStatus:
-			t.Errorf("a passive module's response must never be previewed as a check status: %+v", e)
-		}
-	}
-	if !sawEcho || !sawDebug {
-		t.Errorf("sawEcho=%v sawDebug=%v, want both true under --check", sawEcho, sawDebug)
-	}
-}
-
-func TestInvalidControlInputs(t *testing.T) {
-	for _, doc := range []string{
-		"- !set {vars: {x: 1, x: 2}}",
-		"- !set {vars: {x: {key: 1, key: 2}}}",
-		"- !debug {vars: ''}",
-		"- !debug {vars: null}",
-		"- !debug {vars: [x, {}]}",
-		"- !debug {vars: 'x | upper'}",
-		"- !debug {vars: x, msg: ''}",
-		"- !facts {gather: ''}",
-		"- !facts {gather: []}",
-		"- !facts {gather: null}",
-	} {
-		if _, err := decodeTasks(t, doc); err == nil {
-			t.Errorf("decodeTasks(%q) succeeded, want invalid input error", doc)
-		}
-	}
-}
-
 func TestPresentationFinalOutcomes(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "one", "two")
 	rs.Status.PlayExecutionOrder = engine.HostOrder
-	ts, err := decodeTasks(t, `
+	ts := mustDecodeTasks(t, `
 - !debug {name: inspect, vars: item, with: {items: [1, 2]}}
 - !echo {msg: ok, report: {changed: true}}
 - !echo {msg: hidden, with: {condition: "false"}}
 - !debug {msg: private, report: {failed: true}, and: {errors: ignore}}
 - !echo {msg: bad, report: {failed: true}, and: {errors: ignore}}
 `)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := ts.Run(t.Context(), rs); err != nil {
 		t.Fatal(err)
 	}

@@ -189,3 +189,49 @@ func TestSkippedShellOutputInCommand(t *testing.T) {
 		}
 	}
 }
+
+// TestShellSaveIsPerHostAndDoesNotLeak runs one shell task, templated
+// against a variable that differs per host, across two hosts at once and
+// checks save lands only in the host that produced it.
+func TestShellSaveIsPerHostAndDoesNotLeak(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "alpha", "beta")
+	rs.Status.HostVariables["alpha"]["label"] = "alpha-value"
+	rs.Status.HostVariables["beta"]["label"] = "beta-value"
+
+	task := &Task{Name: "save per host", Module: shellModule(t, "echo {{ .label }}"), Save: "captured"}
+	if err := task.Run(t.Context(), rs); err != nil {
+		t.Fatalf("Task.Run: %v", err)
+	}
+
+	alphaSaved, ok := rs.Status.HostVariables["alpha"]["captured"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("alpha captured = %#v, want a saved map", rs.Status.HostVariables["alpha"]["captured"])
+	}
+	if !strings.Contains(alphaSaved["out"].(string), "alpha-value") {
+		t.Errorf("alpha captured.out = %q, want it to contain alpha's own output", alphaSaved["out"])
+	}
+
+	betaSaved, ok := rs.Status.HostVariables["beta"]["captured"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("beta captured = %#v, want a saved map", rs.Status.HostVariables["beta"]["captured"])
+	}
+	if !strings.Contains(betaSaved["out"].(string), "beta-value") {
+		t.Errorf("beta captured.out = %q, want it to contain beta's own output", betaSaved["out"])
+	}
+
+	if strings.Contains(alphaSaved["out"].(string), "beta-value") {
+		t.Error("alpha's saved output contains beta's value - save leaked across hosts")
+	}
+	if strings.Contains(betaSaved["out"].(string), "alpha-value") {
+		t.Error("beta's saved output contains alpha's value - save leaked across hosts")
+	}
+
+	// Neither host's own label leaked into the other's variable map.
+	if rs.Status.HostVariables["alpha"]["label"] != "alpha-value" {
+		t.Errorf("alpha label = %v, want unchanged", rs.Status.HostVariables["alpha"]["label"])
+	}
+	if rs.Status.HostVariables["beta"]["label"] != "beta-value" {
+		t.Errorf("beta label = %v, want unchanged", rs.Status.HostVariables["beta"]["label"])
+	}
+}
