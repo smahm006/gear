@@ -1,0 +1,15 @@
+- name: interrupt retry delays
+  groups: [targets]
+  pre:
+    - !shell
+      name: done
+      cmd: echo done
+    - !shell
+      name: waiting
+      cmd: touch {{ .dir }}/started; echo attempt >> {{ .dir }}/attempts; exit 1
+      and:
+        retry: 1
+        delay: 60
+    - !shell
+      name: unreached
+      cmd: touch {{ .dir }}/unreached

@@ -1,0 +1,29 @@
+- name: record
+  groups: [targets]
+  pre:
+    - !facts
+      name: gather
+      gather: [hostname]
+    - !set
+      name: derive
+      vars:
+        token: "{{ .me }} on {{ .gear_facts.hostname }}"
+    - !shell
+      name: read
+      cmd: echo {{ .me }}
+      save: read
+
+- name: run elsewhere
+  groups: [control]
+  pre:
+    - !set
+      name: unrelated
+      vars:
+        token: controller token
+
+- name: recall
+  groups: [targets]
+  pre:
+    - !debug
+      name: recalled
+      vars: [token, read, gear_facts]

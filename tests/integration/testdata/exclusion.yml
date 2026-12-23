@@ -1,0 +1,21 @@
+# Each critical section marks itself present, watches one second for a
+# peer and records an overlap if it sees one.
+- name: contend for one target
+  groups: [targets, control]
+  pre:
+    - !shell
+      name: ordinary
+      cmd: &critical >-
+        d={{ .shared }}; touch $d/in.{{ .me }}; echo enter {{ .me }} >> $d/log;
+        for i in $(seq 10); do
+        if [ $(ls $d/in.* | wc -l) -gt 1 ]; then echo overlap >> $d/log; break; fi;
+        sleep 0.1; done;
+        rm $d/in.{{ .me }}; echo exit {{ .me }} >> $d/log
+      with:
+        condition: eq .me "controller"
+    - !shell
+      name: delegated
+      cmd: *critical
+      with:
+        condition: ne .me "controller"
+        delegate_to: '{{ if eq .lock "own" }}slot_{{ .me }}{{ else }}controller{{ end }}'

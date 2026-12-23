@@ -1,0 +1,85 @@
+# web01 waits for web02 to get one step further. Task order forbids that,
+# so the wait expires; host order allows it.
+- name: barriers
+  groups: [targets]
+  pre:
+    - !block
+      name: outer
+      tasks:
+        - !block
+          name: inner
+          tasks:
+            - !shell
+              name: wait nested
+              cmd: >-
+                {{ if eq .me "web01" }}
+                for i in $(seq 50); do
+                if [ -e {{ .shared }}/nested ]; then echo seen; exit 0; fi;
+                sleep 0.1; done; echo unseen
+                {{ else }}true{{ end }}
+              with:
+                delegate_to: '{{ if eq .me "web01" }}board{{ else }}{{ .me }}{{ end }}'
+              save: nested
+            - !shell
+              name: signal nested
+              cmd: touch {{ .shared }}/nested
+              with:
+                condition: eq .me "web02"
+                delegate_to: controller
+    - !shell
+      name: trigger
+      cmd: "true"
+      and:
+        notify: hold
+    - !shell
+      name: signal handler
+      cmd: touch {{ .shared }}/handler
+      with:
+        condition: eq .me "web02"
+        delegate_to: controller
+    - !shell
+      name: wait loop
+      cmd: >-
+        {{ if eq .item "a" }}
+        for i in $(seq 50); do
+        if [ -e {{ .shared }}/loop ]; then echo seen; exit 0; fi;
+        sleep 0.1; done; echo unseen
+        {{ else }}true{{ end }}
+      with:
+        items: units
+        key: item
+        delegate_to: '{{ if eq .me "web01" }}board{{ else }}{{ .me }}{{ end }}'
+      save: loop
+    - !shell
+      name: signal loop
+      cmd: touch {{ .shared }}/loop
+      with:
+        condition: eq .me "web02"
+        delegate_to: controller
+    - !block
+      name: per unit
+      with:
+        items: units
+        key: item
+      tasks:
+        - !shell
+          name: unit
+          cmd: echo {{ .item }} >> {{ .dir }}/units
+          save: unit
+      save: per_unit
+    - !debug
+      name: results
+      vars: [nested, handler, loop, per_unit]
+  handlers:
+    - !shell
+      name: wait handler
+      cmd: >-
+        {{ if eq .me "web01" }}
+        for i in $(seq 50); do
+        if [ -e {{ .shared }}/handler ]; then echo seen; exit 0; fi;
+        sleep 0.1; done; echo unseen
+        {{ else }}true{{ end }}
+      with:
+        delegate_to: '{{ if eq .me "web01" }}board{{ else }}{{ .me }}{{ end }}'
+        subscribe: hold
+      save: handler

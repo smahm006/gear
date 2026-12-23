@@ -1,0 +1,11 @@
+- !shell
+  name: imported
+  cmd: echo imported >> {{ .dir }}/log
+  with:
+    subscribe: web changed
+- !shell
+  name: delegated handler
+  cmd: echo {{ .me }} {{ .gear_delegate_host }} >> {{ .shared }}/handled
+  with:
+    subscribe: web changed
+    delegate_to: controller

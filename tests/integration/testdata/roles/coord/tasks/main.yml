@@ -1,0 +1,15 @@
+- !shell
+  name: change
+  cmd: echo task {{ .site }} >> {{ .dir }}/log
+  and:
+    notify: web changed
+- !shell
+  name: follow
+  cmd: echo after {{ .site }} >> {{ .dir }}/log
+- !shell
+  name: unchanged
+  cmd: "true"
+  report:
+    changed: false
+  and:
+    notify: web changed

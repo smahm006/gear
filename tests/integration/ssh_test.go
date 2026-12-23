@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -96,6 +97,12 @@ func runPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) 
 // still succeed; only the run's own error is returned.
 func tryPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) (transcript, error) {
 	t.Helper()
+	return tryPlayContext(t.Context(), t, cfg, hosts, book, args...)
+}
+
+// tryPlayContext is tryPlay under a context the caller can cancel.
+func tryPlayContext(ctx context.Context, t *testing.T, cfg *cli.Config, hosts, book string, args ...string) (transcript, error) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "inventory.yml")
 	if err := os.WriteFile(path, []byte(hosts), 0600); err != nil {
 		t.Fatal(err)
@@ -114,7 +121,7 @@ func tryPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) 
 	}
 	var got transcript
 	rs := state.NewRunState(flags, cfg, inv, &got)
-	err = p.Run(t.Context(), rs)
+	err = p.Run(ctx, rs)
 	rs.Stop()
 	return got, err
 }

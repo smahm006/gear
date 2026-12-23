@@ -36,6 +36,16 @@ Each module scenario runs in both execution orders on `web01` and
 codes, bounded streams, retries, report overrides, escalation and
 preview. Control module tests combine real facts and command output
 with `set`, `assert`, `echo`, `debug` and `fail`.
+
+Coordination tests run both sources against `controller` in both orders.
+They cover shared-target exclusion, delegated result ownership, handler
+timing and role isolation, task and host order boundaries, values kept
+across plays, retries under one fork and cancellation. Tasks record order
+on the targets. Where one host must overtake another, the first waits for
+a signal up to a fixed deadline, so task order runs take a few seconds per
+barrier by design. Further inventory names for `controller` hold separate
+target locks, which provides the control case for the exclusion test.
+
 The SSH tests verify marker creation, an unchanged repeat, drift and repair,
 distinct identities, host key and credential rejection, connection reuse
 and reconnect, and rollback after partial startup. The image test checks

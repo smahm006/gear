@@ -1,0 +1,20 @@
+- name: deliver immediately
+  groups: [targets]
+  handlers_files: [handlers/shared.yml]
+  roles:
+    - role: coord
+      vars: {site: a}
+    - role: coord
+      vars: {site: b}
+  post:
+    - !shell
+      name: outside roles
+      cmd: echo post >> {{ .dir }}/log
+      and:
+        notify: web changed
+  handlers:
+    - !shell
+      name: inline
+      cmd: echo inline >> {{ .dir }}/log
+      with:
+        subscribe: web changed

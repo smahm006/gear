@@ -1,0 +1,5 @@
+- !shell
+  name: private
+  cmd: echo private {{ .site }} >> {{ .dir }}/log
+  with:
+    subscribe: web changed

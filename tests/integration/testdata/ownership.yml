@@ -1,0 +1,42 @@
+- name: fail on behalf of one source
+  groups: [targets]
+  pre:
+    - !shell
+      name: remote
+      cmd: hostname; echo {{ .me }} >> {{ .shared }}/visits; test {{ .me }} != web01
+      with:
+        delegate_to: controller
+      save: where
+    - !shell
+      name: after
+      cmd: touch {{ .dir }}/after
+
+- name: keep the saved result
+  groups: [targets]
+  pre:
+    - !debug
+      name: kept
+      vars: [where]
+
+- name: abort everyone
+  groups: [targets]
+  pre:
+    - !shell
+      name: stop
+      cmd: test {{ .me }} != web01
+      with:
+        delegate_to: controller
+      and:
+        errors: abort
+    - !shell
+      name: beyond
+      cmd: touch {{ .dir }}/beyond
+      with:
+        condition: eq .me "web01"
+
+- name: never reached
+  groups: [targets]
+  pre:
+    - !shell
+      name: later
+      cmd: touch {{ .dir }}/later

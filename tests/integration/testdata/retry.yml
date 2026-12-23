@@ -1,0 +1,19 @@
+# web01 cannot succeed until web02 runs on the same target, so a retry
+# delay that kept the fork or the target lock would exhaust every attempt.
+- name: wait while others progress
+  groups: [targets]
+  pre:
+    - !shell
+      name: ready
+      cmd: >-
+        {{ if eq .me "web01" }}test -e {{ .shared }}/ready
+        {{ else }}touch {{ .shared }}/ready{{ end }}
+      with:
+        delegate_to: controller
+      and:
+        retry: 5
+        delay: 1
+      save: ready
+    - !debug
+      name: results
+      vars: [ready]

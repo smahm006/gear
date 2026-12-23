@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"time"
 
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/inventory"
@@ -97,8 +98,15 @@ func (s *SSH) Execute(ctx context.Context, command, sudo string) *exchange.TaskR
 
 	select {
 	case <-ctx.Done():
+		// OpenSSH holds its side of the channel open until the command
+		// exits, so kill it and bound the wait. A command this user cannot
+		// signal, such as one under sudo, keeps running on the host.
+		_ = session.Signal(ssh.SIGKILL)
 		session.Close()
-		<-done
+		select {
+		case <-done:
+		case <-time.After(killGracePeriod):
+		}
 		return failedResponse(command, stdout.String(), stderr.String(), ctx.Err())
 	case runErr := <-done:
 		return commandResponse(command, stdout.String(), stderr.String(), runErr)
