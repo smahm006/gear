@@ -1,0 +1,14 @@
+/* A muted teal accent over the standard theme. */
+:root {
+  --vp-c-brand-1: #0f6b6e;
+  --vp-c-brand-2: #148287;
+  --vp-c-brand-3: #11767a;
+  --vp-c-brand-soft: rgba(20, 130, 135, 0.14);
+}
+
+.dark {
+  --vp-c-brand-1: #6fc7c9;
+  --vp-c-brand-2: #3fa9ac;
+  --vp-c-brand-3: #16777b;
+  --vp-c-brand-soft: rgba(63, 169, 172, 0.16);
+}

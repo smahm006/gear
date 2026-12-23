@@ -1,2 +1,13 @@
+# Vagrant state from the system tests.
 /tests/system/.vagrant/
+
+# Binaries built by make build.
 /bin/
+
+# Only the documentation site under docs/ is tracked.
+/docs/*
+!/docs/site/
+/docs/site/node_modules/
+/docs/site/.vitepress/cache/
+/docs/site/.vitepress/dist/
+/docs/site/.vitepress/.temp/
