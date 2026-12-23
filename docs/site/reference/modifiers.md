@@ -57,6 +57,9 @@ distinct `save` names.
 | `changed` | Boolean or [expression](./functions#conditions) | Whether the task changed something |
 | `failed` | Boolean or expression | Whether the task failed |
 
+`report` only judges a result. It cannot make Gear write anything, and it cannot
+hide a connection or template error.
+
 Expressions can read the result's fields by name, such as `eq .rc 2`, along
 with the host's variables. A skipped task keeps its own outcome, except that a
 previewed change can still be reported. See

@@ -103,7 +103,9 @@ action do not help against a value that contains a quote. Only insert values
 you control. Treat `--extra-vars`, saved command output and facts from a host
 you do not trust as unsafe.
 
-Values also reach output and logs:
+**Gear does not redact credentials.** Values also reach output, saved results
+and logs, some of them at the lowest verbosity. Use synthetic data while trying
+things out, and protect log files.
 
 - `-v` shows shell commands. A `--log` file records commands and their output at
   any verbosity.

@@ -90,7 +90,8 @@ next task.
 ## Forks
 
 `--forks` limits how many task attempts run at once across all hosts. The
-default is 20. A host waiting between retries does not use a fork. With
+default is 20. A host waiting between retries, or for a
+[shared target](#shared-targets), does not use a fork. With
 `--forks 1`, hosts start each task in order of their names, though a host that
 is waiting to retry lets the next one start.
 
@@ -195,8 +196,16 @@ A handler does not inherit the delegation of the task that notified it.
 
 ### Local delegation
 
-Delegating to `localhost` runs the task on the machine where Gear runs, with
-these limits.
+Delegating to `localhost`, or to any host with a local connection, runs the task
+on the machine where Gear runs.
+
+::: warning
+Local delegation is unrestricted and needs no opt-in. A templated
+`delegate_to` or command built from values a remote host supplied can therefore
+run on your machine. Treat those values as untrusted.
+:::
+
+It has these limits.
 
 - Commands run as the user running Gear unless sudo applies.
 - Relative paths start from Gear's current directory, not the playbook's.
@@ -224,7 +233,8 @@ The first of these that is set decides the user.
 4. `gear_sudo` in the inventory, for the host the task runs on
 5. `--sudo`
 
-A username runs the task as that user. `false` turns sudo off. Under
+A username runs the task as that user. `false` turns sudo off, and `true` is
+rejected. Under
 delegation, step 4 reads the delegated host.
 
 Next: [Handlers](./handlers).

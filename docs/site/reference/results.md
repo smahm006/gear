@@ -32,7 +32,8 @@ page for exact values.
 
 ## Skipped results
 
-A skipped result has no `rc`, `out` or `err`. Reading one is an error:
+A skipped task replaces whatever an earlier task saved under the same name. A
+task left out by `--tags` saves nothing. A skipped result has no `rc`, `out` or `err`. Reading one is an error:
 
 ```text
 probe.out is unavailable because the producing task was skipped
@@ -81,13 +82,15 @@ results:
 `changed` or `failed` is true if any entry is. `skipped` is true only when all
 entries were skipped, and then the loop itself has no `skip_reason`. An empty
 loop has one, with an empty `results`. A loop stopped by a failure keeps the
-entries that ran.
+entries that ran. When a block loops, each entry holds that iteration's
+`results`, keyed by child `save` name.
 
 ## Blocks
 
 A saved block has `changed`, `failed`, `skipped` and `results`. `results` maps
 the `save` name of each direct child that ran to its result. Children without
-`save` count toward the block's status but have no entry. A block skipped by
+`save` count toward the block's status but have no entry. Each child's `save`
+also stays available on the host under its own name. A block skipped by
 its condition has an empty `results` and `skip_reason: condition`.
 
 Read a child as `.block_name.results.child_name.field`. An entry is absent when

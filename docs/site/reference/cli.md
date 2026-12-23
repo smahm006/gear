@@ -18,9 +18,9 @@ with no arguments, or `gear help`, prints the same text. `gear --version` and
 | `-t`, `--tags` | [Expression](#selectors) | All tasks | Limit tasks |
 | `--check` | Switch | Off | [Preview](../guide/preview) without changing anything |
 | `--syntax-check` | Switch | Off | Validate offline, then exit |
-| `--extra-vars` | `name=value`, repeatable | None | Set a [variable](./variables) |
+| `--extra-vars` | `name=value`, repeatable | None | Set a [variable](./variables). The last value of a name wins |
 | `--roles` | Directory, repeatable | See [role search](./schema#role-search-path) | Where to find roles |
-| `--forks` | Integer | `20` | Hosts worked on at once. Values below 1 act as 1 |
+| `--forks` | Integer | `20` | Task attempts run at once. Values below 1 act as 1 |
 | `--execution-order` | `task` or `host` | `task` | [Order of work](../guide/execution) |
 | `--sudo` | User name | No sudo | Run tasks as this user |
 | `-u`, `--user` | User name | Current user | SSH user |
@@ -117,7 +117,9 @@ gear -i inventory.yml -p playbook.yml --limit "web AND NOT web1"
 
 `--syntax-check` loads the inventory, the playbook, imported files and roles,
 and checks both selectors and `--extra-vars`. It cannot check anything that
-depends on a variable's value. On success it prints
+depends on a variable's value, such as a templated name, or whether a host can
+be reached. It needs no credentials and writes no log file. Tasks that `--tags`
+would leave out are checked too. On success it prints
 `syntax check passed: PATH`.
 
 ## Verbosity
@@ -151,9 +153,14 @@ commands that might notify a handler.
 | `task_check_status` | `verdict`, `changes`, `predicted_change`, `potential`, `message` |
 | `task_failed` | `message`, `command`, `stdout`, `stderr`, `rc`, `ignored` |
 | `task_echo`, `task_debug` | `verdict`, `message`, `iteration`, and `vars` for debug |
-| `notification_preview` | The handler name in `message` |
+| `notification_preview` | The handler name in `message`, and `potential` |
 | `host_connect_failed` | `error` |
 | `warning`, `summary` | `message`, or `counts` per host |
+
+In `task_check_status`, `verdict` is what Gear found on the host and
+`predicted_change`, when present, is whether the task is expected to report a
+change. A `notification_preview` with `potential: true` depends on a command
+that did not run.
 
 Empty fields are omitted. Commands and their output are recorded at every
 verbosity, while `!debug` needs `-v`. Treat the file as

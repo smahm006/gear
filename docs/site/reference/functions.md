@@ -83,7 +83,7 @@ Two integers give an integer. A decimal argument makes the result a decimal.
 | `floor v` | Integer rounded down | `floor 1.8` gives `1` |
 | `round v` | Nearest integer, halves away from zero | `round 2.5` gives `3` |
 
-Division by zero is an error.
+Division by zero is an error, and so is a result that is not finite.
 
 ## Text
 
