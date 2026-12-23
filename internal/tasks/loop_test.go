@@ -220,3 +220,22 @@ func TestLoopOverSavedChanges(t *testing.T) {
 		t.Errorf("results = %v, want exactly the changed field \"mode\"", results)
 	}
 }
+
+func TestEmptyLoopStillAnnouncesItsTask(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "localhost")
+	ts := mustDecodeTasks(t, "- !echo {name: nothing, msg: hi, with: {items: []}}\n")
+	if err := ts.Run(t.Context(), rs); err != nil {
+		t.Fatal(err)
+	}
+	rs.Stop()
+	var announced []string
+	for _, e := range sink.events() {
+		if banner, ok := e.(events.TaskBanner); ok {
+			announced = append(announced, banner.Task)
+		}
+	}
+	if len(announced) != 1 || announced[0] != "nothing" {
+		t.Errorf("announced tasks = %q, want [nothing]", announced)
+	}
+}
