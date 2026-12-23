@@ -22,6 +22,52 @@ Gear's own build and test targets do not depend on Node. Keep it that way.
 The root `.gitignore` tracks `docs/site/` and nothing else under `docs/`. Stage
 explicit paths and check them with `git status --untracked-files=all`.
 
+## Publication
+
+`.github/workflows/docs.yml` builds the site on pull requests and on pushes to
+`main` that touch `docs/site/`, `examples/` or the workflow. Only a push to
+`main` deploys, and only `.vitepress/dist/` is uploaded. Actions are pinned to
+commit SHAs with the release in a trailing comment. Update both together.
+
+The site is published at <https://smahm006.github.io/gear/>.
+
+### Repository setting
+
+A repository administrator does this once. It changes GitHub, not the tree, and
+no local build can confirm it.
+
+1. Open **Settings**, then **Pages**.
+2. Under **Build and deployment**, set **Source** to **GitHub Actions**.
+3. Open **Settings**, then **Environments**, then **github-pages** if it exists,
+   and check that only `main` may deploy to it.
+
+### First deployment
+
+Set the source before merging to `main`. The merge then builds and deploys. If
+the source was set afterwards, the `deploy` job of that first run has failed.
+Open the run under **Actions**, then **Docs**, and choose **Re-run failed jobs**.
+The Pages artifact is kept for one day. After that, choose **Re-run all jobs**.
+
+### Verification
+
+A green build is not proof of publication. After a deployment:
+
+1. Check that the `deploy` job succeeded for the expected commit.
+2. Open the site and each of the four sections.
+3. Reload a nested page such as `/gear/guide/inventory.html`.
+4. Check that styles load and that search returns results.
+5. Follow the landing page button and the documentation links in the
+   repository README.
+
+### Recovery
+
+Revert the bad commit on `main`, through a pull request if the branch requires
+one. The revert touches the same paths, so it builds and deploys the previous
+content. Do not re-run an old workflow run to roll back. It leaves `main` and
+the published site disagreeing, and the next deployment brings the fault back.
+
+A failed build never deploys, so the last good site stays up.
+
 ## Content contract
 
 The site has four sections.
