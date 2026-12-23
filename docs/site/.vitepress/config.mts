@@ -81,7 +81,19 @@ export default defineConfig({
                   { text: 'Assert', link: '/modules/assert' },
                 ],
               }
-            : section,
+            : section.link === '/reference/'
+              ? {
+                  ...section,
+                  items: [
+                    { text: 'Command line', link: '/reference/cli' },
+                    { text: 'File schema', link: '/reference/schema' },
+                    { text: 'Modifiers', link: '/reference/modifiers' },
+                    { text: 'Variables', link: '/reference/variables' },
+                    { text: 'Functions', link: '/reference/functions' },
+                    { text: 'Results', link: '/reference/results' },
+                  ],
+                }
+              : section,
     ),
     socialLinks: [{ icon: 'github', link: 'https://github.com/smahm006/gear' }],
     search: { provider: 'local' },

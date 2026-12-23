@@ -53,9 +53,10 @@ own name and skip the note.
 | `hostname` | Short host name | `web1` |
 | `fqdn` | Fully qualified host name | `web1.example.com` |
 
-Every value is a string, or null where the system does not define it. Convert
-version numbers with `int` before ordering them, and check for null first on
-systems that may lack one. The distribution facts come from the host's
+Every value is a string. Where the system defines no version, `os_release` is
+empty and the major and minor versions are null. Convert version numbers with
+`int` before ordering them, and check for null first on systems that may lack
+one. The distribution facts come from the host's
 `os-release` file.
 
 ## Gathering
