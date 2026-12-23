@@ -221,6 +221,9 @@ web:
         APP_ENV: staging
 ```
 
+A host may be listed in several groups and its settings are merged. For both
+`vars` and `env`, a host's own value wins, then the value from its nearest group.
+
 ## Variables and expressions
 
 Play `vars_files` paths are literal and relative to the playbook. Later files

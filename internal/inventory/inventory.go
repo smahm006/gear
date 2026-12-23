@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/smahm006/gear/internal/merge"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -62,11 +63,7 @@ func (i *Inventory) Load(path string) error {
 	if err = validateInventoryData(path, i); err != nil {
 		return err
 	}
-	// Update environment of groups and hosts to include parent group
-	// environment variables. Need to do this after un-marshalling is complete as
-	// you cannot predict how go traverses a map. Variables are resolved
-	// separately below, with a documented precedence rather than map-order luck.
-	inheritEnvironment(i.Groups)
+	i.inheritEnvironment()
 	i.Warnings = i.resolveInventoryVariables()
 	if err := validateTransport(path, i); err != nil {
 		return err
@@ -102,13 +99,8 @@ func (i *Inventory) parseGroup(path, name string, raw any, parent *Group) (*Grou
 				return nil, err
 			}
 			for _, spec := range specs {
-				host := NewHost(spec.name)
-				if spec.vars != nil {
-					host.Variables = spec.vars
-				}
-				copyEnvironment(host.Environment, spec.env)
+				host := i.declareHost(spec)
 				group.Hosts[host.Name] = host
-				i.Hosts[host.Name] = host
 			}
 		default:
 			child, err := i.parseGroup(path, key, value, group)
@@ -128,21 +120,46 @@ func (i *Inventory) parseGroup(path, name string, raw any, parent *Group) (*Grou
 	return group, nil
 }
 
+// declareHost returns the one Host shared by every group that lists
+// spec.name, so a bare mention in a second group keeps the settings given
+// in the first. The earliest declaration of a key wins, the same
+// tie-break sibling groups use.
+func (i *Inventory) declareHost(spec hostSpec) *Host {
+	host, ok := i.Hosts[spec.name]
+	if !ok {
+		host = NewHost(spec.name)
+		i.Hosts[spec.name] = host
+	}
+	host.Variables = merge.Layer(spec.vars, host.Variables)
+	env := make(map[string]string, len(spec.env))
+	copyEnvironment(env, spec.env)
+	fillEnvironment(host.Environment, env)
+	return host
+}
+
 func copyEnvironment(dst map[string]string, src map[string]any) {
 	for key, value := range src {
 		dst[key] = fmt.Sprint(value)
 	}
 }
 
-func inheritEnvironment(groups map[string]*Group) {
-	for _, key := range slices.Sorted(maps.Keys(groups)) {
-		group := groups[key]
-		inheritEnvironment(group.SubGroups)
-		for _, parent := range group.ParentGroups {
-			maps.Copy(group.Environment, parent.Environment)
+// fillEnvironment adds only the keys dst does not already set.
+func fillEnvironment(dst, src map[string]string) {
+	for key, value := range src {
+		if _, set := dst[key]; !set {
+			dst[key] = value
 		}
-		for _, host := range group.Hosts {
-			maps.Copy(host.Environment, group.Environment)
+	}
+}
+
+// inheritEnvironment follows variable precedence: a host's own setting
+// wins, then its nearest group. HostsToGroup lists the nearest group first.
+func (i *Inventory) inheritEnvironment() {
+	for name, host := range i.Hosts {
+		for _, group_name := range i.GroupHostsMembership.HostsToGroup[name] {
+			if group, ok := i.LookupGroup(group_name); ok {
+				fillEnvironment(host.Environment, group.Environment)
+			}
 		}
 	}
 }

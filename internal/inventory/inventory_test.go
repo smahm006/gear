@@ -284,3 +284,50 @@ func TestLoadRejectsUnknownHostKey(t *testing.T) {
 		}
 	}
 }
+
+func TestHostListedInTwoGroupsKeepsItsSettings(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  string
+	}{
+		{name: "detailed first", doc: "alpha: {hosts: {web: {vars: {port: 1}, env: {A: a}}}}\nbeta: {hosts: [web]}\n"},
+		{name: "detailed last", doc: "alpha: {hosts: [web]}\nbeta: {hosts: {web: {vars: {port: 1}, env: {A: a}}}}\n"},
+		{name: "split", doc: "alpha: {hosts: {web: {vars: {port: 1}}}}\nbeta: {hosts: {web: {vars: {port: 2}, env: {A: a}}}}\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := NewInventory()
+			if err := inv.Load(writeInventory(t, tt.doc)); err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			host := inv.Hosts["web"]
+			if host.Variables["port"] != 1 || host.Environment["A"] != "a" {
+				t.Errorf("vars = %v, env = %v, want port 1 and A=a", host.Variables, host.Environment)
+			}
+			for _, group := range []string{"alpha", "beta"} {
+				if inv.Groups[group].Hosts["web"] != host {
+					t.Errorf("group %s holds a different host value", group)
+				}
+			}
+		})
+	}
+}
+
+func TestEnvironmentNearestSettingWins(t *testing.T) {
+	inv := NewInventory()
+	err := inv.Load(writeInventory(t, `
+outer:
+  env: {HOST: outer, INNER: outer, OUTER: outer}
+  inner:
+    env: {HOST: inner, INNER: inner}
+    hosts: {web: {env: {HOST: web}}}
+`))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	for key, want := range map[string]string{"HOST": "web", "INNER": "inner", "OUTER": "outer"} {
+		if got := inv.Hosts["web"].Environment[key]; got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+}
