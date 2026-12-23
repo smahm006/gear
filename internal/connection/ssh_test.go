@@ -237,3 +237,48 @@ func TestSSHClosesAgentAfterHandshake(t *testing.T) {
 		t.Errorf("agent read after handshake = %v, want EOF", err)
 	}
 }
+
+// A peer that accepts the connection but never speaks SSH must not hold a
+// cancelled run open.
+func TestSSHContextCancellationInterruptsHandshake(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		peer, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer peer.Close()
+		// The client's version line proves the handshake has started.
+		if _, err := peer.Read(make([]byte, 1)); err != nil {
+			return
+		}
+		cancel()
+		<-t.Context().Done()
+	}()
+
+	host := inventory.NewHost("silent")
+	hostname, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatalf("SplitHostPort: %v", err)
+	}
+	host.Variables["gear_ssh_hostname"] = hostname
+	host.Variables["gear_ssh_port"] = port
+	conn := NewSSH(host, &cli.Config{SSHUser: "test", InsecureHostKeys: true})
+
+	done := make(chan error, 1)
+	go func() { done <- conn.Connect(ctx) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Connect = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Connect still blocked in the handshake after cancellation")
+	}
+}
