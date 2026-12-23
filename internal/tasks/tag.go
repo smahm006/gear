@@ -24,6 +24,10 @@ func decodeModule(value *yamlx.Node) (engine.Module, error) {
 		m = &modules.Echo{}
 	case "debug":
 		m = &modules.Debug{}
+	case "fail":
+		m = &modules.Fail{}
+	case "assert":
+		m = &modules.Assert{}
 	default:
 		return nil, fmt.Errorf("unknown module %q", tag)
 	}
