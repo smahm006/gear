@@ -58,3 +58,20 @@ func AssignsRuntime(m Module) bool {
 	ra, ok := m.(RuntimeAssigner)
 	return ok && ra.AssignsRuntime()
 }
+
+// FactsModule is optionally implemented by a module whose response Fields
+// merge into the host's gear_facts dictionary rather than a single task's
+// save: name or top-level runtime variables - today, only facts (D21).
+type FactsModule interface {
+	Module
+	GathersFacts() bool
+}
+
+// GathersFacts reports whether m is a FactsModule that opts in. False for
+// any module that does not implement the interface at all, the safe
+// default: an ordinary module's Fields must never be mistaken for
+// gear_facts data.
+func GathersFacts(m Module) bool {
+	fm, ok := m.(FactsModule)
+	return ok && fm.GathersFacts()
+}

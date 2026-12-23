@@ -70,6 +70,9 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 		if out.RuntimeAssign && !out.Failed() && out.Response != nil {
 			rs.Save(out.Host, out.Response.Fields)
 		}
+		if out.GathersFacts && !out.Failed() && out.Response != nil {
+			rs.Save(out.Host, map[string]interface{}{"gear_facts": out.Response.Fields})
+		}
 		if out.Failed() {
 			mu.Lock()
 			lastFailure = out.Task
@@ -128,6 +131,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 				Report:        t.Report.apply,
 				Save:          t.Save,
 				RuntimeAssign: engine.AssignsRuntime(t.Module),
+				GathersFacts:  engine.GathersFacts(t.Module),
 				Prepare:       prepare,
 				Admit:         admit,
 				Retries:       retries,

@@ -18,6 +18,30 @@ import (
 // which env does not support.
 var envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// Uname builds a command that prints the kernel name, kernel release and
+// machine architecture as one space-separated line, in that order - a
+// single read covers all three fields facts groups under one source (D21).
+func Uname() (string, error) {
+	return build("uname -srm")
+}
+
+// Hostname builds a command that prints the host's short hostname.
+func Hostname() (string, error) {
+	return build("hostname")
+}
+
+// FQDN builds a command that prints the host's fully qualified domain name.
+func FQDN() (string, error) {
+	return build("hostname -f")
+}
+
+// OSRelease builds a command that prints /etc/os-release, the standard
+// machine-readable description of a Linux distribution - a single read
+// that facts parses as data for every os_* field (D21).
+func OSRelease() (string, error) {
+	return build("cat /etc/os-release")
+}
+
 // WithEnv prepends an "env K=V ..." prefix to command, setting the given
 // environment variables for its execution. Keys are sorted for a
 // deterministic, golden-testable result.
