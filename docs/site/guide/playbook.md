@@ -37,9 +37,9 @@ group names, combined with `AND`, `OR`, `NOT` and parentheses.
 gear -i inventory.yml -p playbook.yml --limit "frontend AND NOT web1.example.com"
 ```
 
-The limit can only remove hosts from a play. In `--limit`, a group name matches
-only if the play's `groups` lists that same name. To pick part of a listed
-group, name the hosts. A play left with no hosts stops the run.
+The limit can only remove hosts from a play. A group name selects those of its
+hosts that the play already targets, so it can be a subgroup, a parent or any
+other group in the inventory. A play left with no hosts stops the run.
 
 ## Order within a play
 

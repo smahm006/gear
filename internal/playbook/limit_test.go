@@ -3,6 +3,8 @@ package playbook
 import (
 	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -104,6 +106,56 @@ func TestPlaybookLimitSelection(t *testing.T) {
 			}
 			if hosts := rs.Status.Hosts; len(hosts) != 1 || hosts[tc.want] == nil {
 				t.Errorf("selected hosts = %v, want only %q", hosts, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveLimitGroups(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "inventory.yml")
+	content := `
+production:
+  frontend:
+    hosts: [web1, web2]
+  backend:
+    hosts: [db1]
+canary:
+  hosts: [web1, lab1]
+staging:
+  hosts: [stage1]
+spare:
+  hosts: []
+`
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inv := inventory.NewInventory()
+	if err := inv.Load(path); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		groups []string
+		limit  string
+		want   []string
+	}{
+		{name: "listed group", groups: []string{"production"}, limit: "production", want: []string{"db1", "web1", "web2"}},
+		{name: "subgroup of a listed group", groups: []string{"production"}, limit: "frontend", want: []string{"web1", "web2"}},
+		{name: "not a subgroup", groups: []string{"production"}, limit: "NOT frontend", want: []string{"db1"}},
+		{name: "parent of a listed group", groups: []string{"frontend"}, limit: "production", want: []string{"web1", "web2"}},
+		{name: "group sharing some hosts", groups: []string{"production"}, limit: "canary", want: []string{"web1"}},
+		{name: "group sharing no hosts", groups: []string{"production"}, limit: "staging", want: []string{}},
+		{name: "group with no hosts", groups: []string{"production"}, limit: "spare", want: []string{}},
+		{name: "not a group with no hosts", groups: []string{"frontend"}, limit: "NOT spare", want: []string{"web1", "web2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveLimit(tc.limit, inv, &Play{Name: "test", Groups: tc.groups})
+			if err != nil {
+				t.Fatalf("resolveLimit(%q): %v", tc.limit, err)
+			}
+			if hosts := slices.Sorted(maps.Keys(got)); !slices.Equal(hosts, tc.want) {
+				t.Errorf("resolveLimit(%q) = %v, want %v", tc.limit, hosts, tc.want)
 			}
 		})
 	}

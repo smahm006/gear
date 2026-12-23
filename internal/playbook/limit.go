@@ -6,7 +6,6 @@ package playbook
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/smahm006/gear/internal/expression"
 	"github.com/smahm006/gear/internal/inventory"
@@ -25,29 +24,28 @@ func (e *LimitValidationError) Error() string {
 
 func (e *LimitValidationError) Unwrap() error { return e.Err }
 
-// hostResolver restricts inventory matches to the play. A known host outside it
-// matches nothing.
+// hostResolver restricts inventory matches to the play. A known name selects
+// only those of its hosts that are in the play, possibly none.
 type hostResolver struct {
 	inv  *inventory.Inventory
 	play *Play
 }
 
 func (r *hostResolver) Resolve(name string) (expression.Set, error) {
-	if hosts, ok := r.inv.GroupHostsMembership.GroupToHosts[name]; ok {
-		if !slices.Contains(r.play.Groups, name) {
-			return expression.NewSet(), nil
+	hosts, ok := r.inv.GroupHostsMembership.GroupToHosts[name]
+	if !ok {
+		if _, is_host := r.inv.LookupHost(name); is_host {
+			hosts = []string{name}
+		} else if _, is_group := r.inv.LookupGroup(name); !is_group {
+			// A group without hosts has no membership entry but is still known.
+			return nil, &expression.UnknownNameError{Name: name}
 		}
-		return expression.NewSet(hosts...), nil
 	}
-	if groups, ok := r.inv.GroupHostsMembership.HostsToGroup[name]; ok {
-		for _, group := range groups {
-			if slices.Contains(r.play.Groups, group) {
-				return expression.NewSet(name), nil
-			}
-		}
-		return expression.NewSet(), nil
+	in_play, err := r.All()
+	if err != nil {
+		return nil, err
 	}
-	return nil, &expression.UnknownNameError{Name: name}
+	return expression.NewSet(hosts...).Intersect(in_play), nil
 }
 
 func (r *hostResolver) All() (expression.Set, error) {
