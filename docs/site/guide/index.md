@@ -10,7 +10,17 @@ parameters. **Roles** collect tasks so that several playbooks can reuse them.
 
 ## Desired state
 
-A task describes how a host should look or what should happen on it. For
-managed state such as a file, Gear inspects the host and acts only on what
-differs. A shell command has no desired state to inspect, so it runs each time
-it is applied.
+A shell command runs each time you apply the playbook. To make a task
+repeatable, check the current state in the command and change only what
+differs. Use `report.changed` to tell Gear how to interpret the result.
+
+## Reading order
+
+1. [Inventory](./inventory) - name your hosts, group them and say how to reach
+   them.
+2. [Playbooks](./playbook) - choose hosts and order the work.
+3. [Tasks](./task) - add conditions, loops, tags and failure settings.
+4. [Roles](./role) - move repeated tasks somewhere they can be reused.
+
+Blocks marked **Fragment** show part of a file. A set marked **Runnable input**
+is complete and can be saved and run as shown.

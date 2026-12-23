@@ -40,7 +40,17 @@ export default defineConfig({
               { text: 'Your first SSH run', link: '/getting-started/ssh' },
             ],
           }
-        : section,
+        : section.link === '/guide/'
+          ? {
+              ...section,
+              items: [
+                { text: 'Inventory', link: '/guide/inventory' },
+                { text: 'Playbooks', link: '/guide/playbook' },
+                { text: 'Tasks', link: '/guide/task' },
+                { text: 'Roles', link: '/guide/role' },
+              ],
+            }
+          : section,
     ),
     socialLinks: [{ icon: 'github', link: 'https://github.com/smahm006/gear' }],
     search: { provider: 'local' },
