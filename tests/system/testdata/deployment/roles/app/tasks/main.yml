@@ -1,0 +1,48 @@
+# ExecStartPre copies the configuration aside, so the guest records which
+# version the service last started with.
+- !shell
+  name: unit definition
+  cmd: |
+    want=$(printf '%s\n' '[Service]' 'ExecStartPre=/bin/cp {{ .root }}/app.conf {{ .root }}/loaded' 'ExecStart=/bin/sleep infinity')
+    if [ "$(cat /etc/systemd/system/{{ .unit }} 2>/dev/null)" = "$want" ]; then
+      echo same
+    else
+      printf '%s\n' "$want" > /etc/systemd/system/{{ .unit }} && echo written
+    fi
+  report:
+    changed: eq (trim .out) "written"
+- !shell
+  name: configuration file
+  cmd: |
+    if [ "$(stat -c %a -- "{{ .root }}/app.conf" 2>/dev/null)" = 640 ]; then
+      echo unchanged
+    else
+      touch -- "{{ .root }}/app.conf" && chmod 0640 -- "{{ .root }}/app.conf" && echo updated
+    fi
+  report:
+    changed: eq .out "updated\n"
+  and:
+    notify: app changed
+- !shell
+  name: configuration content
+  cmd: |
+    if [ "$(cat {{ .root }}/app.conf)" = "banner={{ .banner }}" ]; then
+      echo same
+    else
+      echo 'banner={{ .banner }}' > {{ .root }}/app.conf && echo wrote >> {{ .root }}/journal && echo written
+    fi
+  report:
+    changed: eq (trim .out) "written"
+  and:
+    notify: app changed
+- !fail
+  name: halt
+  msg: "deployment halted"
+  with:
+    condition: defined "halt"
+- !shell
+  name: service running
+  cmd: |
+    if systemctl is-active --quiet {{ .unit }}; then echo active; else systemctl start {{ .unit }} && echo started; fi
+  report:
+    changed: eq (trim .out) "started"

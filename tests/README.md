@@ -66,6 +66,15 @@ the guest's Ed25519 public key through `vagrant ssh` for pinning. Vagrant
 commands have deadlines. The parent schedules destruction before startup
 so teardown also runs if provisioning or the child fails.
 
-The child runs the CLI twice against `system/testdata/playbook.yml`.
-It checks the exit status and JSONL marker verdict (`changed`, then `ok`)
-and independently verifies the file through `vagrant ssh` after each run.
+The child drives only the built CLI and reads the guest only through
+`vagrant ssh`. A smoke test creates a marker and repeats unchanged.
+
+`system/testdata/deployment` holds a role based, multi play deployment of a
+test owned systemd service. In both execution orders it runs a syntax
+check, preview, apply, unchanged repeat, external drift, repair preview and
+repair. A second workflow halts part way, then converges on the next run.
+The workflows check exit status, both streams and JSONL against guest file
+metadata, contents and service state. The service copies its configuration
+on start and handlers append to a journal, so restarts and their order are
+visible from the guest. Each deployment uses its own guest paths and unit
+and removes them when its test ends.

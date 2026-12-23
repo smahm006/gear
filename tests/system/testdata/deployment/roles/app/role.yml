@@ -1,0 +1,3 @@
+name: app
+tasks: [main.yml]
+handlers: [main.yml]

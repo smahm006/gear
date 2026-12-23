@@ -1,0 +1,90 @@
+# Driven by deployment_test.go. --extra-vars supplies root, unit and
+# operator_file. halt is set only by the controlled failure workflow.
+- name: prepare
+  groups: [guest]
+  sudo: root
+  pre:
+    - !facts
+      name: facts
+      gather: [hostname, os_release_major]
+    - !set
+      name: derive banner
+      vars:
+        banner: "{{ .gear_facts.hostname }}-debian{{ .gear_facts.os_release_major }}"
+    - !shell
+      name: identity
+      cmd: id -un
+      with:
+        sudo: false
+      report:
+        changed: false
+      save: operator
+    - !set
+      name: remember identity
+      with:
+        condition: not .operator.skipped
+      vars:
+        operator_name: "{{ trim .operator.out }}"
+    - !shell
+      name: directory
+      cmd: |
+        if [ -d {{ .root }} ]; then echo present; else install -d -m 0755 {{ .root }} && echo created; fi
+      report:
+        changed: eq (trim .out) "created"
+    - !shell
+      name: operator file
+      cmd: |
+        if [ "$(stat -c %a -- "{{ .operator_file }}" 2>/dev/null)" = 600 ]; then
+          echo unchanged
+        else
+          touch -- "{{ .operator_file }}" && chmod 0600 -- "{{ .operator_file }}" && echo updated
+        fi
+      report:
+        changed: eq .out "updated\n"
+      with:
+        sudo: false
+    - !shell
+      name: probe
+      cmd: echo probe-out; echo probe-err >&2; exit 3
+      with:
+        condition: defined "halt"
+      and:
+        errors: ignore
+
+- name: deploy
+  groups: [guest]
+  sudo: root
+  roles:
+    - role: app
+  post:
+    - !shell
+      name: service loaded the configuration
+      cmd: cmp {{ .root }}/app.conf {{ .root }}/loaded
+      report:
+        changed: false
+  handlers:
+    - !echo
+      name: announce
+      msg: "{{ .banner }} restarted"
+      with:
+        subscribe: app changed
+
+- name: report
+  groups: [guest]
+  pre:
+    - !echo
+      name: deployed by
+      msg: "{{ .banner }} deployed by {{ .operator_name }}"
+      with:
+        condition: not .gear_check_mode
+    - !shell
+      name: service state
+      cmd: systemctl is-active {{ .unit }}
+      report:
+        changed: false
+      save: service
+    - !assert
+      name: running
+      with:
+        condition: not .service.skipped
+      that: eq (trim .service.out) "active"

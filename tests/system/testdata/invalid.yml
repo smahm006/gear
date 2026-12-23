@@ -1,0 +1,7 @@
+- name: invalid
+  groups: [guest]
+  pre:
+    - !shell
+      name: unknown field
+      cmd: true
+      colour: blue

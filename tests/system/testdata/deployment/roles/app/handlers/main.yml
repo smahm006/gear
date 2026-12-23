@@ -1,0 +1,5 @@
+- !shell
+  name: restart service
+  cmd: systemctl daemon-reload && systemctl restart {{ .unit }} && echo restart >> {{ .root }}/journal
+  with:
+    subscribe: app changed
