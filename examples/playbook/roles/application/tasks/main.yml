@@ -1,0 +1,35 @@
+- !shell
+  name: Create the application directories
+  cmd: >-
+    if test -d {{ .item }}; then echo present; else mkdir {{ .item }} && echo created; fi
+  report:
+    changed: eq .out "created\n"
+  with:
+    items: [app, app/config, app/data, app/logs]
+
+- !shell
+  name: Keep the configuration private
+  cmd: |
+    umask 077
+    path="app/config/{{ .app_environment }}.conf"
+    if [ "$(stat -c %a -- "$path" 2>/dev/null)" = 600 ]; then
+      echo unchanged
+    else
+      touch -- "$path" && chmod 0600 -- "$path" && echo updated
+    fi
+  report:
+    changed: eq .out "updated\n"
+  and:
+    notify: configuration changed
+  save: config
+
+- !echo
+  name: Summarise the environment
+  msg: >-
+    {{ if .gear_check_mode -}}
+    Preview only, nothing was written.
+    The {{ .app_environment }} configuration may change
+    {{- else -}}
+    The {{ .app_environment }} environment is ready.
+    Configuration {{ if .config.changed }}updated{{ else }}unchanged{{ end }}
+    {{- end }}

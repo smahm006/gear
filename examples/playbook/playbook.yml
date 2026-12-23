@@ -1,38 +1,33 @@
-- name: Prepare deployment logs
+- name: Check readiness
   groups: [local]
   defaults:
-    log_dir: .
+    min_free_kb: 10240
   pre:
     - !facts
       name: Identify the host
-      gather: hostname
-    - !set
-      name: Choose deployment logs
-      vars:
-        logs: [deploy, audit]
-  roles:
-    - role: private_logs
-  handlers:
-    - !echo
-      name: Announce log changes
-      msg: "Log changes on {{ .gear_facts.hostname }}"
-      with:
-        subscribe: logs changed
-
-- name: Report deployment settings
-  groups: [local]
-  pre:
-    - !debug
-      name: Inspect the deployment log result
-      vars: log_files.results.deploy
+      gather: [hostname, os_type]
+    - !assert
+      name: Require Linux
+      that: eq .gear_facts.os_type "linux"
     - !shell
-      name: Read the deployment environment
-      cmd: printf '%s' "$DEPLOY_ENV"
+      name: Find the required tools
+      cmd: for tool in awk chmod df mkdir stat touch; do command -v "$tool" || exit 1; done
       report:
         changed: false
-      save: environment
-    - !echo
-      name: Report the deployment environment
-      msg: "{{ len .logs }} logs ready for {{ .environment.out }}"
+    - !shell
+      name: Measure free space
+      cmd: df -Pk . | awk 'NR==2 {print $4}'
+      report:
+        changed: false
+      save: free_space
+    - !assert
+      name: Require free space
+      that: ge (int .free_space.out) (int .min_free_kb)
+      msg: "Need {{ .min_free_kb }} KiB free in the working directory"
       with:
-        condition: not .environment.skipped
+        condition: not .free_space.skipped
+
+- name: Prepare the application environment
+  groups: [local]
+  roles:
+    - role: application

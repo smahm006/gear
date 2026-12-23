@@ -1,0 +1,5 @@
+- !echo
+  name: Announce configuration changes
+  msg: "{{ if .gear_check_mode }}Would reload{{ else }}Reload{{ end }} the {{ .app_environment }} configuration on {{ .gear_facts.hostname }}"
+  with:
+    subscribe: configuration changed

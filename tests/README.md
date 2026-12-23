@@ -100,8 +100,8 @@ directories disappear. Cached images and Vagrant boxes may remain.
 Follow the [local walkthrough](../examples/README.md#try-it-on-debian) to
 compare preview events, applied permissions and an unchanged repeat.
 The CLI syntax test loads the shipped playbook offline. The example test
-uses a temporary directory and a synthetic hostname to check notifications,
-shell output and file modes through drift and repair.
+uses a temporary directory and synthetic host probes to check notifications,
+shell results, directories and file modes through drift and repair.
 
 Build `./cmd/gear` with `CGO_ENABLED=0` for each combination of
 `GOOS=linux` or `darwin` and `GOARCH=amd64` or `arm64`. Use `file` to

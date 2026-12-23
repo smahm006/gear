@@ -1,10 +1,17 @@
-# Private deployment logs
+# Application server
 
-The [playbook](playbook/playbook.yml) runs on [localhost](inventory/inventory.yml)
-without SSH or sudo. It asks for the hostname, chooses two logs and passes
-their names to the [private_logs role](playbook/roles/private_logs/tasks/files.yml).
-One handler announces changes even when both files need work. The second
-play reads the saved result and reports the deployment environment.
+The [playbook](playbook/playbook.yml) prepares a disposable application
+environment on [localhost](inventory/inventory.yml). It needs no SSH, sudo or
+network access.
+
+1. **Check readiness.** Gather the hostname and OS type, require Linux, find
+   the tools and compare free space with `min_free_kb` (default 10240).
+2. **Prepare the environment.** The
+   [application role](playbook/roles/application/tasks/main.yml) creates
+   `app/` with `config/`, `data/` and `logs/`, then keeps
+   `config/staging.conf` at mode `0600`. The inventory selects `staging`. A
+   [handler](playbook/roles/application/handlers/main.yml) announces a reload
+   when the file changes.
 
 [Run the example](#try-it-on-debian) · [Modes](#choose-a-mode) ·
 [Results](#read-a-saved-result) · [Variables](#variables-and-discovery) ·
@@ -13,39 +20,64 @@ play reads the saved result and reports the deployment environment.
 
 ## Try it on Debian
 
-Build Gear with `make build`. From the repository root, use a fresh directory
-so the role cannot change permissions on existing logs. If you omit
-`log_dir`, the role manages `deploy.log` and `audit.log` in the current directory.
+Build Gear with `make build` from the repository root. The playbook writes
+under the current directory, so run it from a fresh one.
 
 ```sh
-logs=$(mktemp -d)
-set -- -i examples/inventory/inventory.yml -p examples/playbook/playbook.yml --extra-vars "log_dir=$logs"
-bin/gear "$@" --syntax-check
-bin/gear "$@" --check -vv --log "$logs/preview.jsonl"
-bin/gear "$@" -v
-stat -c '%a %n' "$logs"/*.log
-bin/gear "$@"
+repo=$PWD
+work=$(mktemp -d)
+cd "$work"
+set -- -i "$repo/examples/inventory/inventory.yml" -p "$repo/examples/playbook/playbook.yml"
+"$repo/bin/gear" "$@" --syntax-check
+"$repo/bin/gear" "$@" --check -vv
+ls -A
+"$repo/bin/gear" "$@" -v
+stat -c '%a %n' app app/* app/config/*
+"$repo/bin/gear" "$@"
 ```
 
-Preview shows the commands without running them. Apply prints one change announcement and
-`2 logs ready for staging`. Both modes should read `600`. The repeat reports
-`changed=0`. The environment command runs again and reports no change.
+| Step | What to expect |
+| --- | --- |
+| Preview | `changed=0`, a potential notification and `Would reload`. `ls -A` prints nothing. |
+| Apply | `changed=5` (four directories and the file), one reload message and `Configuration updated`. The file reads `600`. |
+| Repeat | `changed=0`, `Configuration unchanged` and no reload message. |
 
-Introduce drift and inspect it independently of Gear.
+Preview skips shell commands. It cannot tell whether the directories exist,
+whether the tools are present or how much space is free, so it skips the
+space assertion and does not count directory changes.
+
+Introduce permission drift, preview it and repair it.
 
 ```sh
-chmod 0644 "$logs/deploy.log"
-bin/gear "$@" --check -v
-stat -c '%a' "$logs/deploy.log"
-bin/gear "$@" -v
-stat -c '%a' "$logs/deploy.log"
-rm "$logs/deploy.log" "$logs/audit.log" "$logs/preview.jsonl"
-rmdir "$logs"
+chmod 0644 app/config/staging.conf
+"$repo/bin/gear" "$@" --check -vv
+stat -c '%a' app/config/staging.conf
+"$repo/bin/gear" "$@" -v
+stat -c '%a' app/config/staging.conf
+"$repo/bin/gear" "$@"
 ```
 
-The first inspection prints `644`, the second `600`. The role never
-truncates either log. Debian is the only distribution covered by the
-remote test suites.
+The preview skips the permission check and leaves `644`. The repair restores `600` and
+announces one reload. The last run is silent about reloading.
+
+To see a failed prerequisite stop the run, demand more space than you have
+in a second empty directory. The second play never starts.
+
+```sh
+mkdir "$work/blocked"
+cd "$work/blocked"
+"$repo/bin/gear" "$@" --extra-vars min_free_kb=999999999999
+ls -A
+```
+
+Gear exits with status 1 and `ls -A` prints nothing. Clean up afterwards.
+
+```sh
+cd "$repo"
+rm -r "$work"
+```
+
+Debian is the only distribution covered by the remote test suites.
 
 ## Choose a mode
 
@@ -80,13 +112,14 @@ Every result has boolean `changed`, `failed` and `skipped`. Optional fields
 include a list of differing names in `changes`, a diagnostic string `msg`
 and an integer `attempts`. Module fields sit alongside them. An executed
 shell returns integer `rc` and strings `out` and `err`. A preview has none
-of these. Guard consumers before rendering, as in the second play.
+of these. Guard consumers before rendering, as the first play does for its
+free space assertion.
 
 ```yaml
 - !echo
-  msg: "{{ .environment.out }}"
+  msg: "{{ .free_space.out }}"
   with:
-    condition: not .environment.skipped
+    condition: not .free_space.skipped
 ```
 
 A skip replaces any previous save. Its reason is `condition`, `check_mode`
@@ -96,7 +129,7 @@ the task entirely, so it produces no save.
 | Source | Binding | Saved `results` |
 | --- | --- | --- |
 | List | `.item` or `.item.name` | Ordered list, including duplicates. Use `(index .logs_result.results 0).item` for the first item. |
-| List with `key: item` or a field such as `key: name` | Original item | Mapping by unique scalar key, as in the role |
+| List with `key: item` or a field such as `key: name` | Original item | Mapping by unique scalar key |
 | Dictionary | `.item.key` and `.item.value` | Mapping by original key, visited in lexical order |
 | `!block` | Child tasks | Mapping by direct child save name. Each save also remains available on the host. |
 

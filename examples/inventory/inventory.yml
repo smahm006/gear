@@ -1,4 +1,4 @@
 local:
   hosts: localhost
-  env:
-    DEPLOY_ENV: staging
+  vars:
+    app_environment: staging
