@@ -1,6 +1,7 @@
 package connection
 
 import (
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
@@ -15,11 +16,9 @@ import (
 // testSSHServer runs commands via /bin/sh on loopback to exercise exit codes,
 // streams and cancellation.
 type testSSHServer struct {
-	addr      string
-	signer    ssh.Signer
-	listener  net.Listener
-	password  string
-	publicKey ed25519.PublicKey
+	addr     string
+	signer   ssh.Signer
+	listener net.Listener
 }
 
 // startTestSSHServer starts the server and registers its shutdown with
@@ -29,15 +28,7 @@ type testSSHServer struct {
 func startTestSSHServer(t *testing.T, password string, extra ...ssh.Signer) *testSSHServer {
 	t.Helper()
 
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("generating host key: %v", err)
-	}
-	signer, err := ssh.NewSignerFromKey(priv)
-	if err != nil {
-		t.Fatalf("building host signer: %v", err)
-	}
-
+	signer := newTestEd25519Signer(t)
 	config := &ssh.ServerConfig{
 		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
 			if string(pass) == password {
@@ -57,11 +48,9 @@ func startTestSSHServer(t *testing.T, password string, extra ...ssh.Signer) *tes
 	}
 
 	srv := &testSSHServer{
-		addr:      listener.Addr().String(),
-		signer:    signer,
-		listener:  listener,
-		password:  password,
-		publicKey: pub,
+		addr:     listener.Addr().String(),
+		signer:   signer,
+		listener: listener,
 	}
 
 	go srv.serve(config)
@@ -134,24 +123,24 @@ func handleSession(channel ssh.Channel, requests <-chan *ssh.Request) {
 	}
 }
 
-// knownHostsLine returns a known_hosts entry for addr that verifies against
-// s's host key.
-func (s *testSSHServer) knownHostsLine(addr string) string {
-	return knownhosts.Line([]string{knownhosts.Normalize(addr)}, s.signer.PublicKey())
+func (s *testSSHServer) hostKeyLine(key ssh.Signer) string {
+	return knownhosts.Line([]string{knownhosts.Normalize(s.addr)}, key.PublicKey())
 }
 
-// wrongHostKeyLine returns a syntactically valid known_hosts entry for addr
-// that verifies against a key other than s's - used to pin the "known_hosts
-// mismatch refuses to connect" behaviour.
-func wrongHostKeyLine(t *testing.T, addr string) string {
+func newTestEd25519Signer(t *testing.T) ssh.Signer {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		t.Fatalf("generating decoy key: %v", err)
+		t.Fatalf("generating Ed25519 key: %v", err)
 	}
-	signer, err := ssh.NewPublicKey(pub)
+	return testSigner(t, key)
+}
+
+func testSigner(t *testing.T, key crypto.Signer) ssh.Signer {
+	t.Helper()
+	signer, err := ssh.NewSignerFromSigner(key)
 	if err != nil {
-		t.Fatalf("building decoy public key: %v", err)
+		t.Fatalf("building signer: %v", err)
 	}
-	return knownhosts.Line([]string{knownhosts.Normalize(addr)}, signer)
+	return signer
 }
