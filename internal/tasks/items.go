@@ -10,7 +10,8 @@ package tasks
 import (
 	"errors"
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strconv"
 
 	"github.com/smahm006/gear/internal/engine"
@@ -171,7 +172,10 @@ func lookupItemsSource(name string, vars map[string]any) (any, error) {
 func resolveList(list []interface{}, key string) ([]engine.LoopItem, bool, error) {
 	keyed := key != ""
 	items := make([]engine.LoopItem, len(list))
-	seen := make(map[string]bool, len(list))
+	var seen map[string]bool
+	if keyed {
+		seen = make(map[string]bool, len(list))
+	}
 	for i, raw := range list {
 		item := engine.LoopItem{Value: raw}
 		if keyed {
@@ -198,11 +202,7 @@ func resolveDict(dict map[string]interface{}, key string) ([]engine.LoopItem, bo
 	if key != "" {
 		return nil, false, &RedundantKeySelectorError{}
 	}
-	keys := make([]string, 0, len(dict))
-	for k := range dict {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
+	keys := slices.Sorted(maps.Keys(dict))
 	items := make([]engine.LoopItem, len(keys))
 	for i, k := range keys {
 		items[i] = engine.LoopItem{

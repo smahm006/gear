@@ -5,6 +5,7 @@ package playbook
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 
@@ -119,16 +120,16 @@ func (play *Play) prepare(flags *cli.Flags, inv *inventory.Inventory, search_pat
 		return err
 	}
 	handlerTasks = append(handlerTasks, play.InlineHandlers...)
-	if err := tasks.Validate(handlerTasks, true, nil, nil); err != nil {
-		return err
+	if err := tasks.Validate(play.InlineHandlers, true, nil, nil); err != nil {
+		return fmt.Errorf("%s: play %q: %w", flags.PlaybookPath, play.Name, err)
 	}
 	play.handlers = handlerTasks.Scoped("", play.Defaults, nil, nil, nil)
 
 	if err := tasks.Validate(play.PreTasks, false, nil, play.handlers); err != nil {
-		return err
+		return fmt.Errorf("%s: play %q: %w", flags.PlaybookPath, play.Name, err)
 	}
 	if err := tasks.Validate(play.PostTasks, false, nil, play.handlers); err != nil {
-		return err
+		return fmt.Errorf("%s: play %q: %w", flags.PlaybookPath, play.Name, err)
 	}
 	play.sequence = play.PreTasks.Scoped("", play.Defaults, nil, nil, play.handlers)
 	for _, spec := range play.Roles {

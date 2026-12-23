@@ -56,9 +56,10 @@ func normalizeTaskNode(value *yamlx.Node) (*yamlx.Node, error) {
 }
 
 type Task struct {
-	scope  *scope
-	Name   string `yaml:"name"`
-	Module engine.Module
+	scope        *scope
+	line, column int
+	Name         string `yaml:"name"`
+	Module       engine.Module
 	// Block is !block's own nested task list (D8) - nil for an ordinary
 	// task. A block has neither a Module nor a remote command of its
 	// own, so the two fields are mutually exclusive.
@@ -116,6 +117,7 @@ func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
 	if err := yamlx.Decode(taskNode, &fields); err != nil {
 		return err
 	}
+	t.line, t.column = value.Line, value.Column
 	t.Name = fields.Name
 	t.With = fields.With
 	t.And = fields.And
@@ -182,7 +184,10 @@ func (t *Tasks) Load(path string, handlers bool, roleHandlers, playHandlers Task
 	if err := yamlx.Unmarshal(path, yaml_data, t); err != nil {
 		return err
 	}
-	return Validate(*t, handlers, roleHandlers, playHandlers)
+	if err := Validate(*t, handlers, roleHandlers, playHandlers); err != nil {
+		return fmt.Errorf("%s:%w", path, err)
+	}
+	return nil
 }
 
 // A scope belongs to one role invocation, one pre/post section, or one
@@ -201,9 +206,9 @@ type scope struct {
 	// with.delegate_to, set only for a block scope - a role or pre/post
 	// section never carries either itself (D11 ranks the play tier
 	// separately, outside any scope).
-	sudo        modules.SudoSetting
-	delegateTo  string
-	delegateSet bool
+	sudo       modules.SudoSetting
+	delegateTo string
+
 	// roleHandlers and playHandlers are the handler lists visible to
 	// and.notify from this section (D3): set only on a root scope - a
 	// role invocation's own private handlers, nil for pre/post, and the
@@ -223,17 +228,7 @@ func (s *scope) root() *scope {
 	return s
 }
 
-// effectiveRole resolves the nearest ancestor's role name - always the
-// root's, since only a role or pre/post section ever sets it.
-func (s *scope) effectiveRole() string {
-	if s == nil {
-		return ""
-	}
-	return s.root().role
-}
-
-// effectiveDefaults resolves the nearest ancestor's role defaults - again
-// always the root's, for the same reason as effectiveRole.
+// effectiveDefaults returns the defaults for the enclosing invocation.
 func (s *scope) effectiveDefaults() map[string]any {
 	if s == nil {
 		return nil
@@ -258,7 +253,7 @@ func (s *scope) effectiveSudo() (user string, set bool) {
 // reporting the nearest explicit with.delegate_to (D9, D10).
 func (s *scope) effectiveDelegate() (name string, set bool) {
 	for cur := s; cur != nil; cur = cur.parent {
-		if cur.delegateSet {
+		if cur.delegateTo != "" {
 			return cur.delegateTo, true
 		}
 	}
@@ -273,8 +268,12 @@ func (s *scope) subscribers(name string) Tasks {
 		return nil
 	}
 	root := s.root()
+	return subscribers(root.roleHandlers, root.playHandlers, name)
+}
+
+func subscribers(roleHandlers, playHandlers Tasks, name string) Tasks {
 	var out Tasks
-	for _, list := range []Tasks{root.roleHandlers, root.playHandlers} {
+	for _, list := range []Tasks{roleHandlers, playHandlers} {
 		for _, h := range list {
 			if h.With != nil && h.With.Subscribe == name {
 				out = append(out, h)
@@ -325,9 +324,6 @@ func (t *Task) blockScope(parent *scope) *scope {
 	}
 	child.tags = t.With.Tags
 	child.sudo = t.With.Sudo
-	if t.With.DelegateTo != "" {
-		child.delegateTo = t.With.DelegateTo
-		child.delegateSet = true
-	}
+	child.delegateTo = t.With.DelegateTo
 	return child
 }

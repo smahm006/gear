@@ -1,12 +1,3 @@
-// handlers.go wires and.notify delivery (D3, D7): once a task's own final
-// outcome on a host is a successful, non-failed change, the engine
-// dispatches every matching subscriber immediately, before that host's
-// next ordinary task. Loading and static validation live in tasks.go and
-// validate.go; this file owns only the runtime side - resolving a
-// notify's name against the originating host's vars and building the
-// matched handlers into ordinary engine steps the engine can run exactly
-// like any other task.
-
 package tasks
 
 import (
@@ -15,6 +6,7 @@ import (
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/playbook/state"
 	"github.com/smahm006/gear/internal/templar"
 )
@@ -41,13 +33,13 @@ func (e *UnmatchedDynamicNotifyError) Error() string {
 // items or children it has. It never fires for the originating host's
 // delegate target: subscribers resolve and connect through their own
 // with.delegate_to, independently (D10).
-func (t *Task) handlerDispatcher(rs *state.RunState, targets map[string]*connection.Target) func(ctx context.Context, h *engine.Host) ([]engine.Task, error) {
+func (t *Task) handlerDispatcher(rs *state.RunState, targets map[string]*connection.Target) func(ctx context.Context, h *engine.Host, trigger engine.TaskOutcome) ([]engine.Task, error) {
 	raw := t.notify()
 	if raw == "" {
 		return nil
 	}
-	return func(ctx context.Context, h *engine.Host) ([]engine.Task, error) {
-		vars := t.baseVars(rs, h.Name)
+	return func(ctx context.Context, h *engine.Host, trigger engine.TaskOutcome) ([]engine.Task, error) {
+		vars := t.baseVars(rs, h)
 		name, err := templar.Render(raw, vars)
 		if err != nil {
 			return nil, err
@@ -56,6 +48,9 @@ func (t *Task) handlerDispatcher(rs *state.RunState, targets map[string]*connect
 		if len(matches) == 0 {
 			return nil, &UnmatchedDynamicNotifyError{Task: t.Name, Name: name}
 		}
-		return matches.steps(rs, targets, false)
+		if rs.ParsedFlags.CheckMode {
+			rs.Bus.Publish(events.NotificationPreview{Host: h.Name, Role: trigger.Role, Task: t.Name, Name: name, Potential: trigger.Result["changed"] != true})
+		}
+		return matches.steps(rs, targets, false), nil
 	}
 }

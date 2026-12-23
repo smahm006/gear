@@ -137,6 +137,8 @@ func pruneBlocks(ts Tasks, selected map[*Task]bool) {
 		t.Block.Tasks = kept
 		if len(kept) > 0 {
 			selected[t] = true
+		} else {
+			delete(selected, t)
 		}
 	}
 }

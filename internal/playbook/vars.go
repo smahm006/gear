@@ -94,10 +94,7 @@ func (e *HandlersFileError) Error() string {
 
 func (e *HandlersFileError) Unwrap() error { return e.Err }
 
-// loadHandlersFiles loads every play handlers_files entry in order (D4),
-// each one an ordinary handlers list - Tasks.Load validates it once
-// loaded, not here, since the whole play's handlers (these files plus any
-// inline ones) validate together as one list.
+// loadHandlersFiles validates each import while its path is available.
 func loadHandlersFiles(playbook_path string, files []string) (tasks.Tasks, error) {
 	dir := filepath.Dir(playbook_path)
 	var out tasks.Tasks
@@ -106,12 +103,8 @@ func loadHandlersFiles(playbook_path string, files []string) (tasks.Tasks, error
 			return nil, &HandlersFileError{Path: file, Err: errors.New("expected a literal playbook-relative path")}
 		}
 		path := filepath.Join(dir, file)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, &HandlersFileError{Path: path, Err: err}
-		}
 		var list tasks.Tasks
-		if err := yamlx.Unmarshal(path, data, &list); err != nil {
+		if err := list.Load(path, true, nil, nil); err != nil {
 			return nil, &HandlersFileError{Path: path, Err: err}
 		}
 		out = append(out, list...)

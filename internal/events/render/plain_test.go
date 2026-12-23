@@ -179,3 +179,12 @@ func TestPlainRoutesWarningsSeparately(t *testing.T) {
 		t.Errorf("output = %q, warnings = %q", out.String(), warnings.String())
 	}
 }
+
+func TestPlainNotificationPreview(t *testing.T) {
+	out := renderEvents(t, 0, events.NotificationPreview{Host: "a", Name: "reload", Potential: true}, events.NotificationPreview{Host: "b", Name: "reload"})
+	for _, want := range []string{`a: potential notification "reload"`, `b: predicted notification "reload"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output = %q, want %q", out, want)
+		}
+	}
+}

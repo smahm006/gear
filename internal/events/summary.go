@@ -68,7 +68,9 @@ func (t *Tally) Handle(env Envelope) {
 	case TaskStatus:
 		t.Record(e.Host, e.Verdict)
 	case TaskFailed:
-		t.Record(e.Host, VerdictFailed)
+		if !e.Diagnostic {
+			t.Record(e.Host, VerdictFailed)
+		}
 	case HostConnectFailed:
 		t.Record(e.Host, VerdictFailed)
 	case TaskCheckStatus:

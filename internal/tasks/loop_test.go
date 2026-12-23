@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templar"
 )
@@ -187,4 +188,20 @@ func TestTaskRunLoopDoesNotLeakItemIntoNextTask(t *testing.T) {
 	if !strings.Contains(err.Error(), "no live hosts remain") {
 		t.Fatalf("err = %v, want the host to drop because .item is undefined outside the loop", err)
 	}
+}
+
+func TestLoopSourceFailureIsVisible(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "solo")
+	ts := mustDecodeTasks(t, `- !echo {name: list, msg: ok, with: {items: missing}}`)
+	if err := ts.Run(t.Context(), rs); err == nil {
+		t.Fatal("Run succeeded with a missing loop source")
+	}
+	rs.Stop()
+	for _, ev := range sink.events() {
+		if failure, ok := ev.(events.TaskFailed); ok && strings.Contains(failure.Message, "missing") {
+			return
+		}
+	}
+	t.Error("missing loop source produced no diagnostic")
 }

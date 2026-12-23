@@ -267,6 +267,9 @@ func TestNotifyDynamicNameFailsThatHostOnMiss(t *testing.T) {
 	if !errors.As(err, &noHosts) {
 		t.Fatalf("Run error = %v, want *NoLiveHostsError - the only host must drop on an unmatched dynamic notify", err)
 	}
+	if noHosts.Task != "configure" {
+		t.Errorf("failed task = %q, want configure", noHosts.Task)
+	}
 	var failed events.TaskFailed
 	var found bool
 	for _, e := range sink.events() {

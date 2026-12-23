@@ -47,6 +47,12 @@ func (p *Plain) Handle(env events.Envelope) {
 		}
 		p.task, p.role = e.Task, e.Role
 		fmt.Fprintf(p.w, "TASK [%s]\n", e.Task)
+	case events.NotificationPreview:
+		kind := "predicted"
+		if e.Potential {
+			kind = "potential"
+		}
+		fmt.Fprintf(p.w, "  %s: %s notification %q\n", p.label(e.Host, e.Role, e.Task), kind, e.Name)
 	case events.TaskCheckStatus:
 		p.handleCheckStatus(e)
 	case events.TaskStatus:

@@ -247,3 +247,13 @@ func TestInterleavedControlOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestJSONLNotificationPreview(t *testing.T) {
+	var buf bytes.Buffer
+	j := NewJSONL(&buf, "test", time.Time{}, 0)
+	j.Handle(events.Envelope{Event: events.NotificationPreview{Host: "a", Name: "reload", Potential: true}})
+	lines := parseLines(t, &buf)
+	if len(lines) != 1 || lines[0].Kind != "notification_preview" || !lines[0].Potential || lines[0].Host != "a" || lines[0].Message != "reload" {
+		t.Errorf("notification preview = %+v, want potential reload on a", lines)
+	}
+}

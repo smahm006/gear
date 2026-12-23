@@ -92,8 +92,8 @@ func parseReportExpr(field string, node *yamlx.Node) (*templar.Condition, error)
 // needs its shell preview's Potential resolved at all - a plain preview
 // with nothing to notify stays exactly the ordinary skip it always was.
 func (r *Report) apply(out *engine.TaskOutcome, vars map[string]any, notify bool) error {
-	if notify && shellPreview(out) {
-		r.applyShellPreview(out, vars)
+	if notify && (shellPreview(out) || (out.Aggregate && out.Response.Type == exchange.Skipped && out.Response.Potential)) {
+		r.applyPotential(out, vars)
 		return nil
 	}
 	if r == nil || (r.Changed == nil && r.Failed == nil) {
@@ -116,10 +116,13 @@ func (r *Report) apply(out *engine.TaskOutcome, vars map[string]any, notify bool
 		return reportError(out, "changed", err)
 	}
 	out.Result["failed"], out.Result["changed"] = failed, changed
+	if r.Changed != nil {
+		resp.Potential = false
+	}
 	switch {
 	case failed:
 		resp.Type = exchange.Failed
-	case resp.CheckMode:
+	case resp.CheckMode && !out.Aggregate:
 		// Keep the query verdict separate from the predicted change.
 	case changed:
 		resp.Type = exchange.Executed
@@ -145,16 +148,9 @@ func shellPreview(out *engine.TaskOutcome) bool {
 	return resp.Type == exchange.Skipped && resp.CheckMode && out.Request != nil && out.Request.Type == exchange.Execute
 }
 
-// applyShellPreview resolves D6's "mark its possible notification as
-// potential unless a known false change report rules it out". report.changed
-// can only rule the notification out when it resolves without touching an
-// unavailable attempt field - an omitted report.changed is exactly as
-// unresolvable as one, since D12's own "a successful execution counts as
-// changed" default is itself contingent on a command that never ran.
-// Result's own "changed" field is left exactly as BuildResult computed it
-// (always false here, D38) - Potential is the only place this uncertainty
-// is recorded, so a preview never claims to know what it does not.
-func (r *Report) applyShellPreview(out *engine.TaskOutcome, vars map[string]any) {
+// applyPotential preserves uncertainty unless the report rules out a
+// change without consulting unavailable command output.
+func (r *Report) applyPotential(out *engine.TaskOutcome, vars map[string]any) {
 	if r == nil || r.Changed == nil {
 		out.Response.Potential = true
 		return
@@ -162,12 +158,14 @@ func (r *Report) applyShellPreview(out *engine.TaskOutcome, vars map[string]any)
 	raw := make(map[string]any, len(vars)+len(out.Result))
 	maps.Copy(raw, vars)
 	maps.Copy(raw, out.Result)
-	changed, err := r.Changed.Eval(raw)
-	if err != nil {
-		out.Response.Potential = true
-		return
+	if shellPreview(out) {
+		// A same-named host variable is not evidence from this command.
+		delete(raw, "rc")
+		delete(raw, "out")
+		delete(raw, "err")
 	}
-	out.Response.Potential = changed
+	changed, err := r.Changed.Eval(raw)
+	out.Response.Potential = err != nil || changed
 }
 
 func reportError(out *engine.TaskOutcome, axis string, err error) error {

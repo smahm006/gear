@@ -16,7 +16,7 @@ import (
 // fan out over, the tags that select it for --tags, the inventory host
 // (literal or templated) this task's connection delegates to (D10), and
 // the handler bookkeeping fields. subscribe/notify are validated in
-// package tasks, since handlers are deferred (D11).
+// package tasks, where subscriber scope is known.
 type With struct {
 	Condition string `yaml:"condition"`
 	// Sudo is with.sudo (D11): omitted inherits the next precedence tier,
@@ -107,6 +107,7 @@ const defaultDelay = time.Second
 
 // And carries a task's error-handling modifiers.
 type And struct {
+	retrySet bool
 	delaySet bool
 	Errors   ErrorPolicy `yaml:"errors"`
 	Retry    int         `yaml:"retry"`
@@ -141,7 +142,8 @@ func (a *And) UnmarshalYAML(value *yamlx.Node) error {
 		return &InvalidDelayValueError{Value: decoded.Delay}
 	}
 	decoded.delaySet = findMappingValue(value, "delay") != nil
-	if decoded.delaySet && findMappingValue(value, "retry") == nil {
+	decoded.retrySet = findMappingValue(value, "retry") != nil
+	if decoded.delaySet && !decoded.retrySet {
 		return &DelayRequiresRetryError{}
 	}
 	*a = And(decoded)
@@ -152,7 +154,7 @@ func (a *And) UnmarshalYAML(value *yamlx.Node) error {
 // all (D9) - a block rejects both at load time, since it never retries
 // as a unit; its children may retry independently. Safe on a nil *And.
 func (a *And) HasRetryOrDelay() bool {
-	return a != nil && (a.Retry != 0 || a.delaySet)
+	return a != nil && (a.retrySet || a.Retry != 0 || a.delaySet)
 }
 
 // Policy resolves a's effective error policy, defaulting an omitted

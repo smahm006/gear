@@ -1,9 +1,3 @@
-// block.go implements !block (D8-D9): a group of child tasks under
-// shared scope rather than a module of its own. A block never names a
-// remote command or a module-specific query - the engine coordinates its
-// children's barriers instead of dispatching it directly (TICKET-025 of
-// M1-25 wires that execution; this file owns loading and scope only).
-
 package tasks
 
 import (

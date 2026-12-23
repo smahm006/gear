@@ -8,6 +8,8 @@ package playbook
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/cli"
@@ -141,5 +143,57 @@ func TestRepeatedRoleInvocationsKeepPrivateHandlersIsolated(t *testing.T) {
 	}
 	if want["restarted for a"] != 1 || want["restarted for b"] != 1 {
 		t.Fatalf("handler messages = %v, want exactly one for each invocation, no cross-invocation delivery", got)
+	}
+}
+
+func TestImportedBlockHandler(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "play.yml")
+	play := `- groups: [web]
+  handlers_files: [handlers.yml]
+  handlers:
+    - !echo {msg: inline, with: {subscribe: update}}
+  pre:
+    - !shell
+      cmd: printf update
+      save: trigger
+      with: {delegate_to: localhost}
+      and: {notify: "{{ .trigger.out }}"}
+`
+	if err := os.WriteFile(path, []byte(play), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, child, want_error string }{
+		{name: "only parent subscribes", child: "!echo {msg: '{{ .trigger.out }}'}"},
+		{name: "no chaining", child: "!echo {msg: bad, and: {notify: update}}", want_error: "cannot itself notify"},
+		{name: "no nested subscription", child: "!echo {msg: bad, with: {subscribe: update}}", want_error: "only valid on a handler"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := "- !block\n  with: {subscribe: update}\n  tasks:\n    - " + tc.child + "\n"
+			if err := os.WriteFile(filepath.Join(dir, "handlers.yml"), []byte(handler), 0600); err != nil {
+				t.Fatal(err)
+			}
+			sink := &collectSink{}
+			rs := buildRunStateWithSink(t, path, sink)
+			rs.ParsedFlags.Forks = 1
+			var p Playbook
+			err := p.Load(rs.ParsedFlags, &cli.Config{}, rs.Inventory)
+			if tc.want_error != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want_error) || !strings.Contains(err.Error(), "handlers.yml") || !strings.Contains(err.Error(), "4:7") {
+					t.Errorf("Load() = %v, want handlers.yml at 4:7 and %q", err, tc.want_error)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Run(t.Context(), rs); err != nil {
+				t.Fatal(err)
+			}
+			rs.Stop()
+			if got := sink.echoMessages(); !slices.Equal(got, []string{"update", "inline"}) {
+				t.Errorf("echo messages = %v, want [update inline]", got)
+			}
+		})
 	}
 }

@@ -8,8 +8,11 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -35,9 +38,7 @@ func (m *itemRecordingModule) record(vars map[string]interface{}) {
 func (m *itemRecordingModule) Calls() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]string, len(m.calls))
-	copy(out, m.calls)
-	return out
+	return slices.Clone(m.calls)
 }
 
 func (m *itemRecordingModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
@@ -130,9 +131,9 @@ func TestLoopResolvesDifferentItemCountsPerHost(t *testing.T) {
 	gotShort, gotLong := 0, 0
 	for _, c := range calls {
 		switch {
-		case len(c) >= 5 && c[:5] == "short":
+		case strings.HasPrefix(c, "short:"):
 			gotShort++
-		case len(c) >= 4 && c[:4] == "long":
+		case strings.HasPrefix(c, "long:"):
 			gotLong++
 		}
 	}
@@ -239,7 +240,7 @@ func TestLoopIgnoredFailureContinuesToNextItem(t *testing.T) {
 	if out.Result["failed"] != true {
 		t.Fatalf("result[failed] = %v, want true - an ignored failure still reports failed", out.Result["failed"])
 	}
-	if out.Aggregate != true {
+	if !out.Aggregate {
 		t.Fatalf("Aggregate = %v, want true", out.Aggregate)
 	}
 }
@@ -315,50 +316,43 @@ func TestLoopPerItemRetrySucceedsAfterTransientFailures(t *testing.T) {
 	}
 }
 
-// TestLoopIndependentHostProgress proves one host's loop makes no other
-// host wait on it: "blocked" never finishes its first item, but "free" -
-// sharing no target or capacity with it - completes its own loop in full.
 func TestLoopIndependentHostProgress(t *testing.T) {
-	gate := make(chan struct{})
-	blockedModule := &itemRecordingModule{}
-	freeModule := &itemRecordingModule{}
-	hosts := newHosts("blocked", "free")
-	task := Task{
-		Name: "fan out",
-		Admit: func(ctx context.Context, h *Host, item any) (func(), error) {
-			h.Vars = map[string]interface{}{"host": h.Name, "item": item}
-			if h.Name == "blocked" {
-				<-gate
-			}
-			return func() {}, nil
-		},
-		Items: loopItems(map[string][]string{
-			"blocked": {"a", "b"},
-			"free":    {"x", "y", "z"},
-		}, false),
+	for _, order := range []Strategy{TaskOrder, HostOrder} {
+		t.Run(order.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				gate := make(chan struct{})
+				m := &itemRecordingModule{}
+				task := Task{
+					Name: "fan out", Module: m,
+					Admit: func(ctx context.Context, h *Host, item any) (func(), error) {
+						if h.Name == "blocked" {
+							<-gate
+						}
+						return bindItemAdmit(ctx, h, item)
+					},
+					Items: loopItems(map[string][]string{"blocked": {"a", "b"}, "free": {"x", "y", "z"}}, false),
+				}
+				next := &countingModule{}
+				go Run(t.Context(), newHosts("blocked", "free"), []Task{task, {Name: "after", Module: next}}, Options{Forks: 2, Strategy: order}, func(TaskOutcome) {})
+				synctest.Wait()
+				if got := m.Calls(); !slices.Equal(got, []string{"free:x", "free:y", "free:z"}) {
+					t.Errorf("calls before release = %v, want free host's whole loop", got)
+				}
+				want := 0
+				if order == HostOrder {
+					want = 1
+				}
+				if got := next.Count(); got != want {
+					t.Errorf("next task before release = %d, want %d", got, want)
+				}
+				close(gate)
+				synctest.Wait()
+				if got := next.Count(); got != 2 {
+					t.Errorf("next task after release = %d, want 2", got)
+				}
+			})
+		})
 	}
-	// A module shared across both hosts would race; route by host instead.
-	task.Module = &hostRoutedModule{byHost: map[string]Module{"blocked": blockedModule, "free": freeModule}}
-
-	done := make(chan struct{})
-	go func() {
-		Run(context.Background(), hosts, []Task{task}, Options{Forks: 2, Strategy: TaskOrder}, func(TaskOutcome) {})
-		close(done)
-	}()
-
-	deadline := time.After(2 * time.Second)
-	for len(freeModule.Calls()) < 3 {
-		select {
-		case <-deadline:
-			t.Fatal("free host never completed its own loop while blocked waited on its gate")
-		case <-time.After(time.Millisecond):
-		}
-	}
-	if len(blockedModule.Calls()) != 0 {
-		t.Fatalf("blocked host ran %d items before its gate opened, want 0", len(blockedModule.Calls()))
-	}
-	close(gate)
-	<-done
 }
 
 // hostRoutedModule dispatches to a different Module per host, so two
@@ -392,35 +386,50 @@ func (m *hostRoutedModule) Execute(ctx context.Context, conn connection.Connecti
 // per-item retry delay is released by context cancellation rather than
 // waiting out the remaining items or the full delay.
 func TestLoopCancellationStopsPromptlyMidItem(t *testing.T) {
-	m := &alwaysFailsModule{}
-	hosts := newHosts("solo")
-	task := Task{
-		Name:    "fan out",
-		Module:  m,
-		Retries: 5,
-		Delay:   time.Hour,
-		Admit:   bindItemAdmit,
-		Items:   loopItems(map[string][]string{"solo": {"a", "b", "c"}}, false),
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan map[string]error, 1)
-	go func() {
-		done <- Run(ctx, hosts, []Task{task}, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
-	}()
-
-	deadline := time.Now().Add(2 * time.Second)
-	for m.Calls() < 1 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	cancel()
-
-	select {
-	case failed := <-done:
-		if err := failed["solo"]; err != context.Canceled {
-			t.Fatalf("failed[solo] = %v, want context.Canceled", err)
+	synctest.Test(t, func(t *testing.T) {
+		m := &alwaysFailsModule{}
+		hosts := newHosts("solo")
+		task := Task{
+			Name:    "fan out",
+			Module:  m,
+			Retries: 5,
+			Delay:   time.Hour,
+			Admit:   bindItemAdmit,
+			Items:   loopItems(map[string][]string{"solo": {"a", "b", "c"}}, false),
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run did not return after cancelling a host asleep mid-loop")
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan map[string]error, 1)
+		go func() {
+			done <- Run(ctx, hosts, []Task{task}, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
+		}()
+
+		synctest.Wait()
+		if got := m.Calls(); got != 1 {
+			t.Errorf("calls before cancellation = %d, want 1", got)
+		}
+		cancel()
+		if failed := <-done; failed["solo"] != context.Canceled {
+			t.Errorf("failure = %v, want context.Canceled", failed)
+		}
+	})
+}
+
+func TestLoopUnsavedStreamsItemsWithoutHistory(t *testing.T) {
+	const n = 10000
+	task := Task{Name: "stream", Module: &countingModule{}, Items: loopItems(map[string][]string{"solo": make([]string, n)}, false)}
+	var items, aggregates int
+	failed := Run(t.Context(), newHosts("solo"), []Task{task}, Options{Forks: 1}, func(out TaskOutcome) {
+		if !out.Aggregate {
+			items++
+			return
+		}
+		aggregates++
+		if _, ok := out.Result["results"]; ok {
+			t.Error("unsaved loop retained item history")
+		}
+	})
+	if len(failed) != 0 || items != n || aggregates != 1 {
+		t.Errorf("Run() failures=%v, items=%d, aggregates=%d, want no failures, %d items and one aggregate", failed, items, aggregates, n)
 	}
 }

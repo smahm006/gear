@@ -13,6 +13,7 @@ import (
 // from the events that announce them, since task-scoped events don't
 // repeat that context themselves.
 type line struct {
+	Diagnostic      bool                         `json:"diagnostic,omitempty"`
 	Iteration       int                          `json:"iteration,omitempty"`
 	PredictedChange *bool                        `json:"predicted_change,omitempty"`
 	Potential       bool                         `json:"potential,omitempty"`
@@ -82,6 +83,11 @@ func (j *JSONL) Handle(env events.Envelope) {
 		l.Kind = "task_banner"
 		l.Role = e.Role
 		l.Task = e.Task
+	case events.NotificationPreview:
+		l.Kind = "notification_preview"
+		l.Host, l.Role, l.Task = e.Host, e.Role, e.Task
+		l.Message = e.Name
+		l.Potential = e.Potential
 	case events.TaskCheckStatus:
 		l.PredictedChange = e.PredictedChange
 		l.Potential = e.Potential
@@ -126,6 +132,7 @@ func (j *JSONL) Handle(env events.Envelope) {
 		l.Message = e.Message
 		l.Vars = e.Vars
 	case events.TaskFailed:
+		l.Diagnostic = e.Diagnostic
 		l.Kind = "task_failed"
 		l.Host = e.Host
 		l.Role = e.Role

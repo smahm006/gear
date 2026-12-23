@@ -398,3 +398,29 @@ func TestFilterPrunesWholeBlockWhenNothingInsideMatches(t *testing.T) {
 		t.Error("the matching sibling must still be selected")
 	}
 }
+
+func TestBlockRejectsExplicitZeroRetries(t *testing.T) {
+	_, err := decodeTasks(t, `- !block
+  and: {retry: 0}
+  tasks:
+    - !fail
+`)
+	if err == nil || !strings.Contains(err.Error(), ErrBlockRetryNotAllowed.Error()) {
+		t.Errorf("decodeTasks() = %v, want ErrBlockRetryNotAllowed", err)
+	}
+}
+
+func TestFilterExcludesBlockWithoutSelectedChildren(t *testing.T) {
+	ts := mustDecodeTasks(t, `
+- !block
+  tasks:
+    - !echo {msg: hidden, with: {tags: [hidden]}}
+`).Scoped("", nil, nil, nil, nil)
+	got, err := selectTasks("NOT hidden", ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("selected %d empty blocks, want 0", len(got))
+	}
+}

@@ -7,8 +7,11 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -32,9 +35,7 @@ func (m *recordingHandlerModule) record(host string) {
 func (m *recordingHandlerModule) Runs() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]string, len(m.runs))
-	copy(out, m.runs)
-	return out
+	return slices.Clone(m.runs)
 }
 
 func (m *recordingHandlerModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
@@ -99,85 +100,59 @@ func hostVarsAdmit() func(ctx context.Context, h *Host, item any) (func(), error
 // holds for every host (D7's "before the next ordinary task" bound is per
 // host, not a license to skip the barrier entirely).
 func TestHandlerStartsOnFastHostWhileSlowHostStillBlocked(t *testing.T) {
-	hosts := newHosts("fast", "slow")
-	slowBlock := &blockingUntilReleasedModule{release: make(chan struct{})}
-	trigger := &perHostModule{verdict: exchange.Execute, succeeded: exchange.Executed}
-	handler := &recordingHandlerModule{}
-	next := &recordingHandlerModule{}
+	for _, kind := range []string{"task", "block"} {
+		t.Run(kind, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				hosts := newHosts("fast", "slow")
+				slowBlock := &blockingUntilReleasedModule{release: make(chan struct{})}
+				trigger := &perHostModule{verdict: exchange.Execute, succeeded: exchange.Executed}
+				handler := &recordingHandlerModule{}
+				next := &recordingHandlerModule{}
 
-	triggerTask := Task{
-		Name:   "trigger",
-		Module: chooseModule(trigger, slowBlock),
-		Admit:  hostVarsAdmit(),
-		Handlers: func(ctx context.Context, h *Host) ([]Task, error) {
-			if h.Name != "fast" {
-				return nil, nil
-			}
-			return []Task{{Name: "handler", Module: handler, Admit: hostVarsAdmit()}}, nil
-		},
+				triggerTask := Task{
+					Name:   "trigger",
+					Module: &hostRoutedModule{byHost: map[string]Module{"fast": trigger, "slow": slowBlock}},
+					Admit:  hostVarsAdmit(),
+					Handlers: func(ctx context.Context, h *Host, trigger TaskOutcome) ([]Task, error) {
+						if h.Name != "fast" {
+							return nil, nil
+						}
+						return []Task{{Name: "handler", Module: handler, Admit: hostVarsAdmit()}}, nil
+					},
+				}
+				if kind == "block" {
+					handlers := triggerTask.Handlers
+					triggerTask.Handlers = nil
+					triggerTask = Task{Name: "group", Children: []Task{triggerTask}, Handlers: handlers}
+				}
+				nextTask := Task{Name: "next", Module: next, Admit: hostVarsAdmit()}
+
+				done := make(chan map[string]error, 1)
+				go func() {
+					done <- Run(t.Context(), hosts, []Task{triggerTask, nextTask}, Options{Forks: 2, Strategy: TaskOrder}, func(TaskOutcome) {})
+				}()
+
+				// The fast host's handler must run while slow is still blocked in its
+				// own Query - proving delivery never waits on an unrelated host.
+				synctest.Wait()
+				if got := handler.Runs(); len(got) != 1 || got[0] != "fast" {
+					t.Errorf("handler ran %v before slow unblocked, want exactly one run on \"fast\"", got)
+				}
+				if got := next.Runs(); len(got) != 0 {
+					t.Errorf("next ran %v while slow is still blocked, want none - the task barrier must still hold", got)
+				}
+
+				close(slowBlock.release)
+				failed := <-done
+				if len(failed) != 0 {
+					t.Fatalf("failed = %v, want none", failed)
+				}
+				if got := next.Runs(); len(got) != 2 {
+					t.Fatalf("next ran %v after the barrier released, want both hosts", got)
+				}
+			})
+		})
 	}
-	nextTask := Task{Name: "next", Module: next, Admit: hostVarsAdmit()}
-
-	done := make(chan map[string]error, 1)
-	go func() {
-		done <- Run(context.Background(), hosts, []Task{triggerTask, nextTask}, Options{Forks: 2, Strategy: TaskOrder}, func(TaskOutcome) {})
-	}()
-
-	// The fast host's handler must run while slow is still blocked in its
-	// own Query - proving delivery never waits on an unrelated host.
-	deadline := time.Now().Add(2 * time.Second)
-	for len(handler.Runs()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	if got := handler.Runs(); len(got) != 1 || got[0] != "fast" {
-		t.Fatalf("handler ran %v before slow unblocked, want exactly one run on \"fast\"", got)
-	}
-	if got := next.Runs(); len(got) != 0 {
-		t.Fatalf("next ran %v while slow is still blocked, want none - the task barrier must still hold", got)
-	}
-
-	close(slowBlock.release)
-	failed := <-done
-	if len(failed) != 0 {
-		t.Fatalf("failed = %v, want none", failed)
-	}
-	if got := next.Runs(); len(got) != 2 {
-		t.Fatalf("next ran %v after the barrier released, want both hosts", got)
-	}
-}
-
-// chooseModule dispatches to fastModule for "fast" and slowModule for
-// everyone else, so one Task can drive two different fakes per host.
-func chooseModule(fastModule *perHostModule, slowModule *blockingUntilReleasedModule) Module {
-	return &routedModule{fast: fastModule, slow: slowModule}
-}
-
-type routedModule struct {
-	fast *perHostModule
-	slow *blockingUntilReleasedModule
-}
-
-func (m *routedModule) route(vars map[string]interface{}) Module {
-	if host, _ := vars["host"].(string); host == "fast" {
-		return m.fast
-	}
-	return m.slow
-}
-
-func (m *routedModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return m.route(vars).Query(ctx, conn, vars)
-}
-func (m *routedModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.route(vars).Create(ctx, conn, req, vars)
-}
-func (m *routedModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.route(vars).Modify(ctx, conn, req, vars)
-}
-func (m *routedModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.route(vars).Remove(ctx, conn, req, vars)
-}
-func (m *routedModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.route(vars).Execute(ctx, conn, req, vars)
 }
 
 // TestHandlerFailureDropsHostAndSkipsOutstandingWork proves D7: an
@@ -193,13 +168,13 @@ func TestHandlerFailureDropsHostAndSkipsOutstandingWork(t *testing.T) {
 		Name:   "trigger",
 		Module: trigger,
 		Admit:  hostVarsAdmit(),
-		Handlers: func(ctx context.Context, h *Host) ([]Task, error) {
+		Handlers: func(ctx context.Context, h *Host, trigger TaskOutcome) ([]Task, error) {
 			return []Task{{Name: "broken handler", Module: brokenHandler, Admit: hostVarsAdmit()}}, nil
 		},
 	}
 	nextTask := Task{Name: "next", Module: next, Admit: hostVarsAdmit()}
 
-	failed := Run(context.Background(), hosts, []Task{triggerTask, nextTask}, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
+	failed := Run(t.Context(), hosts, []Task{triggerTask, nextTask}, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
 	if len(failed) != 1 {
 		t.Fatalf("failed = %v, want exactly the one host an unhandled handler failure drops", failed)
 	}
@@ -217,18 +192,23 @@ func TestHandlerOneForkSameTargetReentryNeverDeadlocks(t *testing.T) {
 	trigger := &fakeModule{verdict: exchange.Execute, respType: exchange.Executed}
 	handler := &recordingHandlerModule{}
 
+	var target connection.Target
+	admit := func(ctx context.Context, h *Host, item any) (func(), error) {
+		h.Vars = map[string]any{"host": h.Name}
+		return target.Admit(ctx)
+	}
 	triggerTask := Task{
 		Name:   "trigger",
 		Module: trigger,
-		Admit:  hostVarsAdmit(),
-		Handlers: func(ctx context.Context, h *Host) ([]Task, error) {
-			return []Task{{Name: "handler", Module: handler, Admit: hostVarsAdmit()}}, nil
+		Admit:  admit,
+		Handlers: func(ctx context.Context, h *Host, trigger TaskOutcome) ([]Task, error) {
+			return []Task{{Name: "handler", Module: handler, Admit: admit}}, nil
 		},
 	}
 
 	done := make(chan map[string]error, 1)
 	go func() {
-		done <- Run(context.Background(), hosts, []Task{triggerTask}, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
+		done <- Run(t.Context(), hosts, []Task{triggerTask}, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
 	}()
 
 	select {
@@ -244,8 +224,4 @@ func TestHandlerOneForkSameTargetReentryNeverDeadlocks(t *testing.T) {
 	}
 }
 
-var errAlways = &fixedError{"handler always fails"}
-
-type fixedError struct{ msg string }
-
-func (e *fixedError) Error() string { return e.msg }
+var errAlways = errors.New("handler always fails")

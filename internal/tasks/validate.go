@@ -10,12 +10,20 @@ import (
 
 // ValidationError wraps a task-shape error with the task's name.
 type ValidationError struct {
-	Name string
-	Err  error
+	Name         string
+	Line, Column int
+	Err          error
 }
 
 func (e *ValidationError) Error() string {
-	return fmt.Sprintf("validating task %q:\n%v", e.Name, e.Err)
+	if e.Line != 0 {
+		return fmt.Sprintf("%d:%d: validating task %q: %v", e.Line, e.Column, e.Name, e.Err)
+	}
+	return fmt.Sprintf("validating task %q: %v", e.Name, e.Err)
+}
+
+func (t *Task) invalid(err error) error {
+	return &ValidationError{Name: t.Name, Line: t.line, Column: t.column, Err: err}
 }
 
 func (e *ValidationError) Unwrap() error { return e.Err }
@@ -57,19 +65,13 @@ func isTemplated(name string) bool {
 	return strings.Contains(name, "{{")
 }
 
-// matchesSubscriber reports whether name matches a with.subscribe value
-// declared in roleHandlers or playHandlers - the two handler lists
-// visible from wherever the notifying task lives (D3).
-func matchesSubscriber(roleHandlers, playHandlers []*Task, name string) bool {
-	for _, list := range [][]*Task{roleHandlers, playHandlers} {
-		for _, h := range list {
-			if h.With != nil && h.With.Subscribe == name {
-				return true
-			}
-		}
-	}
-	return false
-}
+type taskContext int
+
+const (
+	ordinaryTask taskContext = iota
+	handler
+	handlerChild
+)
 
 // Validate checks every task in ts against gear's handler rules.
 // handlers is true when ts is itself a handlers list - a role's
@@ -81,42 +83,54 @@ func matchesSubscriber(roleHandlers, playHandlers []*Task, name string) bool {
 // Both are ignored when handlers is true, since a handler can never
 // notify at all.
 func Validate(ts []*Task, handlers bool, roleHandlers, playHandlers []*Task) error {
+	kind := ordinaryTask
+	if handlers {
+		kind = handler
+	}
+	return validateList(ts, kind, roleHandlers, playHandlers)
+}
+
+func validateList(ts Tasks, kind taskContext, roleHandlers, playHandlers Tasks) error {
 	for i, t := range ts {
 		if t == nil {
 			return &ValidationError{Name: fmt.Sprintf("#%d", i+1), Err: errors.New("expected a task mapping, got null")}
 		}
 		subscribed := t.With != nil && t.With.Subscribe != ""
 		switch {
-		case handlers && !subscribed:
-			return &ValidationError{Name: t.Name, Err: ErrHandlerMissingSubscribe}
-		case !handlers && subscribed:
-			return &ValidationError{Name: t.Name, Err: ErrSubscribeOutsideHandlers}
+		case kind == handler && !subscribed:
+			return t.invalid(ErrHandlerMissingSubscribe)
+		case kind != handler && subscribed:
+			return t.invalid(ErrSubscribeOutsideHandlers)
 		}
 		if subscribed && isTemplated(t.With.Subscribe) {
-			return &ValidationError{Name: t.Name, Err: ErrDynamicSubscribe}
+			return t.invalid(ErrDynamicSubscribe)
 		}
-		if t.And != nil && t.And.Notify != "" {
-			if handlers {
-				return &ValidationError{Name: t.Name, Err: ErrNotifyFromHandler}
+		if name := t.notify(); name != "" {
+			if kind != ordinaryTask {
+				return t.invalid(ErrNotifyFromHandler)
 			}
-			name := t.And.Notify
+
 			if isTemplated(name) {
 				if err := templar.ValidateSyntax(name); err != nil {
-					return &ValidationError{Name: t.Name, Err: err}
+					return t.invalid(err)
 				}
-			} else if !matchesSubscriber(roleHandlers, playHandlers, name) {
-				return &ValidationError{Name: t.Name, Err: &UnmatchedNotifyError{Name: name}}
+			} else if len(subscribers(roleHandlers, playHandlers, name)) == 0 {
+				return t.invalid(&UnmatchedNotifyError{Name: name})
 			}
 		}
 		if err := validateItemsLiteral(t.items(), t.key()); err != nil {
-			return &ValidationError{Name: t.Name, Err: err}
+			return t.invalid(err)
 		}
 		if t.Block != nil {
-			if err := validateBlockSaves(t); err != nil {
-				return &ValidationError{Name: t.Name, Err: err}
+			child_kind := ordinaryTask
+			if kind != ordinaryTask {
+				child_kind = handlerChild
 			}
-			if err := Validate(t.Block.Tasks, handlers, roleHandlers, playHandlers); err != nil {
+			if err := validateList(t.Block.Tasks, child_kind, roleHandlers, playHandlers); err != nil {
 				return err
+			}
+			if err := validateBlockSaves(t); err != nil {
+				return t.invalid(err)
 			}
 		}
 	}

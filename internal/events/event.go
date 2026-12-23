@@ -186,15 +186,18 @@ func (TaskStatus) event() {}
 // failure in events, saves and totals, but it was not dropped from the
 // play.
 type TaskFailed struct {
-	Role    string
-	Host    string
-	Task    string
-	Message string
-	Command string
-	Stdout  string
-	Stderr  string
-	RC      int
-	Ignored bool
+	// Diagnostic marks a failure outside a leaf attempt, such as routing
+	// an already counted trigger.
+	Diagnostic bool
+	Role       string
+	Host       string
+	Task       string
+	Message    string
+	Command    string
+	Stdout     string
+	Stderr     string
+	RC         int
+	Ignored    bool
 }
 
 func (TaskFailed) event() {}
@@ -249,3 +252,11 @@ func (HostConnectFailed) event() {}
 type Warning struct{ Message string }
 
 func (Warning) event() {}
+
+// NotificationPreview identifies one host's aggregate notification before delivery.
+type NotificationPreview struct {
+	Host, Role, Task, Name string
+	Potential              bool
+}
+
+func (NotificationPreview) event() {}

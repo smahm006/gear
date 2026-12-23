@@ -9,6 +9,8 @@ package tasks
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -319,5 +321,88 @@ func TestNotifyPotentialDispatchDoesNotDuplicateLeafCounts(t *testing.T) {
 	}
 	if got := summary.Counts["solo"].Potential; got != 1 {
 		t.Fatalf("Potential = %d, want exactly 1 (one leaf, the block aggregate never published)", got)
+	}
+}
+
+func TestNotifyPreviewUsesOnlyAvailableEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, doc string
+		want      int
+	}{
+		{name: "host rc cannot substitute for missing output", want: 1, doc: `
+- !shell
+  cmd: echo hi
+  report: {changed: eq .rc 0}
+  and: {notify: update}
+`},
+		{name: "explicitly unchanged block suppresses potential", doc: `
+- !block
+  report: {changed: false}
+  and: {notify: update}
+  tasks:
+    - !shell {cmd: echo hi}
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &collectSink{}
+			rs := newTestRunState(t, sink, "solo")
+			rs.ParsedFlags.CheckMode = true
+			rs.Save("solo", map[string]any{"rc": 1})
+			handlers := Tasks{echoTask("handler", "update")}.Scoped("", nil, nil, nil, nil)
+			ts := mustDecodeTasks(t, tc.doc).Scoped("", nil, nil, nil, handlers)
+			if err := ts.Run(t.Context(), rs); err != nil {
+				t.Fatal(err)
+			}
+			rs.Stop()
+			if got := len(echoMessages(sink.events(), "handler")); got != tc.want {
+				t.Errorf("handler deliveries = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNotifyPreviewNestedHandlerLeavesFileIntact(t *testing.T) {
+	sink := &collectSink{}
+	rs := newTestRunState(t, sink, "solo")
+	rs.ParsedFlags.CheckMode = true
+	path := filepath.Join(t.TempDir(), "marker")
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rs.Save("solo", map[string]any{"marker": path})
+	handlers := mustDecodeTasks(t, `
+- !block
+  with: {subscribe: update, items: [one, two]}
+  tasks:
+    - !shell {cmd: "printf changed > '{{ .marker }}'"}
+`).Scoped("", nil, nil, nil, nil)
+	ts := mustDecodeTasks(t, `
+- !shell
+  cmd: "printf changed > '{{ .marker }}'"
+  with: {items: [a, b]}
+  and: {notify: update}
+`).Scoped("", nil, nil, nil, handlers)
+	if err := ts.Run(t.Context(), rs); err != nil {
+		t.Fatal(err)
+	}
+	rs.Stop()
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "original" {
+		t.Errorf("marker = %q, %v, want original", data, err)
+	}
+	var previews int
+	var counts events.HostCounts
+	for _, event := range sink.events() {
+		switch e := event.(type) {
+		case events.NotificationPreview:
+			if e.Host == "solo" && e.Name == "update" && e.Potential {
+				previews++
+			}
+		case events.Summary:
+			counts = e.Counts["solo"]
+		}
+	}
+	if previews != 1 || counts != (events.HostCounts{Potential: 2, Skipped: 2}) {
+		t.Errorf("previews=%d, counts=%+v, want one notification, two potential items and two skips", previews, counts)
 	}
 }

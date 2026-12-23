@@ -9,6 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/events"
 )
 
 func TestBlockSavesAggregateResultsKeyedByChildSaveName(t *testing.T) {
@@ -236,5 +239,123 @@ func TestBlockRespectsCheckMode(t *testing.T) {
 	result, _ := rs.Status.HostVariables["localhost"]["result"].(map[string]any)
 	if result["check_mode"] != true {
 		t.Errorf("result.check_mode = %v, want true - the child must still respect --check", result["check_mode"])
+	}
+}
+
+func TestBlockExecutionBoundaries(t *testing.T) {
+	for _, order := range []engine.Strategy{engine.TaskOrder, engine.HostOrder} {
+		for _, tc := range []struct {
+			name, doc string
+			failed    bool
+			counts    events.HostCounts
+		}{
+			{name: "outer item restored", counts: events.HostCounts{OK: 6}, doc: `
+- !block
+  with: {items: [{values: [a, b]}, {values: [c, d]}]}
+  tasks:
+    - !echo
+      msg: "{{ .item }}"
+      with: {items: item.values}
+    - !echo
+      msg: "{{ len .item.values }}"
+`},
+			{name: "looped block counts only leaves", counts: events.HostCounts{OK: 2}, doc: `
+- !block
+  with: {items: [a,b]}
+  tasks:
+    - !echo {msg: ok}
+`},
+			{name: "only direct children contribute", counts: events.HostCounts{OK: 3}, doc: `
+- !block
+  save: group
+  tasks:
+    - !block
+      save: inner
+      with: {items: [one]}
+      tasks:
+        - !echo {msg: ok, save: leaf}
+    - !echo
+      msg: ok
+      with: {items: [one]}
+- !assert
+  that: eq (len .group.results) 1
+`},
+			{name: "report drops host", failed: true, counts: events.HostCounts{OK: 1}, doc: `
+- !block
+  report: {failed: true}
+  tasks:
+    - !echo {msg: ok}
+- !echo {msg: unreachable}
+`},
+			{name: "ignored report resumes", counts: events.HostCounts{OK: 2}, doc: `
+- !block
+  and: {errors: ignore}
+  report: {failed: true}
+  tasks:
+    - !echo {msg: ok}
+- !echo {msg: resumed}
+`},
+			{name: "report clears propagated failure", counts: events.HostCounts{Failed: 1, OK: 1}, doc: `
+- !block
+  report: {failed: false}
+  tasks:
+    - !fail
+- !echo {msg: resumed}
+`},
+			{name: "handler reads trigger save", counts: events.HostCounts{Changed: 1, OK: 1}, doc: `
+- !block
+  save: group
+  and: {notify: updated}
+  tasks:
+    - !echo {msg: ok, report: {changed: true}}
+`},
+			{name: "child handler failure reaches block policy", counts: events.HostCounts{Changed: 1, Failed: 1, OK: 1}, doc: `
+- !block
+  save: batch
+  and: {errors: ignore}
+  tasks:
+    - !echo
+      msg: changed
+      report: {changed: true}
+      save: change
+      and: {notify: broken}
+    - !fail {name: unreachable}
+- !assert
+  all: [.batch.failed, .batch.results.change.changed, not .batch.results.change.failed]
+`},
+			{name: "failed block handler stops host", failed: true, counts: events.HostCounts{Changed: 1, Failed: 1}, doc: `
+- !block
+  and: {notify: broken}
+  tasks:
+    - !echo {msg: ok, report: {changed: true}}
+- !echo {msg: unreachable}
+`},
+		} {
+			t.Run(order.String()+"/"+tc.name, func(t *testing.T) {
+				sink := &collectSink{}
+				rs := newTestRunState(t, sink, "solo")
+				rs.Status.PlayExecutionOrder = order
+				rs.ParsedFlags.Forks = 1
+				handlers := mustDecodeTasks(t, `
+- !assert {that: .group.changed, with: {subscribe: updated}}
+- !fail {with: {subscribe: broken}}
+`).Scoped("", nil, nil, nil, nil)
+				ts := mustDecodeTasks(t, tc.doc).Scoped("", nil, nil, nil, handlers)
+				err := ts.Run(t.Context(), rs)
+				rs.Stop()
+				if (err != nil) != tc.failed {
+					t.Errorf("Run() = %v, want failure %v", err, tc.failed)
+				}
+				var got events.HostCounts
+				for _, event := range sink.events() {
+					if summary, ok := event.(events.Summary); ok {
+						got = summary.Counts["solo"]
+					}
+				}
+				if got != tc.counts {
+					t.Errorf("counts = %+v, want %+v", got, tc.counts)
+				}
+			})
+		}
 	}
 }

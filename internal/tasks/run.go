@@ -57,10 +57,7 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	if len(hosts) == 0 {
 		return &NoLiveHostsError{Task: ts[0].Name}
 	}
-	steps, err := ts.steps(rs, targets, false)
-	if err != nil {
-		return err
-	}
+	steps := ts.steps(rs, targets, false)
 	flags := rs.ParsedFlags
 	opts := engine.Options{Forks: flags.Forks, Strategy: rs.Status.PlayExecutionOrder, CheckMode: flags.CheckMode}
 	var mu sync.Mutex
@@ -92,7 +89,9 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 		}
 		// A loop's own aggregate outcome never gets its own event -
 		// every item it rolls up already published one (D34).
-		if !out.Aggregate {
+		if out.Diagnostic {
+			rs.Bus.Publish(events.TaskFailed{Role: out.Role, Host: out.Host, Task: out.Task, Message: out.Err.Error(), Diagnostic: true})
+		} else if !out.Aggregate {
 			publishOutcome(rs.Bus, out)
 		}
 	})
@@ -108,19 +107,9 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	return nil
 }
 
-// steps builds one engine.Task per original task - a loop is one
-// scheduling unit regardless of how many items it resolves to (D34), so
-// unlike items themselves, which differ per host, this list never
-// expands per item. Banners are shared across hosts and items, while
-// conditions see the saved values from the preceding step. inBlock marks
-// a recursive call building a block's own children (D6, D38): a block
-// child's own shell preview must resolve Potential regardless of whether
-// it personally declares and.notify, since the enclosing block's own
-// aggregate trigger - the thing that actually matters - folds every
-// child's uncertainty up to its own single notification. A standalone
-// task with no notify anywhere in its own chain has nothing to fold
-// Potential into, so it stays exactly the ordinary skip it always was.
-func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target, inBlock bool) ([]engine.Task, error) {
+// steps keeps loops intact. Only a shell that can affect a notification
+// needs to distinguish a potential change from an ordinary preview.
+func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target, parentNotifies bool) []engine.Task {
 	var steps []engine.Task
 	var previous *scope
 	for _, t := range ts {
@@ -140,62 +129,36 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 			rs.Bus.Publish(events.TaskBanner{Task: t.Name, Role: role, Debug: debug})
 		})
 
-		retries, delay, onFailure := retryPolicy(t.And)
-
-		if t.Block != nil {
-			children, err := t.Block.Tasks.steps(rs, targets, true)
-			if err != nil {
-				return nil, err
+		notifies := parentNotifies || t.notify() != ""
+		step := engine.Task{
+			Name: t.Name, Role: role, Module: t.Module, Save: t.Save,
+			Handlers: t.handlerDispatcher(rs, targets),
+			Report: func(out *engine.TaskOutcome, vars map[string]any) error {
+				return t.Report.apply(out, vars, notifies)
+			},
+		}
+		step.Retries, step.Delay, step.OnFailure = retryPolicy(t.And)
+		if t.loop() {
+			step.Items = func(ctx context.Context, h *engine.Host) ([]engine.LoopItem, bool, error) {
+				return t.resolveItems(t.baseVars(rs, h))
 			}
-			enter := func(ctx context.Context, h *engine.Host, item any) (bool, error) {
+		}
+		if t.Block != nil {
+			step.Children = t.Block.Tasks.steps(rs, targets, notifies)
+			step.Enter = func(ctx context.Context, h *engine.Host, item any) (bool, error) {
 				banner()
 				return t.blockEnter(rs, h, item)
 			}
-			step := engine.Task{
-				Name:      t.Name,
-				Role:      role,
-				Report:    func(out *engine.TaskOutcome, vars map[string]any) error { return t.Report.apply(out, vars, false) },
-				Save:      t.Save,
-				OnFailure: onFailure,
-				Enter:     enter,
-				Children:  children,
-				Handlers:  t.handlerDispatcher(rs, targets),
-			}
-			if t.loop() {
-				step.Items = func(ctx context.Context, h *engine.Host) ([]engine.LoopItem, bool, error) {
-					return t.resolveItems(t.baseVars(rs, h.Name))
-				}
-			}
-			steps = append(steps, step)
-			continue
-		}
-
-		admit := func(ctx context.Context, h *engine.Host, item any) (func(), error) {
-			banner()
-			return t.admit(ctx, rs, h, targets[h.Name], item)
-		}
-		notifies := t.notify() != "" || inBlock
-		step := engine.Task{
-			Name:      t.Name,
-			Role:      role,
-			Module:    t.Module,
-			Report:    func(out *engine.TaskOutcome, vars map[string]any) error { return t.Report.apply(out, vars, notifies) },
-			Save:      t.Save,
-			Prepare:   prepare,
-			Admit:     admit,
-			Retries:   retries,
-			Delay:     delay,
-			OnFailure: onFailure,
-			Handlers:  t.handlerDispatcher(rs, targets),
-		}
-		if t.loop() {
-			step.Items = func(ctx context.Context, h *engine.Host) ([]engine.LoopItem, bool, error) {
-				return t.resolveItems(t.baseVars(rs, h.Name))
+		} else {
+			step.Prepare = prepare
+			step.Admit = func(ctx context.Context, h *engine.Host, item any) (func(), error) {
+				banner()
+				return t.admit(ctx, rs, h, targets[h.Name], item)
 			}
 		}
 		steps = append(steps, step)
 	}
-	return steps, nil
+	return steps
 }
 
 // blockEnter resolves whether t's own with.condition holds for h,
@@ -207,7 +170,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 // before any child runs (D35).
 func (t *Task) blockEnter(rs *state.RunState, h *engine.Host, item any) (bool, error) {
 	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, t.scope, rs.Status.Hosts[h.Name])
-	vars, ready, err := t.resolveVars(rs, h.Name, item, sudo)
+	vars, ready, err := t.resolveVars(rs, h, item, sudo)
 	if err != nil {
 		return false, err
 	}
@@ -219,16 +182,19 @@ func (t *Task) blockEnter(rs *state.RunState, h *engine.Host, item any) (bool, e
 	return true, nil
 }
 
-// baseVars is a host's view before any loop item, sudo assignment or
-// condition evaluation - with.items is resolved against exactly this
-// view (D15), once per host, before any attempt.
-func (t *Task) baseVars(rs *state.RunState, host string) map[string]any {
-	return rs.TaskVariables(host, t.scope.effectiveDefaults())
+// baseVars refreshes runtime assignments while retaining the enclosing
+// block's item. A nested loop shadows it only in its own attempt.
+func (t *Task) baseVars(rs *state.RunState, h *engine.Host) map[string]any {
+	vars := rs.TaskVariables(h.Name, t.scope.effectiveDefaults())
+	if item, ok := h.Vars["item"]; ok {
+		vars["item"] = merge.Copy(item)
+	}
+	return vars
 }
 
 // resolveVars builds a private view once per attempt, before target selection.
-func (t *Task) resolveVars(rs *state.RunState, host string, item any, sudo string) (map[string]any, bool, error) {
-	vars := t.baseVars(rs, host)
+func (t *Task) resolveVars(rs *state.RunState, h *engine.Host, item any, sudo string) (map[string]any, bool, error) {
+	vars := t.baseVars(rs, h)
 	if t.loop() {
 		vars["item"] = merge.Copy(item)
 	}
@@ -282,7 +248,7 @@ func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars ma
 // admit locks exactly the target that prepare will dial under the fork cap.
 func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any) (func(), error) {
 	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, t.scope, rs.Status.Hosts[h.Name])
-	vars, ready, err := t.resolveVars(rs, h.Name, item, sudo)
+	vars, ready, err := t.resolveVars(rs, h, item, sudo)
 	if err != nil {
 		return nil, err
 	}
