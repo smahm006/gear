@@ -91,7 +91,7 @@ func TestValidateRejectsDuplicateSaveInSavedBlock(t *testing.T) {
       msg: b
       save: main_config
 `)
-	err := Validate(ts, false)
+	err := Validate(ts, false, nil, nil)
 	var dup *DuplicateBlockSaveError
 	if !errors.As(err, &dup) || dup.Save != "main_config" {
 		t.Fatalf("Validate(duplicate saves) = %v, want DuplicateBlockSaveError(main_config)", err)
@@ -110,7 +110,7 @@ func TestValidateAllowsDuplicateSaveWhenBlockItselfIsNotSaved(t *testing.T) {
       msg: b
       save: result
 `)
-	if err := Validate(ts, false); err != nil {
+	if err := Validate(ts, false, nil, nil); err != nil {
 		t.Fatalf("Validate(unsaved block with duplicate child saves) = %v, want nil", err)
 	}
 }
@@ -132,7 +132,7 @@ func TestValidateAllowsDuplicateSaveAcrossDifferentBlocks(t *testing.T) {
       msg: y
       save: shared
 `)
-	if err := Validate(ts, false); err != nil {
+	if err := Validate(ts, false, nil, nil); err != nil {
 		t.Fatalf("Validate(same save name in different blocks) = %v, want nil", err)
 	}
 }
@@ -153,7 +153,7 @@ func TestValidateRecursesIntoNestedBlocks(t *testing.T) {
           msg: b
           save: dup
 `)
-	err := Validate(ts, false)
+	err := Validate(ts, false, nil, nil)
 	var dup *DuplicateBlockSaveError
 	if !errors.As(err, &dup) {
 		t.Fatalf("Validate(nested duplicate) = %v, want DuplicateBlockSaveError", err)
@@ -162,7 +162,7 @@ func TestValidateRecursesIntoNestedBlocks(t *testing.T) {
 
 func TestValidateRejectsSubscribeOnBlockOutsideHandlers(t *testing.T) {
 	ts := mustDecodeTasks(t, "- !block\n  name: outer\n  with:\n    subscribe: reload\n  tasks:\n    - !echo\n      msg: hi\n")
-	err := Validate(ts, false)
+	err := Validate(ts, false, nil, nil)
 	if !errors.Is(err, ErrSubscribeOutsideHandlers) {
 		t.Fatalf("Validate(block subscribe outside handlers) = %v, want ErrSubscribeOutsideHandlers", err)
 	}
@@ -182,7 +182,7 @@ func TestBlockScopeMergesTagsWithRoleAndRestoresOutsideTheBlock(t *testing.T) {
   name: sibling
   msg: bye
 `)
-	scoped := ts.Scoped("web", nil, []string{"deploy"})
+	scoped := ts.Scoped("web", nil, []string{"deploy"}, nil, nil)
 	block := scoped[0]
 	inner := block.Block.Tasks[0]
 	sibling := scoped[1]
@@ -217,7 +217,7 @@ func TestBlockScopeNestedTagsAccumulate(t *testing.T) {
           name: leaf
           msg: hi
 `)
-	scoped := ts.Scoped("", nil, nil)
+	scoped := ts.Scoped("", nil, nil, nil, nil)
 	leaf := scoped[0].Block.Tasks[0].Block.Tasks[0]
 	if !leaf.hasTag("outer-tag") || !leaf.hasTag("inner-tag") {
 		t.Errorf("leaf should inherit tags from every enclosing block")
@@ -246,7 +246,7 @@ func TestBlockScopeSudoNearestWins(t *testing.T) {
           name: leaf2
           msg: hi
 `)
-	scoped := ts.Scoped("", nil, nil)
+	scoped := ts.Scoped("", nil, nil, nil, nil)
 	outer := scoped[0]
 	inner := outer.Block.Tasks[0]
 	leaf := inner.Block.Tasks[0]
@@ -277,7 +277,7 @@ func TestBlockScopeSudoFalseCancelsInheritedEscalation(t *testing.T) {
           name: leaf
           msg: hi
 `)
-	scoped := ts.Scoped("", nil, nil)
+	scoped := ts.Scoped("", nil, nil, nil, nil)
 	leaf := scoped[0].Block.Tasks[0].Block.Tasks[0]
 	user := resolveSudo("cli-user", modules.SudoSetting{}, leaf.With, leaf.scope, nil)
 	if user != "" {
@@ -304,7 +304,7 @@ func TestBlockScopeDelegateInheritsAndOverrides(t *testing.T) {
           name: leaf2
           msg: hi
 `)
-	scoped := ts.Scoped("", nil, nil)
+	scoped := ts.Scoped("", nil, nil, nil, nil)
 	leaf := scoped[0].Block.Tasks[0]
 	if name, set := leaf.scope.effectiveDelegate(); !set || name != "worker" {
 		t.Errorf("leaf delegate = (%q, %v), want (worker, true)", name, set)
@@ -362,7 +362,7 @@ func TestFilterSelectingBlockTagKeepsEveryChild(t *testing.T) {
       name: b
       msg: hi
 `)
-	scoped := ts.Scoped("", nil, nil)
+	scoped := ts.Scoped("", nil, nil, nil, nil)
 	selected, err := scoped.Filter("nginx")
 	if err != nil {
 		t.Fatalf("Filter: %v", err)

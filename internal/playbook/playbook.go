@@ -42,7 +42,16 @@ type Play struct {
 	ExecutionOrder yamlx.Node  `yaml:"execution_order"`
 	PreTasks       tasks.Tasks `yaml:"pre"`
 	PostTasks      tasks.Tasks `yaml:"post"`
-	Roles          []struct {
+	// HandlersFiles is an ordered list of explicit paths, relative to the
+	// playbook, loaded before InlineHandlers (D4) - together they are
+	// this play's own handlers, visible to and.notify from pre, every
+	// role and post (D3).
+	HandlersFiles  []string    `yaml:"handlers_files"`
+	InlineHandlers tasks.Tasks `yaml:"handlers"`
+	// handlers is HandlersFiles followed by InlineHandlers, validated and
+	// scoped once at prepare time.
+	handlers tasks.Tasks
+	Roles    []struct {
 		Name      string                 `yaml:"role"`
 		Variables map[string]interface{} `yaml:"vars"`
 		Tags      []string               `yaml:"tags"`
@@ -104,21 +113,32 @@ func (play *Play) prepare(flags *cli.Flags, inv *inventory.Inventory, search_pat
 		return err
 	}
 	play.variableFiles = files
-	if err := tasks.Validate(play.PreTasks, false); err != nil {
+
+	handlerTasks, err := loadHandlersFiles(flags.PlaybookPath, play.HandlersFiles)
+	if err != nil {
 		return err
 	}
-	if err := tasks.Validate(play.PostTasks, false); err != nil {
+	handlerTasks = append(handlerTasks, play.InlineHandlers...)
+	if err := tasks.Validate(handlerTasks, true, nil, nil); err != nil {
 		return err
 	}
-	play.sequence = play.PreTasks.Scoped("", play.Defaults, nil)
+	play.handlers = handlerTasks.Scoped("", play.Defaults, nil, nil, nil)
+
+	if err := tasks.Validate(play.PreTasks, false, nil, play.handlers); err != nil {
+		return err
+	}
+	if err := tasks.Validate(play.PostTasks, false, nil, play.handlers); err != nil {
+		return err
+	}
+	play.sequence = play.PreTasks.Scoped("", play.Defaults, nil, nil, play.handlers)
 	for _, spec := range play.Roles {
 		role := roles.NewRole(spec.Name, spec.Variables, spec.Tags)
-		if err := role.Load(search_path); err != nil {
+		if err := role.Load(search_path, play.handlers); err != nil {
 			return err
 		}
-		play.sequence = append(play.sequence, role.ScopedTasks(play.Defaults)...)
+		play.sequence = append(play.sequence, role.ScopedTasks(play.Defaults, play.handlers)...)
 	}
-	play.sequence = append(play.sequence, play.PostTasks.Scoped("", play.Defaults, nil)...)
+	play.sequence = append(play.sequence, play.PostTasks.Scoped("", play.Defaults, nil, nil, play.handlers)...)
 	return nil
 }
 

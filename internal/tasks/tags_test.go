@@ -108,7 +108,7 @@ func TestGetTasksGivenTagsMatchesTagNotTaskName(t *testing.T) {
 }
 
 func TestRoleTagSelectsItsTasksAndNothingElse(t *testing.T) {
-	roleTasks := Tasks{taskWithTags("install"), taskWithTags("restart")}.Scoped("web", nil, []string{"deploy"})
+	roleTasks := Tasks{taskWithTags("install"), taskWithTags("restart")}.Scoped("web", nil, []string{"deploy"}, nil, nil)
 	other := taskWithTags("backup", "db")
 	all := append(Tasks{}, roleTasks...)
 	all = append(all, other)
@@ -129,7 +129,7 @@ func TestRoleTagSelectsItsTasksAndNothingElse(t *testing.T) {
 }
 
 func TestRoleTagCombinesWithTaskTagUnderAndOrNot(t *testing.T) {
-	roleTasks := Tasks{taskWithTags("install", "web"), taskWithTags("restart")}.Scoped("web", nil, []string{"deploy"})
+	roleTasks := Tasks{taskWithTags("install", "web"), taskWithTags("restart")}.Scoped("web", nil, []string{"deploy"}, nil, nil)
 	backup := taskWithTags("backup", "db")
 	all := append(Tasks{}, roleTasks...)
 	all = append(all, backup)
@@ -157,8 +157,8 @@ func TestRoleTagCombinesWithTaskTagUnderAndOrNot(t *testing.T) {
 }
 
 func TestSameRoleUsedTwiceWithDifferentTagsStaysDistinct(t *testing.T) {
-	first := Tasks{taskWithTags("deploy")}.Scoped("web", nil, []string{"blue"})
-	second := Tasks{taskWithTags("deploy")}.Scoped("web", nil, []string{"green"})
+	first := Tasks{taskWithTags("deploy")}.Scoped("web", nil, []string{"blue"}, nil, nil)
+	second := Tasks{taskWithTags("deploy")}.Scoped("web", nil, []string{"green"}, nil, nil)
 	all := append(Tasks{}, first...)
 	all = append(all, second...)
 

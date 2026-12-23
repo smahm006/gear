@@ -152,6 +152,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 				OnFailure: onFailure,
 				Enter:     enter,
 				Children:  children,
+				Handlers:  t.handlerDispatcher(rs, targets),
 			}
 			if t.loop() {
 				step.Items = func(ctx context.Context, h *engine.Host) ([]engine.LoopItem, bool, error) {
@@ -177,6 +178,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target)
 			Retries:   retries,
 			Delay:     delay,
 			OnFailure: onFailure,
+			Handlers:  t.handlerDispatcher(rs, targets),
 		}
 		if t.loop() {
 			step.Items = func(ctx context.Context, h *engine.Host) ([]engine.LoopItem, bool, error) {

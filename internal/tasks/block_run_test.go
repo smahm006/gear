@@ -93,7 +93,7 @@ func TestBlockSudoInheritsToChildrenWithNoSudoOfTheirOwn(t *testing.T) {
       name: inner
       cmd: printf plain
       save: result
-`).Scoped("", nil, nil)
+`).Scoped("", nil, nil, nil, nil)
 	if err := ts.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Run: %v", err)
 	}

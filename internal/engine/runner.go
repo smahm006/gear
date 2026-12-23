@@ -79,6 +79,15 @@ type Task struct {
 	// acquires a fork or a target: a block never connects, so capacity
 	// is released before any child runs (D35). nil for an ordinary task.
 	Enter func(ctx context.Context, h *Host, item any) (bool, error)
+	// Handlers resolves and.notify (D3, D7): called once, immediately
+	// after this task's own single final outcome - whatever nesting
+	// produced it - reports a successful, non-failed change, it returns
+	// the matching subscribers to run on h, in delivery order, before h
+	// moves on. nil when this task declares no notify. Never called for
+	// a loop item or a block child individually - only for the task's
+	// own aggregate, when it has one (D3: "Block and loop aggregation
+	// define a single trigger at their own level").
+	Handlers func(ctx context.Context, h *Host) ([]Task, error)
 }
 
 // LoopItem is one loop iteration's entry-time binding (D15): Value is
@@ -418,6 +427,8 @@ func (r *runner) runBlockTaskOrder(ctx context.Context, hosts []*Host, block Tas
 				out.Err = err
 			}
 		}
+		block.abort = r.abort
+		out = block.deliver(ctx, *h, r.checkMode, r.sem, report, out)
 		report(out)
 	}
 }
@@ -565,6 +576,13 @@ func (t Task) enter(ctx context.Context, h *Host, item any) (bool, error) {
 // to decide whether the host survives, which only the single outcome
 // this method returns controls.
 func (t Task) run(ctx context.Context, h Host, check bool, sem capacity, onItem func(TaskOutcome)) TaskOutcome {
+	out := t.runCore(ctx, h, check, sem, onItem)
+	return t.deliver(ctx, h, check, sem, onItem, out)
+}
+
+// runCore is t.run before immediate handler delivery - split out purely
+// so deliver has one place to wrap every path's return value.
+func (t Task) runCore(ctx context.Context, h Host, check bool, sem capacity, onItem func(TaskOutcome)) TaskOutcome {
 	if t.Children != nil {
 		if t.Items == nil {
 			return t.runBlockOnce(ctx, h, check, sem, nil, onItem)
@@ -580,6 +598,70 @@ func (t Task) run(ctx context.Context, h Host, check bool, sem capacity, onItem 
 	}
 	return t.runLoop(ctx, h, check, sem, items, keyed, onItem)
 }
+
+// deliver dispatches t's own matching handlers immediately after out -
+// this task's single final outcome, whatever nesting produced it -
+// reports a successful, non-failed change (D3, D7): a Go error, a failed
+// host, an ignored failure and an unchanged or skipped result never
+// trigger anything. By the time out is returned, every fork and target
+// lock this task's own attempts held is already released (D35), so a
+// handler reaching the same target never deadlocks. Each matching
+// handler runs in full, including its own retries, before the next;
+// a handler failure stops the remaining ones and applies the normal
+// failure policy, exactly like any other task (D7).
+func (t Task) deliver(ctx context.Context, h Host, check bool, sem capacity, onItem func(TaskOutcome), out TaskOutcome) TaskOutcome {
+	if t.Handlers == nil || out.Err != nil || out.Response == nil {
+		return out
+	}
+	changed, _ := out.Result["changed"].(bool)
+	failed, _ := out.Result["failed"].(bool)
+	if !changed || failed {
+		return out
+	}
+	steps, err := t.Handlers(ctx, &h)
+	if err != nil {
+		out.Err = err
+		return out
+	}
+	for _, step := range steps {
+		step.abort = t.abort
+		one := step.run(ctx, h, check, sem, onItem)
+		if onItem != nil {
+			onItem(one)
+		}
+		if one.Failed() {
+			// An unhandled handler failure uses the normal failure policy
+			// (D7): fold it into out.Err so the host drops exactly as it
+			// would for any other failed task, in both execution orders.
+			// The triggering task's own change genuinely happened - this
+			// only means the unit as a whole, including what it set off,
+			// did not finish cleanly.
+			out.Err = &handlerFailedError{Task: t.Name, Handler: one.Task, Host: h.Name, cause: one.Err}
+			break
+		}
+	}
+	return out
+}
+
+// handlerFailedError reports an immediately-dispatched handler (D3, D7)
+// left Failed and unhandled after its own retries and and.errors - the
+// triggering task's host drops from the play exactly as it would for any
+// other unhandled failure.
+type handlerFailedError struct {
+	Task    string
+	Handler string
+	Host    string
+	cause   error
+}
+
+func (e *handlerFailedError) Error() string {
+	if e.cause != nil {
+		return fmt.Sprintf("task %q: handler %q failed on host %q: %v", e.Task, e.Handler, e.Host, e.cause)
+	}
+	return fmt.Sprintf("task %q: handler %q failed on host %q", e.Task, e.Handler, e.Host)
+}
+
+func (e *handlerFailedError) Unwrap() error { return e.cause }
 
 // runLoop drives one host through every item of a loop task, in order,
 // as one scheduling unit (D34). Each item gets its own condition

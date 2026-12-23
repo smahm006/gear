@@ -50,7 +50,7 @@ func TestRoleLoadResolvesAcrossSearchPathInPriorityOrder(t *testing.T) {
 	searchPath := []string{configured, besidePlaybook}
 
 	shared := NewRole("shared", nil, nil)
-	if err := shared.Load(searchPath); err != nil {
+	if err := shared.Load(searchPath, nil); err != nil {
 		t.Fatalf("Role.Load(shared): %v", err)
 	}
 	if shared.Path != filepath.Join(configured, "shared") {
@@ -58,7 +58,7 @@ func TestRoleLoadResolvesAcrossSearchPathInPriorityOrder(t *testing.T) {
 	}
 
 	onlyBeside := NewRole("only-beside", nil, nil)
-	if err := onlyBeside.Load(searchPath); err != nil {
+	if err := onlyBeside.Load(searchPath, nil); err != nil {
 		t.Fatalf("Role.Load(only-beside): %v", err)
 	}
 	if onlyBeside.Path != filepath.Join(besidePlaybook, "only-beside") {
@@ -69,7 +69,7 @@ func TestRoleLoadResolvesAcrossSearchPathInPriorityOrder(t *testing.T) {
 func TestRoleLoadNotFoundAnywhereIsError(t *testing.T) {
 	searchPath := []string{t.TempDir(), t.TempDir()}
 	role := NewRole("nope", nil, nil)
-	if err := role.Load(searchPath); err == nil {
+	if err := role.Load(searchPath, nil); err == nil {
 		t.Fatal("expected an error for a role absent from every search path entry")
 	}
 }
@@ -92,7 +92,7 @@ func TestRoleLoadKeepsRoleFileVarsAsItsOwnTier(t *testing.T) {
 	writeRoleFile(t, base, "r", "name: r\ntasks: []\nvars: {who: from_role_yml}\ndefaults: {who: from_defaults}\n")
 
 	role := NewRole("r", nil, nil)
-	if err := role.Load([]string{base}); err != nil {
+	if err := role.Load([]string{base}, nil); err != nil {
 		t.Fatalf("Role.Load: %v", err)
 	}
 	if role.definition.Vars["who"] != "from_role_yml" {
@@ -109,7 +109,7 @@ func TestRoleLoadVarsWithoutDefaultsAndDefaultsWithoutVars(t *testing.T) {
 	writeRoleFile(t, base, "defaults-only", "name: defaults-only\ntasks: []\ndefaults: {who: from_defaults}\n")
 
 	varsOnly := NewRole("vars-only", nil, nil)
-	if err := varsOnly.Load([]string{base}); err != nil {
+	if err := varsOnly.Load([]string{base}, nil); err != nil {
 		t.Fatalf("Role.Load(vars-only): %v", err)
 	}
 	if varsOnly.definition.Vars["who"] != "from_vars" || varsOnly.definition.Defaults != nil {
@@ -117,7 +117,7 @@ func TestRoleLoadVarsWithoutDefaultsAndDefaultsWithoutVars(t *testing.T) {
 	}
 
 	defaultsOnly := NewRole("defaults-only", nil, nil)
-	if err := defaultsOnly.Load([]string{base}); err != nil {
+	if err := defaultsOnly.Load([]string{base}, nil); err != nil {
 		t.Fatalf("Role.Load(defaults-only): %v", err)
 	}
 	if defaultsOnly.definition.Defaults["who"] != "from_defaults" || defaultsOnly.definition.Vars != nil {
@@ -130,7 +130,7 @@ func TestRoleLoadUnionsSpecTagsAndRoleFileTags(t *testing.T) {
 	writeRoleFile(t, base, "r", "name: r\ntasks: []\ntags: [fromyml, shared]\n")
 
 	role := NewRole("r", nil, []string{"fromspec", "shared"})
-	if err := role.Load([]string{base}); err != nil {
+	if err := role.Load([]string{base}, nil); err != nil {
 		t.Fatalf("Role.Load: %v", err)
 	}
 	want := []string{"fromspec", "shared", "fromyml"}
@@ -151,7 +151,7 @@ defaults: {server: {port: 8080, timeout: 30}}
 vars: {server: {port: 9090}}
 `)
 	role := NewRole("r", map[string]any{"server": map[string]any{"port": 443}}, nil)
-	if err := role.Load([]string{base}); err != nil {
+	if err := role.Load([]string{base}, nil); err != nil {
 		t.Fatalf("Role.Load: %v", err)
 	}
 	play_defaults := map[string]any{"server": map[string]any{"name": "web"}}
@@ -187,11 +187,11 @@ defaults: {server: {port: 8080}}
 `)
 
 	first := NewRole("r", map[string]any{"server": map[string]any{"site": "a"}}, nil)
-	if err := first.Load([]string{base}); err != nil {
+	if err := first.Load([]string{base}, nil); err != nil {
 		t.Fatalf("Role.Load(first): %v", err)
 	}
 	second := NewRole("r", map[string]any{"server": map[string]any{"site": "b"}}, nil)
-	if err := second.Load([]string{base}); err != nil {
+	if err := second.Load([]string{base}, nil); err != nil {
 		t.Fatalf("Role.Load(second): %v", err)
 	}
 
@@ -227,7 +227,7 @@ func TestRoleLoadHandlerMissingSubscribeFailsAtLoadTime(t *testing.T) {
 	}
 
 	role := NewRole("withhandler", nil, nil)
-	err := role.Load([]string{base})
+	err := role.Load([]string{base}, nil)
 	if err == nil {
 		t.Fatal("expected Role.Load to reject a handler task without subscribe")
 	}

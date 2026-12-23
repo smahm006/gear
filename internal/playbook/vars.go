@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/smahm006/gear/internal/inventory"
+	"github.com/smahm006/gear/internal/tasks"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -78,4 +79,42 @@ func loadVarsFiles(playbook_path string, files []string) ([]inventory.VarsFile, 
 		vars = append(vars, inventory.VarsFile{Path: path, Values: m})
 	}
 	return vars, nil
+}
+
+// HandlersFileError wraps a problem loading one play handlers_files
+// entry, naming the resolved path (D4).
+type HandlersFileError struct {
+	Path string
+	Err  error
+}
+
+func (e *HandlersFileError) Error() string {
+	return fmt.Sprintf("loading handlers_files %q: %v", e.Path, e.Err)
+}
+
+func (e *HandlersFileError) Unwrap() error { return e.Err }
+
+// loadHandlersFiles loads every play handlers_files entry in order (D4),
+// each one an ordinary handlers list - Tasks.Load validates it once
+// loaded, not here, since the whole play's handlers (these files plus any
+// inline ones) validate together as one list.
+func loadHandlersFiles(playbook_path string, files []string) (tasks.Tasks, error) {
+	dir := filepath.Dir(playbook_path)
+	var out tasks.Tasks
+	for _, file := range files {
+		if filepath.IsAbs(file) || strings.Contains(file, "{{") {
+			return nil, &HandlersFileError{Path: file, Err: errors.New("expected a literal playbook-relative path")}
+		}
+		path := filepath.Join(dir, file)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, &HandlersFileError{Path: path, Err: err}
+		}
+		var list tasks.Tasks
+		if err := yamlx.Unmarshal(path, data, &list); err != nil {
+			return nil, &HandlersFileError{Path: path, Err: err}
+		}
+		out = append(out, list...)
+	}
+	return out, nil
 }

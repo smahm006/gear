@@ -27,6 +27,15 @@ func parseText(name, text string) (map[string]*parse.Tree, error) {
 	return parse.Parse(name, text, "{{", "}}", helpers, specialForms)
 }
 
+// ValidateSyntax parses text without resolving it against any variables,
+// so a caller that only renders it later - per-host, once the value it
+// needs actually exists - can still reject a malformed template (an
+// unmatched "{{", for instance) at load time.
+func ValidateSyntax(text string) error {
+	_, err := parseText("template", text)
+	return err
+}
+
 func render(text string, trees map[string]*parse.Tree, vars map[string]any) (string, error) {
 	tmpl := template.New("template").Option("missingkey=error").Funcs(helpers).Funcs(template.FuncMap{"defined": definedFunc(vars)})
 	for name, tree := range trees {

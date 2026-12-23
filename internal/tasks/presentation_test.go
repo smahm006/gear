@@ -13,7 +13,7 @@ func TestEchoPublishesDistinctEventInsteadOfTaskStatus(t *testing.T) {
 	rs.Status.HostVariables["localhost"]["env"] = "prod"
 
 	ts := mustDecodeTasks(t, "- !echo\n  name: greet\n  msg: 'env is {{ .env }}'\n")
-	ts = ts.Scoped("web", nil, nil)
+	ts = ts.Scoped("web", nil, nil, nil, nil)
 	if err := ts.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Run: %v", err)
 	}

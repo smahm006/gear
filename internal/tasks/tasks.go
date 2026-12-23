@@ -158,12 +158,23 @@ func (t *Task) items() *modules.ItemsSpec {
 	return t.With.Items
 }
 
+// notify resolves t.And.Notify, nil-safe for a task with no and: at all.
+func (t *Task) notify() string {
+	if t.And == nil {
+		return ""
+	}
+	return t.And.Notify
+}
+
 type Tasks []*Task
 
 // Load reads path as a task list and validates it against gear's
-// handler rules (D11): handlers is true for a role's handlers/ file, false
-// for everything else (pre, post, a role's own tasks/ files).
-func (t *Tasks) Load(path string, handlers bool) error {
+// handler rules (D3-D5): handlers is true for a handlers list - a role's
+// handlers/ file, or the play's own handlers_files - false for
+// everything else (pre, post, a role's own tasks/ files). roleHandlers
+// and playHandlers name the handler lists visible to this list's own
+// and.notify; both are ignored when handlers is true.
+func (t *Tasks) Load(path string, handlers bool, roleHandlers, playHandlers Tasks) error {
 	yaml_data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -171,7 +182,7 @@ func (t *Tasks) Load(path string, handlers bool) error {
 	if err := yamlx.Unmarshal(path, yaml_data, t); err != nil {
 		return err
 	}
-	return Validate(*t, handlers)
+	return Validate(*t, handlers, roleHandlers, playHandlers)
 }
 
 // A scope belongs to one role invocation, one pre/post section, or one
@@ -193,6 +204,14 @@ type scope struct {
 	sudo        modules.SudoSetting
 	delegateTo  string
 	delegateSet bool
+	// roleHandlers and playHandlers are the handler lists visible to
+	// and.notify from this section (D3): set only on a root scope - a
+	// role invocation's own private handlers, nil for pre/post, and the
+	// whole play's handlers, set on every root. A block's own scope
+	// never sets either itself; subscribers always resolves through
+	// root().
+	roleHandlers Tasks
+	playHandlers Tasks
 }
 
 // root returns the outermost scope in s's chain - the role or pre/post
@@ -246,11 +265,33 @@ func (s *scope) effectiveDelegate() (name string, set bool) {
 	return "", false
 }
 
-// Scoped binds a task list to its defaults and role-level tags without
-// mutating the parsed tasks, recursing into any nested block so its own
-// children inherit through a child scope instead (D9).
-func (ts Tasks) Scoped(role string, defaults map[string]any, tags []string) Tasks {
-	section := &scope{role: role, defaults: defaults, tags: tags}
+// subscribers returns every handler visible to s matching name, role
+// handlers first then play handlers, each in declaration order (D3,
+// implementation defaults) - nil for a task with no scope at all.
+func (s *scope) subscribers(name string) Tasks {
+	if s == nil {
+		return nil
+	}
+	root := s.root()
+	var out Tasks
+	for _, list := range []Tasks{root.roleHandlers, root.playHandlers} {
+		for _, h := range list {
+			if h.With != nil && h.With.Subscribe == name {
+				out = append(out, h)
+			}
+		}
+	}
+	return out
+}
+
+// Scoped binds a task list to its defaults, role-level tags and visible
+// handlers without mutating the parsed tasks, recursing into any nested
+// block so its own children inherit through a child scope instead (D9).
+// roleHandlers is this invocation's own private handlers (D3) - nil for
+// pre/post, since a section outside any role has none of its own.
+// playHandlers is the whole play's handlers, visible everywhere.
+func (ts Tasks) Scoped(role string, defaults map[string]any, tags []string, roleHandlers, playHandlers Tasks) Tasks {
+	section := &scope{role: role, defaults: defaults, tags: tags, roleHandlers: roleHandlers, playHandlers: playHandlers}
 	return ts.scopedTo(section)
 }
 

@@ -327,8 +327,8 @@ func TestHostOrderCrossesRoleBoundary(t *testing.T) {
 		}
 		return nil
 	}}
-	list := Tasks{{Name: "first", Module: first}}.Scoped("", map[string]any{"section": "play"}, nil)
-	list = append(list, Tasks{{Name: "second", Module: second}}.Scoped("db", map[string]any{"section": "role"}, nil)...)
+	list := Tasks{{Name: "first", Module: first}}.Scoped("", map[string]any{"section": "play"}, nil, nil, nil)
+	list = append(list, Tasks{{Name: "second", Module: second}}.Scoped("db", map[string]any{"section": "role"}, nil, nil, nil)...)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	if err := list.Run(ctx, rs); err != nil {
@@ -366,7 +366,7 @@ func TestPrepareRecursivelyMergesScopeDefaultsWithHostVars(t *testing.T) {
 		return nil
 	}}
 	defaults := map[string]any{"server": map[string]any{"port": 2222, "note": "from-role"}}
-	list := Tasks{{Name: "check", Module: module}}.Scoped("db", defaults, nil)
+	list := Tasks{{Name: "check", Module: module}}.Scoped("db", defaults, nil, nil, nil)
 	if err := list.Run(t.Context(), rs); err != nil {
 		t.Fatal(err)
 	}
