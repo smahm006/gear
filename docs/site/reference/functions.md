@@ -26,7 +26,7 @@ host when the task runs.
 A `!set` value that is one action and nothing else keeps the type of its
 result. Any surrounding text makes it a string. Variable assignment is refused.
 
-## Text
+## Text templates
 
 Text parameters also allow `if`, `range` and `with`. In text, `and` and `or`
 follow Go's truthiness and accept any type. In conditions and typed values they

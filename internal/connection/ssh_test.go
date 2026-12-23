@@ -239,14 +239,27 @@ func TestSSHCertificateAuthorityOutranksPlainKeys(t *testing.T) {
 
 func TestSSHInsecureHostKeysBypassesMismatch(t *testing.T) {
 	srv := startTestSSHServer(t, testSSHPassword)
-	host, cfg := newTestSSHHostWithKey(t, srv, srv.hostKeyLine(newTestEd25519Signer(t)))
-	cfg.InsecureHostKeys = true
+	for _, tc := range []struct {
+		name   string
+		enable bool
+	}{
+		{name: "default"},
+		{name: "enabled in inventory", enable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, cfg := newTestSSHHostWithKey(t, srv, srv.hostKeyLine(newTestEd25519Signer(t)))
+			cfg.InsecureHostKeys = true
 
-	conn := NewSSH(host, cfg)
-	if err := conn.Connect(context.Background()); err != nil {
-		t.Fatalf("Connect() error = %v, want --insecure-host-keys to bypass the mismatch", err)
+			if tc.enable {
+				host.Variables["gear_ssh_host_key_checking"] = true
+			}
+			conn := NewSSH(host, cfg)
+			if err := conn.Connect(t.Context()); err != nil {
+				t.Fatalf("Connect() error = %v, want --insecure-host-keys to bypass the mismatch", err)
+			}
+			conn.Close(t.Context())
+		})
 	}
-	conn.Close(context.Background())
 }
 
 func TestSSHContextCancellationAbortsCommand(t *testing.T) {

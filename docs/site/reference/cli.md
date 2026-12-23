@@ -59,8 +59,12 @@ counts as unset.
 | `--log` | `GEAR_LOG` |
 
 For one host, the [inventory connection keys](./schema#connection-keys)
-`gear_ssh_user`, `gear_ssh_port`, `gear_ssh_private_key` and
-`gear_ssh_host_key_checking` beat the flag and the environment.
+`gear_ssh_user`, `gear_ssh_port` and `gear_ssh_private_key` take precedence
+over the corresponding flags and environment variables.
+
+`--insecure-host-keys` disables host key verification for every host, even
+those with `gear_ssh_host_key_checking: true`. Without the flag, Gear checks
+each host's key unless its inventory setting is `false`.
 
 Other settings have their own order:
 

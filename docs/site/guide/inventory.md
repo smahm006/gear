@@ -87,13 +87,15 @@ Set these in `vars` on a host or a group.
 | `gear_ssh_host_key_checking` | `false` accepts any host key | Keys are checked |
 | `gear_sudo` | User to run tasks as, or `false` | `--sudo` |
 
-Here a value in the inventory beats the matching command-line option. These
-settings are read from the inventory alone. Play variables and `--extra-vars`
-do not change how Gear connects.
+Inventory values override the SSH user, port and private key options.
+The `--insecure-host-keys` flag disables verification for every host, even
+when the inventory sets `gear_ssh_host_key_checking` to `true`.
+Play variables and `--extra-vars` do not change how Gear connects.
 
 Gear picks one way to log in. A private key file is used if one is configured.
-Otherwise the SSH agent named by `SSH_AUTH_SOCK` is used. The password is tried
-only when neither is available.
+Otherwise Gear tries the agent socket from `--ssh-agent-socket` or
+`SSH_AUTH_SOCK`. It selects password authentication only if it has no key
+file and cannot connect to an agent. See [SSH authentication](../reference/cli#ssh-authentication).
 
 ::: warning
 Turning off host key checking removes your protection against a machine
