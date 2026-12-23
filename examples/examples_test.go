@@ -53,27 +53,21 @@ func TestEveryExampleFileParses(t *testing.T) {
 	}
 }
 
-// eventSink keeps the operator messages and predicted notifications of one run.
-type eventSink struct {
+type exampleRun struct {
 	messages      []string
 	notifications []string
+	counts        events.HostCounts
+	runtime       map[string]any
+	err           error
 }
 
-func (s *eventSink) Handle(env events.Envelope) {
+func (r *exampleRun) Handle(env events.Envelope) {
 	switch e := env.Event.(type) {
 	case events.TaskEcho:
-		s.messages = append(s.messages, e.Message)
+		r.messages = append(r.messages, e.Message)
 	case events.NotificationPreview:
-		s.notifications = append(s.notifications, e.Name)
+		r.notifications = append(r.notifications, e.Name)
 	}
-}
-
-// exampleRun is what one pass over the shipped playbook left behind.
-type exampleRun struct {
-	eventSink
-	counts  events.HostCounts
-	runtime map[string]any
-	err     error
 }
 
 // newExampleRunner isolates HOME and the working directory, stubs the host
@@ -105,7 +99,12 @@ func newExampleRunner(t *testing.T) func(check bool, extra_vars ...string) examp
 		if err := inv.Load(filepath.Join(root, "inventory/inventory.yml")); err != nil {
 			t.Fatal(err)
 		}
-		flags := &cli.Flags{PlaybookPath: filepath.Join(root, "playbook/playbook.yml"), Forks: 1, CheckMode: check, ExtraVars: extra_vars}
+		flags := &cli.Flags{
+			PlaybookPath: filepath.Join(root, "playbook/playbook.yml"),
+			Forks:        1,
+			CheckMode:    check,
+			ExtraVars:    extra_vars,
+		}
 		cfg := &cli.Config{}
 		book := playbook.NewPlaybook()
 		if err := book.Load(flags, cfg, inv); err != nil {
@@ -113,7 +112,7 @@ func newExampleRunner(t *testing.T) func(check bool, extra_vars ...string) examp
 		}
 		var result exampleRun
 		tally := events.NewTally()
-		rs := state.NewRunState(flags, cfg, inv, tally, &result.eventSink)
+		rs := state.NewRunState(flags, cfg, inv, tally, &result)
 		result.err = book.Run(t.Context(), rs)
 		rs.Stop()
 		result.counts = tally.Counts()["localhost"]
@@ -191,31 +190,41 @@ func TestApplicationServer(t *testing.T) {
 			t.Errorf("%s: preview notifications = %q, want %q", step.name, got.notifications, step.want_notification)
 		}
 
-		free_space, _ := got.runtime["free_space"].(map[string]any)
-		if step.check {
-			if free_space["skip_reason"] != "check_mode" || free_space["out"] != nil || free_space["rc"] != nil || free_space["err"] != nil {
-				t.Errorf("%s: free_space = %#v, want a skip without command results", step.name, free_space)
-			}
-		} else if free_space["out"] != "20000\n" || free_space["rc"] != 0 {
-			t.Errorf("%s: free_space = %#v, want 20000 and exit 0", step.name, free_space)
-		}
+		checkFreeSpace(t, step.name, got.runtime, step.check)
+		checkApplicationTree(t, step.name, config, step.want_mode)
+	}
+}
 
-		if step.want_mode == 0 {
-			assertAbsent(t, "app")
-			continue
+func checkFreeSpace(t *testing.T, name string, runtime map[string]any, preview bool) {
+	t.Helper()
+	free_space, _ := runtime["free_space"].(map[string]any)
+	if preview {
+		if free_space["skip_reason"] != "check_mode" || free_space["out"] != nil || free_space["rc"] != nil || free_space["err"] != nil {
+			t.Errorf("%s: free_space = %#v, want a skip without command results", name, free_space)
 		}
-		for _, path := range []string{"app", "app/config", "app/data", "app/logs"} {
-			if info, err := os.Stat(path); err != nil || !info.IsDir() {
-				t.Errorf("%s: stat %s = %v, want a directory", step.name, path, err)
-			}
+	} else if free_space["out"] != "20000\n" || free_space["rc"] != 0 {
+		t.Errorf("%s: free_space = %#v, want 20000 and exit 0", name, free_space)
+	}
+
+}
+
+func checkApplicationTree(t *testing.T, name, config string, want_mode os.FileMode) {
+	t.Helper()
+	if want_mode == 0 {
+		assertAbsent(t, "app")
+		return
+	}
+	for _, path := range []string{"app", "app/config", "app/data", "app/logs"} {
+		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+			t.Errorf("%s: stat %s = %v, want a directory", name, path, err)
 		}
-		info, err := os.Stat(config)
-		if err != nil {
-			t.Fatalf("%s: %v", step.name, err)
-		}
-		if got := info.Mode(); got != step.want_mode {
-			t.Errorf("%s: %s mode = %o, want %o", step.name, config, got, step.want_mode)
-		}
+	}
+	info, err := os.Stat(config)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if got := info.Mode(); got != want_mode {
+		t.Errorf("%s: %s mode = %o, want %o", name, config, got, want_mode)
 	}
 }
 
