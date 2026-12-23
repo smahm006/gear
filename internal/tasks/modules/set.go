@@ -8,6 +8,8 @@ package modules
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -49,6 +51,11 @@ func (s *Set) UnmarshalYAML(value *yamlx.Node) error {
 	for name := range fields.Vars {
 		if name == "item" || strings.HasPrefix(name, "gear_") {
 			return &ReservedVarNameError{Name: name}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(fields.Vars)) {
+		if err := validateSetValue(fields.Vars[name]); err != nil {
+			return fmt.Errorf("vars.%s: %w", name, err)
 		}
 	}
 	s.Vars = fields.Vars
@@ -99,6 +106,27 @@ func (s *Set) Execute(ctx context.Context, conn connection.Connection, req *exch
 	resp.Type = exchange.Validated
 	resp.Assignments = fields
 	return resp, nil
+}
+
+// validateSetValue parses every string resolveSetValue will later resolve.
+func validateSetValue(input any) error {
+	switch value := input.(type) {
+	case string:
+		return templar.ValidateExpression(value)
+	case []any:
+		for _, item := range value {
+			if err := validateSetValue(item); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(value)) {
+			if err := validateSetValue(value[key]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Resolve only source strings. A template result is already a final value.

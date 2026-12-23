@@ -3,6 +3,7 @@ package inventory
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -195,7 +196,6 @@ servers:
       vars:
         gear_sudo: false
     unset:
-      hosts: unset
 `
 	inv := NewInventory()
 	if err := inv.Load(writeInventory(t, yaml)); err != nil {
@@ -270,5 +270,17 @@ func TestGearSudoRejectsEmptyUsername(t *testing.T) {
 	path := writeInventory(t, "targets:\n  vars: {gear_sudo: ''}\n  hosts: [localhost]\n")
 	if err := NewInventory().Load(path); err == nil {
 		t.Error("Load accepted an empty gear_sudo username")
+	}
+}
+
+func TestLoadRejectsUnknownHostKey(t *testing.T) {
+	for _, body := range []string{
+		"web:\n  hosts:\n    web01:\n      varz: {a: 1}\n",
+		"web:\n  hosts:\n    - web01: {varz: {a: 1}}\n",
+	} {
+		err := NewInventory().Load(writeInventory(t, body))
+		if err == nil || !strings.Contains(err.Error(), `host "web01": unknown key "varz"`) {
+			t.Errorf("Inventory.Load(%q) = %v, want unknown host key error", body, err)
+		}
 	}
 }

@@ -176,3 +176,30 @@ func TestParseRejectsRetiredStrategyFlag(t *testing.T) {
 		t.Fatal("expected an error for the retired --strategy flag, got nil")
 	}
 }
+
+func TestParseSyntaxCheck(t *testing.T) {
+	tests := []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "alone", args: []string{"--syntax-check"}},
+		{name: "with check", args: []string{"--syntax-check", "--check"}, wantErr: "cannot be combined"},
+		{name: "after stray argument", args: []string{"-i", "inv.yml", "stray", "--syntax-check"}, wantErr: `unexpected argument "stray"`},
+		{name: "unquoted expression", args: []string{"--limit", "web", "AND", "db"}, wantErr: `unexpected argument "AND"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			flags, err := Parse(tt.args)
+			if tt.wantErr == "" {
+				if err != nil || !flags.SyntaxCheck {
+					t.Fatalf("Parse(%q) = %+v, %v, want SyntaxCheck", tt.args, flags, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("Parse(%q) error = %v, want %q", tt.args, err, tt.wantErr)
+			}
+		})
+	}
+}

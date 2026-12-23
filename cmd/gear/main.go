@@ -1,5 +1,6 @@
 // Command gear runs a playbook against an inventory. It validates the inputs
-// before starting the run and drains the event bus before exiting.
+// before starting the run and drains the event bus before exiting. With
+// --syntax-check it stops after validation.
 package main
 
 import (
@@ -65,6 +66,10 @@ func run(args []string) error {
 	cfg := cli.NewConfig(flags)
 	book := playbook.NewPlaybook()
 	if err := book.Load(flags, cfg, inv); err != nil {
+		return err
+	}
+	if flags.SyntaxCheck {
+		_, err := fmt.Println("syntax check passed:", flags.PlaybookPath)
 		return err
 	}
 

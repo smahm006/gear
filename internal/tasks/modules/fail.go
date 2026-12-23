@@ -29,6 +29,9 @@ func (f *Fail) UnmarshalYAML(value *yamlx.Node) error {
 	if err := yamlx.Decode(value, &fields); err != nil {
 		return err
 	}
+	if err := validateTemplate("msg", fields.Msg); err != nil {
+		return err
+	}
 	f.Msg = fields.Msg
 	return nil
 }

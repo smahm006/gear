@@ -27,6 +27,7 @@ type Play struct {
 	executionOrder engine.Strategy
 	// variableFiles preserves the declaration order of loaded files.
 	variableFiles []inventory.VarsFile
+	extraVars     map[string]interface{}
 	Name          string                 `yaml:"name"`
 	Groups        []string               `yaml:"groups"`
 	Variables     map[string]interface{} `yaml:"vars"`
@@ -65,7 +66,8 @@ func NewPlaybook() *Playbook {
 	return &Playbook{}
 }
 
-// Load validates all task lists and resolves tag selection before execution.
+// Load validates the whole playbook and the CLI's expressions and extra
+// variables, then resolves tag selection. It never contacts a host.
 func (p *Playbook) Load(flags *cli.Flags, cfg *cli.Config, inventory *inventory.Inventory) error {
 	yaml_data, err := os.ReadFile(flags.PlaybookPath)
 	if err != nil {
@@ -74,12 +76,22 @@ func (p *Playbook) Load(flags *cli.Flags, cfg *cli.Config, inventory *inventory.
 	if err := yamlx.Unmarshal(flags.PlaybookPath, yaml_data, p); err != nil {
 		return err
 	}
+	extra_vars, err := parseExtraVars(flags.ExtraVars)
+	if err != nil {
+		return err
+	}
 	search_path := roles.SearchPath(cfg.RolesPath, flags.PlaybookPath)
 	var all tasks.Tasks
 	for i := range *p {
 		play := &(*p)[i]
 		if err := play.prepare(flags, inventory, search_path); err != nil {
 			return err
+		}
+		play.extraVars = extra_vars
+		if flags.Limit != "" {
+			if _, err := resolveLimit(flags.Limit, inventory, play); err != nil {
+				return err
+			}
 		}
 		all = append(all, play.sequence...)
 	}
@@ -111,36 +123,41 @@ func (play *Play) prepare(flags *cli.Flags, inv *inventory.Inventory, search_pat
 	play.executionOrder = order
 	files, err := loadVarsFiles(flags.PlaybookPath, play.VarsFiles)
 	if err != nil {
-		return err
+		return play.wrap(flags, err)
 	}
 	play.variableFiles = files
 
 	handlerTasks, err := loadHandlersFiles(flags.PlaybookPath, play.HandlersFiles)
 	if err != nil {
-		return err
+		return play.wrap(flags, err)
 	}
 	handlerTasks = append(handlerTasks, play.InlineHandlers...)
 	if err := tasks.Validate(play.InlineHandlers, true, nil, nil); err != nil {
-		return fmt.Errorf("%s: play %q: %w", flags.PlaybookPath, play.Name, err)
+		return play.wrap(flags, err)
 	}
 	play.handlers = handlerTasks.Scoped("", play.Defaults, nil, nil, nil)
 
 	if err := tasks.Validate(play.PreTasks, false, nil, play.handlers); err != nil {
-		return fmt.Errorf("%s: play %q: %w", flags.PlaybookPath, play.Name, err)
+		return play.wrap(flags, err)
 	}
 	if err := tasks.Validate(play.PostTasks, false, nil, play.handlers); err != nil {
-		return fmt.Errorf("%s: play %q: %w", flags.PlaybookPath, play.Name, err)
+		return play.wrap(flags, err)
 	}
 	play.sequence = play.PreTasks.Scoped("", play.Defaults, nil, nil, play.handlers)
 	for _, spec := range play.Roles {
 		role := roles.NewRole(spec.Name, spec.Variables, spec.Tags)
 		if err := role.Load(search_path, play.handlers); err != nil {
-			return err
+			return play.wrap(flags, fmt.Errorf("role %q: %w", spec.Name, err))
 		}
 		play.sequence = append(play.sequence, role.ScopedTasks(play.Defaults, play.handlers)...)
 	}
 	play.sequence = append(play.sequence, play.PostTasks.Scoped("", play.Defaults, nil, nil, play.handlers)...)
 	return nil
+}
+
+// wrap adds the playbook and play an error was found in.
+func (play *Play) wrap(flags *cli.Flags, err error) error {
+	return fmt.Errorf("%s: play %q: %w", flags.PlaybookPath, play.Name, err)
 }
 
 // Run executes prepared plays in order and reuses connections across plays.
@@ -151,11 +168,6 @@ func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
 	for _, warning := range run_state.Inventory.Warnings {
 		run_state.Bus.Publish(events.Warning{Message: warning.String()})
 	}
-	extra_vars, err := parseExtraVars(flags.ExtraVars)
-	if err != nil {
-		return err
-	}
-
 	for index := range *p {
 		play := &(*p)[index]
 		run_state.Bus.Publish(events.PlayStart{Play: play.Name})
@@ -167,7 +179,7 @@ func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
 		if err := validateHosts(collected_hosts, play); err != nil {
 			return err
 		}
-		sources := inventory.PlayVars{Files: play.variableFiles, Inline: play.Variables, Extra: extra_vars}
+		sources := inventory.PlayVars{Files: play.variableFiles, Inline: play.Variables, Extra: play.extraVars}
 		run_state.Status = state.NewRunStatus(collected_hosts, sources, run_state.Runtime)
 		run_state.Status.PlaySudo = play.Sudo
 		run_state.Status.PlayExecutionOrder = play.executionOrder

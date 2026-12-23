@@ -216,6 +216,8 @@ func parseHostData(path, name string, data interface{}) (hostSpec, error) {
 			} else {
 				spec.env = values
 			}
+		default:
+			return spec, &ValidationError{Path: path, Err: fmt.Errorf("host %q: unknown key %q", name, key)}
 		}
 	}
 	return spec, nil

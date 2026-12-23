@@ -41,6 +41,9 @@ func (s *Shell) UnmarshalYAML(value *yamlx.Node) error {
 	if err != nil {
 		return err
 	}
+	if err := validateTemplate("cmd", shell.Cmd); err != nil {
+		return err
+	}
 	*s = *shell
 	return nil
 }

@@ -26,16 +26,16 @@ func (e *PlayValidationError) Error() string {
 }
 
 func validateGroups(inventory *inventory.Inventory, play *Play) error {
+	all := false
 	for _, group_name := range play.Groups {
 		if group_name == "all" {
-			play.Groups = slices.Sorted(maps.Keys(inventory.Groups))
-			break
-		} else {
-			_, ok := inventory.LookupGroup(group_name)
-			if !ok {
-				return &PlayValidationError{Name: play.Name, Err: fmt.Errorf("at least one referenced group (%s) is not found in inventory", group_name)}
-			}
+			all = true
+		} else if _, ok := inventory.LookupGroup(group_name); !ok {
+			return &PlayValidationError{Name: play.Name, Err: fmt.Errorf("at least one referenced group (%s) is not found in inventory", group_name)}
 		}
+	}
+	if all {
+		play.Groups = slices.Sorted(maps.Keys(inventory.Groups))
 	}
 	return nil
 }

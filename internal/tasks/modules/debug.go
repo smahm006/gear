@@ -88,6 +88,9 @@ func (d *Debug) UnmarshalYAML(value *yamlx.Node) error {
 			paths = append(paths, node.Value)
 		}
 	}
+	if err := validateTemplate("msg", fields.Msg); err != nil {
+		return err
+	}
 	d.hasMessage = has_message
 	d.Vars = paths
 	d.Msg = fields.Msg

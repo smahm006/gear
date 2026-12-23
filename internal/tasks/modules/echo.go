@@ -37,6 +37,9 @@ func (e *Echo) UnmarshalYAML(value *yamlx.Node) error {
 	if fields.Msg == "" {
 		return &MissingMsgError{}
 	}
+	if err := validateTemplate("msg", fields.Msg); err != nil {
+		return err
+	}
 	e.Msg = fields.Msg
 	return nil
 }

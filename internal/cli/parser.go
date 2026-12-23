@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -34,6 +35,7 @@ type Flags struct {
 	KnownHostsPath string
 	SSHPort        string
 	CheckMode      bool
+	SyntaxCheck    bool
 	Forks          int
 	// ExecutionOrder is empty unless the operator supplied an override.
 	ExecutionOrder   string
@@ -57,6 +59,7 @@ Options:
         --ssh-port PORT         Default ssh port for hosts that don't set one.
         --sudo USER             Run tasks as USER via sudo.
         --check                 Report what would change, without changing it.
+        --syntax-check          Validate inventory and playbook offline, then exit.
         --forks N               Maximum number of hosts to act on concurrently (default 20).
         --execution-order NAME  Host advancement: task or host (default task).
         --insecure-host-keys    Skip known_hosts verification.
@@ -142,6 +145,7 @@ func Parse(args []string) (*Flags, error) {
 	fs.StringVar(&p.KnownHostsPath, "known-hosts", "", "path to known_hosts file")
 	fs.StringVar(&p.SSHPort, "ssh-port", "", "default ssh port")
 	fs.BoolVar(&p.CheckMode, "check", false, "report what would change, without changing it")
+	fs.BoolVar(&p.SyntaxCheck, "syntax-check", false, "validate inventory and playbook offline")
 	fs.IntVar(&p.Forks, "forks", defaultForks, "maximum number of hosts to act on concurrently")
 	fs.Func("execution-order", "host advancement: task or host (default task)", func(value string) error {
 		if value != ExecutionOrderTask && value != ExecutionOrderHost {
@@ -158,6 +162,14 @@ func Parse(args []string) (*Flags, error) {
 
 	if err := fs.Parse(remaining_args); err != nil {
 		return nil, err
+	}
+	// Parsing stops at the first positional argument. Ignoring the rest would
+	// drop flags such as --check and run the playbook for real.
+	if rest := fs.Args(); len(rest) > 0 && args[0] != "help" && args[0] != "version" {
+		return nil, fmt.Errorf("unexpected argument %q", rest[0])
+	}
+	if p.SyntaxCheck && p.CheckMode {
+		return nil, errors.New("--syntax-check cannot be combined with --check")
 	}
 
 	return p, nil

@@ -146,6 +146,9 @@ func (a *Assert) UnmarshalYAML(value *yamlx.Node) error {
 		conditions[i] = condition
 	}
 
+	if err := validateTemplate("msg", fields.Msg); err != nil {
+		return err
+	}
 	a.Selector = selector
 	a.Exprs = exprs
 	a.Conditions = conditions

@@ -1,0 +1,140 @@
+package main
+
+import (
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+const commandName = "gear-under-test"
+
+// The test binary stands in for gear, under that name, so exit codes are
+// observed for real.
+func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == commandName {
+		main()
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// countConnections listens on a sentinel socket and hangs up on every caller.
+func countConnections(t *testing.T, network, address string) (net.Addr, *atomic.Int32) {
+	t.Helper()
+	listener, err := net.Listen(network, address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	count := new(atomic.Int32)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			count.Add(1)
+			conn.Close()
+		}
+	}()
+	return listener.Addr(), count
+}
+
+func TestSyntaxCheckStaysOffline(t *testing.T) {
+	dir := t.TempDir()
+	ssh, dials := countConnections(t, "tcp", "127.0.0.1:0")
+	agent, agent_calls := countConnections(t, "unix", filepath.Join(dir, "agent"))
+	command_marker := filepath.Join(dir, "command ran")
+	log_path := filepath.Join(dir, "events.jsonl")
+
+	// Any shell or sudo a local task or discovery reached for leaves a mark.
+	sentinel := "#!/bin/sh\n: > '" + command_marker + "'\nexit 1\n"
+	files := map[string]string{
+		"bin/sh":   sentinel,
+		"bin/sudo": sentinel,
+		"inventory.yml": "web:\n  hosts:\n    remote:\n      vars: {gear_ssh_hostname: 127.0.0.1, gear_ssh_port: " +
+			strconv.Itoa(ssh.(*net.TCPAddr).Port) + "}\n    localhost:\n      vars: {gear_connection: local}\n",
+		"site.yml": "- groups: [web]\n  pre:\n    - !facts {}\n    - !shell {cmd: 'echo {{ .only_known_at_run_time }}'}\n" +
+			"    - !echo {msg: '{{ .later }}', with: {delegate_to: '{{ .later }}'}}\n",
+		"broken.yml": "- groups: [web]\n  pre: [!shell {cmd: '{{'}]\n",
+	}
+	for name, body := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(dir, commandName)
+	if err := os.Symlink(self, binary); err != nil {
+		t.Fatal(err)
+	}
+
+	gear := func(t *testing.T, book string, args ...string) (stdout, stderr string, code int) {
+		t.Helper()
+		args = append([]string{
+			"-i", filepath.Join(dir, "inventory.yml"), "-p", filepath.Join(dir, book),
+			"--ssh-key", filepath.Join(dir, "missing key"), "--known-hosts", filepath.Join(dir, "missing known hosts"),
+			"--log", log_path,
+		}, args...)
+		command := exec.CommandContext(t.Context(), binary, args...)
+		command.Env = []string{"HOME=" + dir, "PATH=" + filepath.Join(dir, "bin"), "SSH_AUTH_SOCK=" + agent.String()}
+		var out, errs strings.Builder
+		command.Stdout, command.Stderr = &out, &errs
+		var exit *exec.ExitError
+		if err := command.Run(); err != nil && !errors.As(err, &exit) {
+			t.Fatal(err)
+		}
+		return out.String(), errs.String(), command.ProcessState.ExitCode()
+	}
+
+	stdout, stderr, code := gear(t, "site.yml", "--syntax-check")
+	if code != 0 || !strings.HasPrefix(stdout, "syntax check passed: ") || stderr != "" {
+		t.Errorf("valid book: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	stdout, stderr, code = gear(t, "broken.yml", "--syntax-check")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "broken.yml:2:") {
+		t.Errorf("broken book: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if _, stderr, code = gear(t, "site.yml", "--syntax-check", "--check"); code != 1 || !strings.Contains(stderr, "cannot be combined") {
+		t.Errorf("with --check: exit %d, stderr %q", code, stderr)
+	}
+	if dials.Load() != 0 || agent_calls.Load() != 0 {
+		t.Errorf("syntax check made %d connections and %d agent calls, want none", dials.Load(), agent_calls.Load())
+	}
+	for _, path := range []string{command_marker, log_path} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("syntax check created %s (stat error %v)", path, err)
+		}
+	}
+
+	// A passing syntax check says nothing about reaching the hosts.
+	if stdout, stderr, code = gear(t, "site.yml", "--check"); code != 1 {
+		t.Errorf("real check: exit %d, stdout %q, stderr %q, want failure", code, stdout, stderr)
+	}
+}
+
+func TestSyntaxCheckRequiresBothInputs(t *testing.T) {
+	for _, tt := range []struct{ flag, want string }{
+		{"-p", "no inventory path"},
+		{"-i", "no playbook path"},
+	} {
+		err := run([]string{tt.flag, "unused.yml", "--syntax-check"})
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("run with only %s = %v, want %q", tt.flag, err, tt.want)
+		}
+	}
+}

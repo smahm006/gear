@@ -61,14 +61,23 @@ func (r *hostResolver) All() (expression.Set, error) {
 	return expression.NewSet(hosts...), nil
 }
 
-func getHostsGivenLimit(limit string, run_state *state.RunState, play *Play) (map[string]*inventory.Host, error) {
+// resolveLimit returns the names of play's hosts that limit selects.
+func resolveLimit(limit string, inv *inventory.Inventory, play *Play) (expression.Set, error) {
 	node, err := expression.Parse(limit)
 	if err != nil {
 		return nil, &LimitValidationError{Limit: limit, Err: err}
 	}
-	resolved, err := expression.Eval(node, &hostResolver{inv: run_state.Inventory, play: play})
+	resolved, err := expression.Eval(node, &hostResolver{inv: inv, play: play})
 	if err != nil {
 		return nil, &LimitValidationError{Limit: limit, Err: err}
+	}
+	return resolved, nil
+}
+
+func getHostsGivenLimit(limit string, run_state *state.RunState, play *Play) (map[string]*inventory.Host, error) {
+	resolved, err := resolveLimit(limit, run_state.Inventory, play)
+	if err != nil {
+		return nil, err
 	}
 
 	limited := make(map[string]*inventory.Host, len(resolved))

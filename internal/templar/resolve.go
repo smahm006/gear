@@ -37,20 +37,37 @@ func (e *UnavailableSkippedFieldError) Error() string {
 // result and reparses it. Any other shape, including plain text with no
 // actions at all, renders through Render and returns a string.
 func Resolve(text string, vars map[string]interface{}) (interface{}, error) {
-	trees, err := parseText("template", text)
+	trees, action, err := parseExpression(text)
 	if err != nil {
 		return nil, err
 	}
-	nodes := trees["template"].Root.Nodes
-	if len(trees) == 1 && len(nodes) == 1 {
-		if action, ok := nodes[0].(*parse.ActionNode); ok {
-			if hasAssignment(action.Pipe) {
-				return nil, &DisallowedConstructError{Construct: "variable assignment"}
-			}
-			return evalPipe(action.Pipe, vars)
-		}
+	if action != nil {
+		return evalPipe(action.Pipe, vars)
 	}
 	return render(text, trees, vars)
+}
+
+// ValidateExpression rejects what Resolve would reject without any variables.
+func ValidateExpression(text string) error {
+	_, _, err := parseExpression(text)
+	return err
+}
+
+// parseExpression parses text for Resolve. action is nil unless text is
+// exactly one template action.
+func parseExpression(text string) (trees map[string]*parse.Tree, action *parse.ActionNode, err error) {
+	trees, err = parseText("template", text)
+	if err != nil {
+		return nil, nil, err
+	}
+	nodes := trees["template"].Root.Nodes
+	if len(trees) == 1 && len(nodes) == 1 {
+		action, _ = nodes[0].(*parse.ActionNode)
+	}
+	if action != nil && hasAssignment(action.Pipe) {
+		return nil, nil, &DisallowedConstructError{Construct: "variable assignment"}
+	}
+	return trees, action, nil
 }
 
 // evalPipe evaluates a single action's pipeline natively, chaining each

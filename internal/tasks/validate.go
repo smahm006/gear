@@ -3,6 +3,7 @@ package tasks
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/smahm006/gear/internal/templar"
@@ -12,14 +13,22 @@ import (
 type ValidationError struct {
 	Name         string
 	Line, Column int
-	Err          error
+	// Blocks names the enclosing blocks, outermost first.
+	Blocks []string
+	Err    error
 }
 
 func (e *ValidationError) Error() string {
+	var b strings.Builder
 	if e.Line != 0 {
-		return fmt.Sprintf("%d:%d: validating task %q: %v", e.Line, e.Column, e.Name, e.Err)
+		fmt.Fprintf(&b, "%d:%d: ", e.Line, e.Column)
 	}
-	return fmt.Sprintf("validating task %q: %v", e.Name, e.Err)
+	fmt.Fprintf(&b, "validating task %q", e.Name)
+	for _, block := range slices.Backward(e.Blocks) {
+		fmt.Fprintf(&b, " in block %q", block)
+	}
+	fmt.Fprintf(&b, ": %v", e.Err)
+	return b.String()
 }
 
 func (t *Task) invalid(err error) error {
@@ -118,6 +127,11 @@ func validateList(ts Tasks, kind taskContext, roleHandlers, playHandlers Tasks) 
 				return t.invalid(&UnmatchedNotifyError{Name: name})
 			}
 		}
+		if t.With != nil {
+			if err := templar.ValidateSyntax(t.With.DelegateTo); err != nil {
+				return t.invalid(fmt.Errorf("with.delegate_to: %w", err))
+			}
+		}
 		if err := validateItemsLiteral(t.items(), t.key()); err != nil {
 			return t.invalid(err)
 		}
@@ -127,6 +141,10 @@ func validateList(ts Tasks, kind taskContext, roleHandlers, playHandlers Tasks) 
 				child_kind = handlerChild
 			}
 			if err := validateList(t.Block.Tasks, child_kind, roleHandlers, playHandlers); err != nil {
+				var invalid *ValidationError
+				if errors.As(err, &invalid) {
+					invalid.Blocks = append([]string{t.Name}, invalid.Blocks...)
+				}
 				return err
 			}
 			if err := validateBlockSaves(t); err != nil {
