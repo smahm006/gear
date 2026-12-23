@@ -81,12 +81,6 @@ for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key"; done
 Every fingerprint from your machine must appear in the console output. Stop if
 one differs.
 
-::: tip Record every key type
-Keep all the scanned lines. Gear may negotiate a different key type from the
-one `ssh` prefers, and then fails with `knownhosts: key mismatch` even though
-`ssh` connects.
-:::
-
 Confirm that the login works with those keys.
 
 ```sh

@@ -24,8 +24,9 @@ type testSSHServer struct {
 
 // startTestSSHServer starts the server and registers its shutdown with
 // t.Cleanup. password is the only credential accepted; every other
-// password or public key is rejected.
-func startTestSSHServer(t *testing.T, password string) *testSSHServer {
+// password or public key is rejected. The server always holds an ed25519 host
+// key and also offers any extra ones.
+func startTestSSHServer(t *testing.T, password string, extra ...ssh.Signer) *testSSHServer {
 	t.Helper()
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
@@ -46,6 +47,9 @@ func startTestSSHServer(t *testing.T, password string) *testSSHServer {
 		},
 	}
 	config.AddHostKey(signer)
+	for _, key := range extra {
+		config.AddHostKey(key)
+	}
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

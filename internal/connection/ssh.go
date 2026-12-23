@@ -50,6 +50,7 @@ func (s *SSH) Connect(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to connect to host %s: %w", s.Host.Name, err)
 	}
+	clientConfig.HostKeyAlgorithms = hostKeyAlgorithms(callback, addr, conn.RemoteAddr())
 	// The handshake takes no context. Closing the socket is the only way to
 	// interrupt one with a peer that accepts the connection and goes silent.
 	// The agent may be waiting on the user to approve a signature.

@@ -2,6 +2,12 @@ package connection
 
 import (
 	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
 	"errors"
 	"io"
 	"net"
@@ -15,6 +21,8 @@ import (
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/tasks/exchange"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 const testSSHPassword = "hunter2"
@@ -164,6 +172,99 @@ func TestSSHKnownHostsMismatchRefuses(t *testing.T) {
 	if err == nil {
 		t.Fatal("Connect() error = nil, want a host key mismatch")
 	}
+}
+
+// A server usually holds several host keys while known_hosts records only one
+// of them, so the client has to ask for a type it can verify.
+func TestSSHNegotiatesRecordedHostKeyType(t *testing.T) {
+	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generating ecdsa key: %v", err)
+	}
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generating rsa key: %v", err)
+	}
+	ecdsaSigner := testSigner(t, ecdsaKey)
+	rsaSigner := testSigner(t, rsaKey)
+	srv := startTestSSHServer(t, testSSHPassword, ecdsaSigner, rsaSigner)
+	addr := knownhosts.Normalize(srv.addr)
+
+	tests := []struct {
+		name    string
+		line    string
+		wantErr bool
+	}{
+		{name: "ed25519", line: srv.knownHostsLine(srv.addr)},
+		{name: "ecdsa", line: knownhosts.Line([]string{addr}, ecdsaSigner.PublicKey())},
+		{name: "rsa", line: knownhosts.Line([]string{addr}, rsaSigner.PublicKey())},
+		{name: "changed key", line: wrongHostKeyLine(t, srv.addr), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			host, cfg := newTestSSHHost(t, srv)
+			if err := os.WriteFile(cfg.KnownHostsPath, []byte(tt.line+"\n"), 0o600); err != nil {
+				t.Fatalf("writing known_hosts: %v", err)
+			}
+
+			conn := NewSSH(host, cfg)
+			err := conn.Connect(context.Background())
+			defer conn.Close(context.Background())
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Connect() error = %v, wantErr %t", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// Preferring the recorded key types must not demote certificates, or a host
+// trusted through @cert-authority would present a plain key and be refused.
+func TestSSHCertificateAuthorityOutranksPlainKeys(t *testing.T) {
+	_, caPrivate, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generating authority key: %v", err)
+	}
+	ca := testSigner(t, caPrivate)
+	_, hostPrivate, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generating certified key: %v", err)
+	}
+	certified := testSigner(t, hostPrivate)
+	cert := &ssh.Certificate{
+		Key:             certified.PublicKey(),
+		CertType:        ssh.HostCert,
+		ValidPrincipals: []string{"127.0.0.1"},
+		ValidBefore:     ssh.CertTimeInfinity,
+	}
+	if err := cert.SignCert(rand.Reader, ca); err != nil {
+		t.Fatalf("signing host certificate: %v", err)
+	}
+	certSigner, err := ssh.NewCertSigner(cert, certified)
+	if err != nil {
+		t.Fatalf("building certificate signer: %v", err)
+	}
+
+	srv := startTestSSHServer(t, testSSHPassword, certSigner)
+	host, cfg := newTestSSHHost(t, srv)
+	line := "@cert-authority " + knownhosts.Line([]string{knownhosts.Normalize(srv.addr)}, ca.PublicKey())
+	if err := os.WriteFile(cfg.KnownHostsPath, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatalf("writing known_hosts: %v", err)
+	}
+
+	conn := NewSSH(host, cfg)
+	if err := conn.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect() error = %v", err)
+	}
+	conn.Close(context.Background())
+}
+
+func testSigner(t *testing.T, key crypto.Signer) ssh.Signer {
+	t.Helper()
+	signer, err := ssh.NewSignerFromSigner(key)
+	if err != nil {
+		t.Fatalf("building signer: %v", err)
+	}
+	return signer
 }
 
 func TestSSHInsecureHostKeysBypassesMismatch(t *testing.T) {
