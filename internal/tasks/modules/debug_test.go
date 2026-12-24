@@ -8,8 +8,8 @@ import (
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
-	"github.com/smahm006/gear/internal/tasks/exchange"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -155,9 +155,9 @@ func TestDebugExecuteRejectsUndefinedPath(t *testing.T) {
 	if err == nil {
 		t.Fatal("Execute: want an error for an undefined path")
 	}
-	var undefined *templar.UndefinedPathError
+	var undefined *templatex.UndefinedPathError
 	if !errors.As(err, &undefined) {
-		t.Fatalf("Execute error = %T %v, want *templar.UndefinedPathError", err, err)
+		t.Fatalf("Execute error = %T %v, want *templatex.UndefinedPathError", err, err)
 	}
 }
 

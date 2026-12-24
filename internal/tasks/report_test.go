@@ -11,9 +11,9 @@ import (
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -118,7 +118,7 @@ func TestReportApplyNeverMasksAnExistingResponseError(t *testing.T) {
 	}
 }
 
-func mustCondition(t *testing.T, expr string) *templar.Condition {
+func mustCondition(t *testing.T, expr string) *templatex.Condition {
 	t.Helper()
 	c, err := parseReportExpr("test", nodeFor(t, expr))
 	if err != nil {
@@ -212,7 +212,7 @@ func TestReportInfrastructureFailureCannotBeMasked(t *testing.T) {
 func TestReportKeepsASkippedConditionSkipped(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
-	skip, err := templar.ParseCondition("false")
+	skip, err := templatex.ParseCondition("false")
 	if err != nil {
 		t.Fatalf("ParseCondition: %v", err)
 	}

@@ -3,7 +3,7 @@ package tasks
 import (
 	"time"
 
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 

@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/tasks/exchange"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -58,7 +58,7 @@ func (e *Echo) Remove(ctx context.Context, conn connection.Connection, req *exch
 
 // Execute renders the message without changing host state.
 func (e *Echo) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	message, err := templar.Render(e.Msg, vars)
+	message, err := templatex.Render(e.Msg, vars)
 	if err != nil {
 		return nil, err
 	}

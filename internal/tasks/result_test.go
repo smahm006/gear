@@ -8,8 +8,8 @@ import (
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/events"
-	"github.com/smahm006/gear/internal/tasks/exchange"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
 // fieldsModule reports a fixed verdict and fields, letting a test control
@@ -46,7 +46,7 @@ func TestConditionSkipSavesSkipReasonAndUnavailableOutput(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
 
-	condition, err := templar.ParseCondition("false")
+	condition, err := templatex.ParseCondition("false")
 	if err != nil {
 		t.Fatalf("ParseCondition: %v", err)
 	}
@@ -69,10 +69,10 @@ func TestConditionSkipSavesSkipReasonAndUnavailableOutput(t *testing.T) {
 		t.Fatalf("saved[out] = %v, want absent - the producing task never ran", saved["out"])
 	}
 
-	_, err = templar.Resolve("{{ .cpu.out }}", rs.Status.HostVariables["localhost"])
-	var unavailable *templar.UnavailableSkippedFieldError
+	_, err = templatex.Resolve("{{ .cpu.out }}", rs.Status.HostVariables["localhost"])
+	var unavailable *templatex.UnavailableSkippedFieldError
 	if !errors.As(err, &unavailable) {
-		t.Fatalf("Resolve(.cpu.out) = %v, want *templar.UnavailableSkippedFieldError", err)
+		t.Fatalf("Resolve(.cpu.out) = %v, want *templatex.UnavailableSkippedFieldError", err)
 	}
 }
 

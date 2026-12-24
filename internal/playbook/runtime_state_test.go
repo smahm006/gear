@@ -9,6 +9,7 @@ import (
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/variables"
 )
 
 const threeHostInventoryYAML = `
@@ -109,10 +110,10 @@ func TestRunStatusResetsSelectionAndFailureStatePerPlay(t *testing.T) {
 	rs.Runtime["a"]["trail"] = "from-play-one"
 
 	hosts := map[string]*inventory.Host{"a": rs.Inventory.Hosts["a"]}
-	status1 := state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
+	status1 := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
 	status1.FailedHosts["a"] = hosts["a"]
 
-	status2 := state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
+	status2 := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
 	if len(status2.FailedHosts) != 0 {
 		t.Errorf("new play's FailedHosts = %v, want empty - failure state must not leak across plays", status2.FailedHosts)
 	}
@@ -142,7 +143,7 @@ func TestRuntimeWritesIsolatedAcrossHostsUnderRace(t *testing.T) {
 			for iter := 0; iter < 50; iter++ {
 				rs.Runtime[name]["nested"] = map[string]any{"owner": name, "iter": iter}
 				hosts := map[string]*inventory.Host{name: rs.Inventory.Hosts[name]}
-				status := state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
+				status := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
 				nested, ok := status.HostVariables[name]["nested"].(map[string]any)
 				if !ok || nested["owner"] != name {
 					t.Errorf("host %q resolved nested.owner = %v, want %q (no cross-host leakage)", name, nested["owner"], name)
@@ -157,7 +158,7 @@ func TestRuntimeWritesIsolatedAcrossHostsUnderRace(t *testing.T) {
 
 	for _, name := range names {
 		hosts := map[string]*inventory.Host{name: rs.Inventory.Hosts[name]}
-		status := state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
+		status := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
 		nested := status.HostVariables[name]["nested"].(map[string]any)
 		if nested["owner"] != name {
 			t.Errorf("after all writes, host %q final nested.owner = %v, want %q (prior mutated snapshot must not have aliased the store)", name, nested["owner"], name)

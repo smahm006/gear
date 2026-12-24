@@ -3,7 +3,7 @@ package engine
 import (
 	"context"
 
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 )
 
 // blockResult belongs to one host and contains only direct children.

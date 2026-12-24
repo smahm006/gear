@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 )
 
 // Module describes a read-only query and the actions the engine can choose from its

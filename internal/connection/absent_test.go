@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 )
 
 func TestAbsentExecutesWithoutTouchingAMachine(t *testing.T) {

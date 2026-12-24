@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"github.com/smahm006/gear/internal/events"
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
 func TestTaskRunLoopKeyedLookupByName(t *testing.T) {
@@ -26,7 +26,7 @@ func TestTaskRunLoopKeyedLookupByName(t *testing.T) {
 	}
 
 	vars := rs.Status.HostVariables["localhost"]
-	redisOut, err := templar.Lookup(vars, "services.results.redis.out")
+	redisOut, err := templatex.Lookup(vars, "services.results.redis.out")
 	if err != nil {
 		t.Fatalf("Lookup(services.results.redis.out): %v", err)
 	}
@@ -50,7 +50,7 @@ func TestTaskRunLoopUnkeyedLookupByIndex(t *testing.T) {
 	}
 
 	vars := rs.Status.HostVariables["localhost"]
-	byIndex, err := templar.Resolve("{{ (index .services.results 2).out }}", vars)
+	byIndex, err := templatex.Resolve("{{ (index .services.results 2).out }}", vars)
 	if err != nil {
 		t.Fatalf("index lookup: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestTaskRunLoopDirectDictionarySortedAndNestedAccess(t *testing.T) {
 	}
 
 	vars := rs.Status.HostVariables["localhost"]
-	out, err := templar.Lookup(vars, "ports.results.nginx.item.value")
+	out, err := templatex.Lookup(vars, "ports.results.nginx.item.value")
 	if err != nil {
 		t.Fatalf("Lookup(ports.results.nginx.item.value): %v", err)
 	}
@@ -137,7 +137,7 @@ func TestTaskRunLoopPerItemConditionSkipsUnavailableOutputDiagnostic(t *testing.
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
 
-	condition, err := templar.ParseCondition(`ne .item "b"`)
+	condition, err := templatex.ParseCondition(`ne .item "b"`)
 	if err != nil {
 		t.Fatalf("ParseCondition: %v", err)
 	}
@@ -153,15 +153,15 @@ func TestTaskRunLoopPerItemConditionSkipsUnavailableOutputDiagnostic(t *testing.
 	}
 
 	vars := rs.Status.HostVariables["localhost"]
-	skipped, err := templar.Resolve("{{ (index .out.results 1).skipped }}", vars)
+	skipped, err := templatex.Resolve("{{ (index .out.results 1).skipped }}", vars)
 	if err != nil {
 		t.Fatalf("resolve results[1].skipped: %v", err)
 	}
 	if skipped != true {
 		t.Fatalf("results[1].skipped = %v, want true - item b's condition is false", skipped)
 	}
-	_, err = templar.Resolve("{{ (index .out.results 1).rc }}", vars)
-	var unavailable *templar.UnavailableSkippedFieldError
+	_, err = templatex.Resolve("{{ (index .out.results 1).rc }}", vars)
+	var unavailable *templatex.UnavailableSkippedFieldError
 	if !errors.As(err, &unavailable) {
 		t.Fatalf("resolve results[1].rc error = %v, want *UnavailableSkippedFieldError - same diagnostic as a top-level skip", err)
 	}

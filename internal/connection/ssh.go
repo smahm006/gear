@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/inventory"
-	"github.com/smahm006/gear/internal/tasks/exchange"
 	"golang.org/x/crypto/ssh"
 )
 

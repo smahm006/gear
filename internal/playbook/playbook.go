@@ -19,6 +19,7 @@ import (
 	"github.com/smahm006/gear/internal/roles"
 	"github.com/smahm006/gear/internal/tasks"
 	"github.com/smahm006/gear/internal/tasks/modules"
+	"github.com/smahm006/gear/internal/variables"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -28,7 +29,7 @@ type Play struct {
 	// executionOrder holds the CLI override, play setting or default task order.
 	executionOrder engine.Strategy
 	// variableFiles preserves the declaration order of loaded files.
-	variableFiles []inventory.VarsFile
+	variableFiles []variables.File
 	extraVars     map[string]interface{}
 	Name          string                 `yaml:"name"`
 	Groups        []string               `yaml:"groups"`
@@ -77,7 +78,7 @@ func (p *Playbook) Load(flags *cli.Flags, cfg *cli.Config, inventory *inventory.
 	if len(*p) == 0 {
 		return &yamlx.Error{Path: flags.PlaybookPath, Line: 1, Column: 1, Msg: "playbook must contain at least one play"}
 	}
-	extra_vars, err := parseExtraVars(flags.ExtraVars)
+	extra_vars, err := variables.ParseExtra(flags.ExtraVars)
 	if err != nil {
 		return err
 	}
@@ -123,7 +124,7 @@ func (play *Play) prepare(flags *cli.Flags, inv *inventory.Inventory, search_pat
 		return fmt.Errorf("%s: %w", flags.PlaybookPath, err)
 	}
 	play.executionOrder = order
-	files, err := loadVarsFiles(flags.PlaybookPath, play.VarsFiles)
+	files, err := variables.LoadFiles(flags.PlaybookPath, play.VarsFiles)
 	if err != nil {
 		return play.wrap(flags, err)
 	}
@@ -192,7 +193,7 @@ func (p *Playbook) Run(ctx context.Context, run_state *state.RunState) error {
 		if err := validateHosts(collected_hosts, play); err != nil {
 			return err
 		}
-		sources := inventory.PlayVars{Files: play.variableFiles, Inline: play.Variables, Extra: play.extraVars}
+		sources := variables.Sources{Files: play.variableFiles, Inline: play.Variables, Extra: play.extraVars}
 		run_state.Status = state.NewRunStatus(collected_hosts, sources, run_state.Runtime)
 		run_state.Status.PlaySudo = play.Sudo
 		run_state.Status.PlayExecutionOrder = play.executionOrder

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 )
 
 // Task is one item in a play's task list: a name for reporting and the

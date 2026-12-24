@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/tasks/exchange"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -54,7 +54,7 @@ func (f *Fail) Remove(ctx context.Context, conn connection.Connection, req *exch
 func (f *Fail) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	message := defaultFailMessage
 	if f.Msg != "" {
-		rendered, err := templar.Render(f.Msg, vars)
+		rendered, err := templatex.Render(f.Msg, vars)
 		if err != nil {
 			return nil, err
 		}

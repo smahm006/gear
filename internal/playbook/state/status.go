@@ -10,8 +10,8 @@ import (
 
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/inventory"
-	"github.com/smahm006/gear/internal/merge"
 	"github.com/smahm006/gear/internal/tasks/modules"
+	"github.com/smahm006/gear/internal/variables"
 )
 
 // RunStatus holds the hosts and variables of one play.
@@ -20,22 +20,22 @@ type RunStatus struct {
 	FailedHosts map[string]*inventory.Host
 	// HostVariables holds the effective values at play entry and after saves.
 	HostVariables map[string]map[string]interface{}
-	sources       inventory.PlayVars
+	sources       variables.Sources
 	// PlaySudo holds the play's escalation setting.
 	PlaySudo modules.SudoSetting
 	// PlayExecutionOrder includes any explicit CLI override.
 	PlayExecutionOrder engine.Strategy
 	// Warnings collects duplicate-tier notices found while layering play
 	// vars and extra-vars onto each host's already-resolved variables.
-	Warnings []inventory.DuplicateVarWarning
+	Warnings []variables.DuplicateWarning
 }
 
 // NewRunStatus resolves the selected hosts and starts a fresh failure list.
-func NewRunStatus(hosts map[string]*inventory.Host, sources inventory.PlayVars, runtime map[string]map[string]any) *RunStatus {
+func NewRunStatus(hosts map[string]*inventory.Host, sources variables.Sources, runtime map[string]variables.Runtime) *RunStatus {
 	host_vars := make(map[string]map[string]interface{}, len(hosts))
-	var warnings []inventory.DuplicateVarWarning
+	var warnings []variables.DuplicateWarning
 	for _, name := range slices.Sorted(maps.Keys(hosts)) {
-		resolved := sources.ResolveHostVariables(hosts[name], runtime[name])
+		resolved := sources.Resolve(hosts[name].VariableInput(), runtime[name])
 		host_vars[name] = resolved.Values
 		warnings = append(warnings, resolved.Warnings...)
 	}
@@ -52,21 +52,12 @@ func NewRunStatus(hosts map[string]*inventory.Host, sources inventory.PlayVars, 
 // Save replaces whole runtime values. The effective view and persisted
 // result own independent snapshots, even when a CLI value masks the save.
 func (rs *RunState) Save(host string, values map[string]any) {
-	for key, value := range values {
-		rs.Runtime[host][key] = merge.Copy(value)
-		if _, masked := rs.Status.sources.Extra[key]; !masked {
-			rs.Status.HostVariables[host][key] = merge.Copy(value)
-		}
-	}
+	rs.Runtime[host].Save(values, rs.Status.HostVariables[host], rs.Status.sources.Extra)
 }
 
-// TaskVariables gives a worker a private view. A saved dictionary must
-// never inherit fields from a play or role default of the same name.
+// TaskVariables gives a worker a private view for one task attempt.
 func (rs *RunState) TaskVariables(host string, defaults map[string]any) map[string]any {
-	vars := rs.Status.sources.ScopedDefaults(rs.Status.Hosts[host], defaults)
-	for key := range rs.Runtime[host] {
-		delete(vars, key)
-	}
-	merge.Overlay(vars, rs.Status.HostVariables[host])
-	return vars
+	status := rs.Status
+	vars := status.sources.ScopedDefaults(status.Hosts[host].VariableInput(), defaults)
+	return rs.Runtime[host].View(vars, status.HostVariables[host])
 }

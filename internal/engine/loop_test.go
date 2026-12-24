@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 )
 
 // itemRecordingModule logs every item it was called with, per host, and

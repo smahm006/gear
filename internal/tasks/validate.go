@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
 // ValidationError wraps a task-shape error with the task's name.
@@ -105,7 +105,7 @@ func validateList(ts Tasks, kind taskContext, roleHandlers, playHandlers Tasks) 
 			}
 
 			if isTemplated(name) {
-				if err := templar.ValidateSyntax(name); err != nil {
+				if err := templatex.ValidateSyntax(name); err != nil {
 					return t.invalid(err)
 				}
 			} else if len(subscribers(roleHandlers, playHandlers, name)) == 0 {
@@ -113,7 +113,7 @@ func validateList(ts Tasks, kind taskContext, roleHandlers, playHandlers Tasks) 
 			}
 		}
 		if t.With != nil {
-			if err := templar.ValidateSyntax(t.With.DelegateTo); err != nil {
+			if err := templatex.ValidateSyntax(t.With.DelegateTo); err != nil {
 				return t.invalid(fmt.Errorf("with.delegate_to: %w", err))
 			}
 		}

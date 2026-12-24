@@ -1,8 +1,8 @@
-// Package merge combines declarative variables and copies YAML values.
-package merge
+// Package variables resolves variable sources and isolates mutable values across hosts.
+package variables
 
-// Layer returns a private snapshot of the layers, weakest first.
-func Layer(layers ...map[string]any) map[string]any {
+// Merge returns a private snapshot of the layers, weakest first.
+func Merge(layers ...map[string]any) map[string]any {
 	out := make(map[string]any)
 	for _, layer := range layers {
 		Overlay(out, layer)
@@ -28,7 +28,7 @@ func Overlay(dst, src map[string]any) {
 func Copy(value any) any {
 	switch v := value.(type) {
 	case map[string]any:
-		return Layer(v)
+		return Merge(v)
 	case map[any]any:
 		// YAML uses interface keys when a nested mapping has non-string keys.
 		out := make(map[any]any, len(v))

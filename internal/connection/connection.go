@@ -7,8 +7,8 @@ import (
 	"errors"
 	"os/exec"
 
-	"github.com/smahm006/gear/internal/tasks/cmd"
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/commands"
+	"github.com/smahm006/gear/internal/exchange"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -16,14 +16,14 @@ const defaultExitCode = 1
 
 // Apply the environment inside sudo so it reaches the target process.
 func wrapCommand(command string, env map[string]string, sudo string) (string, error) {
-	full, err := cmd.WithShellEnv(command, env)
+	full, err := commands.WithShellEnv(command, env)
 	if err != nil {
 		return "", err
 	}
 	if sudo == "" {
 		return full, nil
 	}
-	return cmd.WithSudo(full, sudo)
+	return commands.WithSudo(full, sudo)
 }
 
 // Connection is the command channel a module receives for one task.

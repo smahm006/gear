@@ -5,9 +5,9 @@ import (
 	"regexp"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/merge"
-	"github.com/smahm006/gear/internal/tasks/exchange"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/templatex"
+	"github.com/smahm006/gear/internal/variables"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -107,7 +107,7 @@ func (d *Debug) Execute(ctx context.Context, conn connection.Connection, req *ex
 	resp.Type = exchange.Validated
 	switch {
 	case d.hasMessage || d.Msg != "":
-		message, err := templar.Render(d.Msg, vars)
+		message, err := templatex.Render(d.Msg, vars)
 		if err != nil {
 			return nil, err
 		}
@@ -115,15 +115,15 @@ func (d *Debug) Execute(ctx context.Context, conn connection.Connection, req *ex
 	case len(d.Vars) > 0:
 		selected := make(map[string]interface{}, len(d.Vars))
 		for _, path := range d.Vars {
-			value, err := templar.Lookup(vars, path)
+			value, err := templatex.Lookup(vars, path)
 			if err != nil {
 				return nil, err
 			}
-			selected[path] = merge.Copy(value)
+			selected[path] = variables.Copy(value)
 		}
 		resp.Presented = selected
 	default:
-		resp.Presented, _ = merge.Copy(vars).(map[string]interface{})
+		resp.Presented, _ = variables.Copy(vars).(map[string]interface{})
 	}
 	return resp, nil
 }

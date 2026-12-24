@@ -12,7 +12,7 @@ import (
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 

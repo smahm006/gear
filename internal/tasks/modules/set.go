@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/tasks/exchange"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/templatex"
+	"github.com/smahm006/gear/internal/variables"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -41,7 +41,7 @@ func (s *Set) UnmarshalYAML(value *yamlx.Node) error {
 		return &EmptyVarsError{}
 	}
 	for _, name := range slices.Sorted(maps.Keys(fields.Vars)) {
-		if name == "item" || strings.HasPrefix(name, "gear_") {
+		if variables.IsReserved(name) {
 			return &ReservedVarNameError{Name: name}
 		}
 		if err := validateSetValue(fields.Vars[name]); err != nil {
@@ -97,7 +97,7 @@ func (s *Set) Execute(ctx context.Context, conn connection.Connection, req *exch
 func validateSetValue(input any) error {
 	switch value := input.(type) {
 	case string:
-		return templar.ValidateExpression(value)
+		return templatex.ValidateExpression(value)
 	case []any:
 		for _, item := range value {
 			if err := validateSetValue(item); err != nil {
@@ -122,7 +122,7 @@ func validateSetValue(input any) error {
 func resolveSetValue(input any, vars map[string]any) (any, error) {
 	switch value := input.(type) {
 	case string:
-		return templar.Resolve(value, vars)
+		return templatex.Resolve(value, vars)
 	case []any:
 		out := make([]any, len(value))
 		for i, item := range value {

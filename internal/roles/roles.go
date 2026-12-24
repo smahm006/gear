@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/smahm006/gear/internal/merge"
 	"github.com/smahm006/gear/internal/tasks"
+	"github.com/smahm006/gear/internal/variables"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -53,7 +53,7 @@ func (r *Role) ScopedHandlers(play_defaults map[string]any) tasks.Tasks {
 // scopedDefaults merges play defaults, role defaults, role variables and invocation
 // overrides in that order.
 func (r *Role) scopedDefaults(play_defaults map[string]any) map[string]any {
-	return merge.Layer(play_defaults, r.definition.Defaults, r.definition.Vars, r.vars)
+	return variables.Merge(play_defaults, r.definition.Defaults, r.definition.Vars, r.vars)
 }
 
 // Load locates the role and loads its definition, tasks and handlers.

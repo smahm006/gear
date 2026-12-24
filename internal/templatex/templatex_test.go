@@ -1,4 +1,4 @@
-package templar
+package templatex
 
 import "testing"
 

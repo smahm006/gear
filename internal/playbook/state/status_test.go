@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/smahm006/gear/internal/inventory"
+	"github.com/smahm006/gear/internal/variables"
 )
 
 func writeInventory(t *testing.T, contents string) string {
@@ -50,9 +51,9 @@ servers:
 	playVars := map[string]interface{}{"a": "play-a", "b": "play-b", "c": "play-c"}
 	extraVars := map[string]interface{}{"a": "extra-a", "b": "extra-b", "c": "extra-c"}
 
-	var first []inventory.DuplicateVarWarning
+	var first []variables.DuplicateWarning
 	for i := 0; i < 100; i++ {
-		status := NewRunStatus(inv.Hosts, inventory.PlayVars{Inline: playVars, Extra: extraVars}, nil)
+		status := NewRunStatus(inv.Hosts, variables.Sources{Inline: playVars, Extra: extraVars}, nil)
 		if i == 0 {
 			first = status.Warnings
 			if len(first) == 0 {

@@ -8,7 +8,7 @@ import (
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/playbook/state"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
 // UnmatchedDynamicNotifyError reports a rendered notification with no visible
@@ -31,7 +31,7 @@ func (t *Task) handlerDispatcher(rs *state.RunState, targets map[string]*connect
 	}
 	return func(ctx context.Context, h *engine.Host, trigger engine.TaskOutcome) ([]engine.Task, error) {
 		vars := t.baseVars(rs, h)
-		name, err := templar.Render(raw, vars)
+		name, err := templatex.Render(raw, vars)
 		if err != nil {
 			return nil, err
 		}

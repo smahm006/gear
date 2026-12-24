@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/smahm006/gear/internal/commands"
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/tasks/cmd"
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -157,7 +157,7 @@ func anyRequested(fields []string, requested map[string]bool) bool {
 // kernel name, lowercased to match the table's "linux"), kernel (the
 // kernel release) and arch (the machine architecture) from one read.
 func readUname(ctx context.Context, conn connection.Connection) (map[string]interface{}, error) {
-	command, err := cmd.Uname()
+	command, err := commands.Uname()
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +179,7 @@ func readUname(ctx context.Context, conn connection.Connection) (map[string]inte
 // readHostname runs the command library's hostname and reports the short
 // hostname.
 func readHostname(ctx context.Context, conn connection.Connection) (map[string]interface{}, error) {
-	command, err := cmd.Hostname()
+	command, err := commands.Hostname()
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func readHostname(ctx context.Context, conn connection.Connection) (map[string]i
 
 // readFQDN runs the command library's fully qualified hostname lookup.
 func readFQDN(ctx context.Context, conn connection.Connection) (map[string]interface{}, error) {
-	command, err := cmd.FQDN()
+	command, err := commands.FQDN()
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +205,7 @@ func readFQDN(ctx context.Context, conn connection.Connection) (map[string]inter
 
 // readOSRelease parses the release file without executing its contents.
 func readOSRelease(ctx context.Context, conn connection.Connection) (map[string]interface{}, error) {
-	command, err := cmd.OSRelease()
+	command, err := commands.OSRelease()
 	if err != nil {
 		return nil, err
 	}

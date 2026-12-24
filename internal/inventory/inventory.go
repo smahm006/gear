@@ -9,7 +9,7 @@ import (
 	"os"
 	"slices"
 
-	"github.com/smahm006/gear/internal/merge"
+	"github.com/smahm006/gear/internal/variables"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -24,7 +24,7 @@ type Inventory struct {
 	GroupHostsMembership *GroupHostsMembership
 	// Warnings collects duplicate-tier notices found while resolving each
 	// host's group/host variables at load time.
-	Warnings []DuplicateVarWarning
+	Warnings []variables.DuplicateWarning
 }
 
 func NewInventory() *Inventory {
@@ -130,7 +130,7 @@ func (i *Inventory) declareHost(spec hostSpec) *Host {
 		host = NewHost(spec.name)
 		i.Hosts[spec.name] = host
 	}
-	host.Variables = merge.Layer(spec.vars, host.Variables)
+	host.Variables = variables.Merge(spec.vars, host.Variables)
 	env := make(map[string]string, len(spec.env))
 	copyEnvironment(env, spec.env)
 	fillEnvironment(host.Environment, env)

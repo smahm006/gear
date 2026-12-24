@@ -14,12 +14,12 @@ import (
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/inventory"
-	"github.com/smahm006/gear/internal/merge"
 	"github.com/smahm006/gear/internal/playbook/state"
-	"github.com/smahm006/gear/internal/tasks/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/templatex"
+	"github.com/smahm006/gear/internal/variables"
 )
 
 // NoLiveHostsError reports a play with no remaining hosts.
@@ -190,7 +190,7 @@ func (t *Task) baseVars(rs *state.RunState, h *engine.Host) map[string]any {
 	vars := rs.TaskVariables(h.Name, t.scope.effectiveDefaults())
 	vars["gear_check_mode"] = rs.ParsedFlags.CheckMode
 	if item, ok := h.Vars["item"]; ok {
-		vars["item"] = merge.Copy(item)
+		vars["item"] = variables.Copy(item)
 	}
 	return vars
 }
@@ -199,7 +199,7 @@ func (t *Task) baseVars(rs *state.RunState, h *engine.Host) map[string]any {
 func (t *Task) resolveVars(rs *state.RunState, h *engine.Host, item any, sudo string) (map[string]any, bool, error) {
 	vars := t.baseVars(rs, h)
 	if t.loop() {
-		vars["item"] = merge.Copy(item)
+		vars["item"] = variables.Copy(item)
 	}
 	vars["gear_sudo"] = sudo
 	if t.condition != nil {
@@ -225,7 +225,7 @@ func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars ma
 			return own, "", nil
 		}
 	}
-	name, err := templar.Render(delegateTo, vars)
+	name, err := templatex.Render(delegateTo, vars)
 	if err != nil {
 		return nil, "", err
 	}

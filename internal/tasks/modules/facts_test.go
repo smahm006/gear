@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/smahm006/gear/internal/commands"
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
-	"github.com/smahm006/gear/internal/tasks/cmd"
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -59,10 +59,10 @@ func (d *debianConnFake) Execute(ctx context.Context, command string) *exchange.
 		return resp
 	}
 
-	uname, _ := cmd.Uname()
-	hostname, _ := cmd.Hostname()
-	fqdn, _ := cmd.FQDN()
-	osRelease, _ := cmd.OSRelease()
+	uname, _ := commands.Uname()
+	hostname, _ := commands.Hostname()
+	fqdn, _ := commands.FQDN()
+	osRelease, _ := commands.OSRelease()
 
 	var out string
 	switch command {
@@ -243,7 +243,7 @@ VERSION_ID="12"
 
 func TestFactsFailedReadReturnsError(t *testing.T) {
 	conn := newDebianConn()
-	command, _ := cmd.Uname()
+	command, _ := commands.Uname()
 	conn.fail = map[string]string{command: "uname: command not found"}
 	m := mustDecodeFacts(t, "facts:\n  gather: [arch]\n")
 	if _, err := m.Query(context.Background(), conn, nil); err == nil {

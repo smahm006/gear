@@ -90,7 +90,7 @@ make lint
 go test ./...
 make test
 make build
-go test -race -shuffle=on -count=5 ./internal/engine ./internal/inventory ./internal/merge ./internal/playbook/... ./internal/tasks
+go test -race -shuffle=on -count=5 ./internal/engine ./internal/inventory ./internal/variables ./internal/playbook/... ./internal/tasks
 GOFLAGS=-count=1 make test-all
 ```
 

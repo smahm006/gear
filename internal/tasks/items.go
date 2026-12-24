@@ -9,7 +9,7 @@ import (
 
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/tasks/modules"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
 // UndefinedItemsVariableError reports with.items naming a variable that is
@@ -132,9 +132,9 @@ func validateItemsLiteral(spec *modules.ItemsSpec, key string) error {
 // against vars, reporting an undefined reference the same way regardless
 // of whether name contains a dot.
 func lookupItemsSource(name string, vars map[string]any) (any, error) {
-	value, err := templar.Lookup(vars, name)
+	value, err := templatex.Lookup(vars, name)
 	if err != nil {
-		var undefined *templar.UndefinedPathError
+		var undefined *templatex.UndefinedPathError
 		if errors.As(err, &undefined) {
 			return nil, &UndefinedItemsVariableError{Name: name}
 		}

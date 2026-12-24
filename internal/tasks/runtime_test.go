@@ -7,6 +7,7 @@ import (
 
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/variables"
 )
 
 func TestSetCommitsSimultaneousAssignmentsIntoHostVariables(t *testing.T) {
@@ -54,7 +55,7 @@ func TestSetCrossPlayPersistence(t *testing.T) {
 	// A new play starts with fresh host variables, resolved from the
 	// persisted runtime values the same way a real second play would.
 	hosts := map[string]*inventory.Host{"localhost": rs.Status.Hosts["localhost"]}
-	rs.Status = state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
+	rs.Status = state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
 
 	if got := rs.Status.HostVariables["localhost"]["greeting"]; got != "hi" {
 		t.Fatalf("greeting = %#v, want %q to persist into the next play", got, "hi")
@@ -64,7 +65,7 @@ func TestSetCrossPlayPersistence(t *testing.T) {
 func TestSetCLIExtraVarsPrecedenceOverridesTheAssignment(t *testing.T) {
 	rs := newTestRunState(t, &collectSink{}, "localhost")
 	hosts := map[string]*inventory.Host{"localhost": rs.Status.Hosts["localhost"]}
-	extra := inventory.PlayVars{Extra: map[string]interface{}{"greeting": "cli-wins"}}
+	extra := variables.Sources{Extra: map[string]interface{}{"greeting": "cli-wins"}}
 	rs.Status = state.NewRunStatus(hosts, extra, rs.Runtime)
 
 	ts := mustDecodeTasks(t, "- !set\n  vars:\n    greeting: hi\n")

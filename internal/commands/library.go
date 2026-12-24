@@ -1,8 +1,8 @@
-// Package cmd is the one place in gear that assembles a shell string sent
+// Package commands is the one place in gear that assembles a shell string sent
 // to a host. Every builder below quotes its interpolated values through
 // quote, so a bad template parameter cannot reshape the command it lands
 // in.
-package cmd
+package commands
 
 import (
 	"fmt"

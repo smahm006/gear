@@ -3,7 +3,7 @@ package connection
 import (
 	"context"
 
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 )
 
 // Absent answers every command without touching a machine. Passive modules

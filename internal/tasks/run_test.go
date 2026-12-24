@@ -16,11 +16,12 @@ import (
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/events/render"
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
-	"github.com/smahm006/gear/internal/tasks/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/templatex"
+	"github.com/smahm006/gear/internal/variables"
 )
 
 // collectSink records every event published to it, safe for the
@@ -63,9 +64,9 @@ func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state
 	t.Cleanup(rs.Stop)
 
 	for _, name := range hostNames {
-		rs.Runtime[name] = make(map[string]interface{})
+		rs.Runtime[name] = make(variables.Runtime)
 	}
-	rs.Status = state.NewRunStatus(hosts, inventory.PlayVars{}, rs.Runtime)
+	rs.Status = state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
 	return rs
 }
 
@@ -259,7 +260,7 @@ func TestRunTaskConditionFalseSkipsWithoutQueryingModule(t *testing.T) {
 	sink := &collectSink{}
 	rs := newTestRunState(t, sink, "localhost")
 
-	condition, err := templar.ParseCondition("false")
+	condition, err := templatex.ParseCondition("false")
 	if err != nil {
 		t.Fatalf("ParseCondition: %v", err)
 	}

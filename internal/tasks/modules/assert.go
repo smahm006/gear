@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/tasks/exchange"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -25,7 +25,7 @@ const (
 type Assert struct {
 	Selector   assertSelector
 	Exprs      []string
-	Conditions []*templar.Condition
+	Conditions []*templatex.Condition
 	Msg        string
 }
 
@@ -125,9 +125,9 @@ func (a *Assert) UnmarshalYAML(value *yamlx.Node) error {
 		}
 	}
 
-	conditions := make([]*templar.Condition, len(exprs))
+	conditions := make([]*templatex.Condition, len(exprs))
 	for i, expr := range exprs {
-		condition, err := templar.ParseCondition(expr)
+		condition, err := templatex.ParseCondition(expr)
 		if err != nil {
 			return fmt.Errorf("assert: %s[%d]: %q: %w", selector, i, expr, err)
 		}
@@ -199,7 +199,7 @@ func (a *Assert) Execute(ctx context.Context, conn connection.Connection, req *e
 func (a *Assert) fail(vars map[string]interface{}, diagnostic string) (*exchange.TaskResponse, error) {
 	message := diagnostic
 	if a.Msg != "" {
-		rendered, err := templar.Render(a.Msg, vars)
+		rendered, err := templatex.Render(a.Msg, vars)
 		if err != nil {
 			return nil, err
 		}

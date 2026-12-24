@@ -1,6 +1,6 @@
-// Package templar renders module parameters through text/template and
+// Package templatex renders module parameters through text/template and
 // evaluates task conditions against a whitelisted function set.
-package templar
+package templatex
 
 import (
 	"bytes"

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 )
 
 // recordingHandlerModule logs every host it ran Execute for, so a test

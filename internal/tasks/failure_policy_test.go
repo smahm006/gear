@@ -10,7 +10,7 @@ import (
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/modules"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
 func taskFailedEventsFor(sink *collectSink, host string) []events.TaskFailed {
@@ -127,7 +127,7 @@ func TestReportFailedFalseContrastsWithAndErrorsIgnore(t *testing.T) {
 	t.Run("report.failed: false hides the failure entirely", func(t *testing.T) {
 		sink := &collectSink{}
 		rs := newTestRunState(t, sink, "solo")
-		falseCond, err := templar.ParseCondition("false")
+		falseCond, err := templatex.ParseCondition("false")
 		if err != nil {
 			t.Fatalf("ParseCondition: %v", err)
 		}

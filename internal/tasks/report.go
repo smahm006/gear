@@ -6,8 +6,8 @@ import (
 	"strconv"
 
 	"github.com/smahm006/gear/internal/engine"
-	"github.com/smahm006/gear/internal/tasks/exchange"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -24,8 +24,8 @@ func (e *InvalidReportValueError) Error() string {
 
 // Report holds optional expressions for classifying a task attempt.
 type Report struct {
-	Changed *templar.Condition
-	Failed  *templar.Condition
+	Changed *templatex.Condition
+	Failed  *templatex.Condition
 }
 
 // UnmarshalYAML decodes report.changed and report.failed from either form
@@ -51,7 +51,7 @@ func (r *Report) UnmarshalYAML(value *yamlx.Node) error {
 }
 
 // parseReportExpr accepts a boolean or a boolean expression string.
-func parseReportExpr(field string, node *yamlx.Node) (*templar.Condition, error) {
+func parseReportExpr(field string, node *yamlx.Node) (*templatex.Condition, error) {
 	if node.Kind == 0 {
 		return nil, nil
 	}
@@ -66,7 +66,7 @@ func parseReportExpr(field string, node *yamlx.Node) (*templar.Condition, error)
 		}
 		expr = strconv.FormatBool(b)
 	}
-	return templar.ParseCondition(expr)
+	return templatex.ParseCondition(expr)
 }
 
 // apply evaluates both overrides against the raw outcome. A shell preview without
@@ -117,7 +117,7 @@ func (r *Report) apply(out *engine.TaskOutcome, vars map[string]any, notify bool
 	return nil
 }
 
-func reportValue(condition *templar.Condition, vars map[string]any, fallback bool) (bool, error) {
+func reportValue(condition *templatex.Condition, vars map[string]any, fallback bool) (bool, error) {
 	if condition == nil {
 		return fallback, nil
 	}

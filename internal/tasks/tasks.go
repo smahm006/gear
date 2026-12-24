@@ -11,7 +11,8 @@ import (
 
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/tasks/modules"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/templatex"
+	"github.com/smahm006/gear/internal/variables"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -60,7 +61,7 @@ type Task struct {
 	// Report overrides the module's default outcome.
 	Report *Report `yaml:"report"`
 	// condition is compiled once at load time.
-	condition *templar.Condition
+	condition *templatex.Condition
 }
 
 // splitTaskNode partitions value's mapping into a node holding only the
@@ -106,13 +107,13 @@ func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
 	t.Name = fields.Name
 	t.With = fields.With
 	t.And = fields.And
-	if fields.Save == "item" || strings.HasPrefix(fields.Save, "gear_") {
+	if variables.IsReserved(fields.Save) {
 		return &ValidationError{Name: fields.Name, Err: fmt.Errorf("save name %q is reserved", fields.Save)}
 	}
 	t.Save = fields.Save
 	t.Report = fields.Report
 	if t.With != nil && t.With.Condition != "" {
-		condition, err := templar.ParseCondition(t.With.Condition)
+		condition, err := templatex.ParseCondition(t.With.Condition)
 		if err != nil {
 			return err
 		}

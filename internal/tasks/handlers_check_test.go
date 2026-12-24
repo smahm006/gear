@@ -8,7 +8,7 @@ import (
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/events"
-	"github.com/smahm006/gear/internal/tasks/exchange"
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 

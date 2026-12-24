@@ -9,6 +9,7 @@ import (
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/inventory"
+	"github.com/smahm006/gear/internal/variables"
 )
 
 // RunState shares connections and event delivery across successive plays.
@@ -20,16 +21,16 @@ type RunState struct {
 	Bus             *events.Bus
 	// Runtime persists assignments by original host across plays. Its keys
 	// are fixed before workers start. Each worker owns one inner map.
-	Runtime map[string]map[string]interface{}
+	Runtime map[string]variables.Runtime
 	done    chan struct{}
 	stop    sync.Once
 }
 
 // NewRunState starts event delivery. Call Stop after all publishers finish.
 func NewRunState(p *cli.Flags, cfg *cli.Config, inv *inventory.Inventory, sinks ...events.Sink) *RunState {
-	runtime := make(map[string]map[string]interface{}, len(inv.Hosts))
+	runtime := make(map[string]variables.Runtime, len(inv.Hosts))
 	for name := range inv.Hosts {
-		runtime[name] = make(map[string]interface{})
+		runtime[name] = make(variables.Runtime)
 	}
 	rs := &RunState{
 		ParsedFlags:     p,

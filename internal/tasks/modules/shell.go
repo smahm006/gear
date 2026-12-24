@@ -5,8 +5,8 @@ import (
 	"errors"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/tasks/exchange"
-	"github.com/smahm006/gear/internal/templar"
+	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -41,7 +41,7 @@ func (s *Shell) UnmarshalYAML(value *yamlx.Node) error {
 }
 
 func (s *Shell) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	cmd, err := templar.Render(s.Cmd, vars)
+	cmd, err := templatex.Render(s.Cmd, vars)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func (s *Shell) Remove(ctx context.Context, conn connection.Connection, req *exc
 
 // Execute reports nonzero exits as failures and successful commands as changes.
 func (s *Shell) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	cmd, err := templar.Render(s.Cmd, vars)
+	cmd, err := templatex.Render(s.Cmd, vars)
 	if err != nil {
 		resp := exchange.NewTaskResponse()
 		resp.Type = exchange.Failed

@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/inventory"
-	"github.com/smahm006/gear/internal/tasks/exchange"
 )
 
 func newTestLocalHost(t *testing.T) *inventory.Host {
