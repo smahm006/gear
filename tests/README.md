@@ -1,5 +1,7 @@
 # Test suites
 
+Read the [testing standard](../docs/testing.md) before adding or changing tests.
+
 Run `make test-all` to run L1, L2 and L3 in sequence, even under parallel
 make. Missing infrastructure fails the requested suite. Each target runs only
 its own suite. The integration and system targets use `-count=1` to avoid
@@ -80,31 +82,3 @@ metadata, contents and service state. The service copies its configuration
 on start and handlers append to a journal, so restarts and their order are
 visible from the guest. Each deployment uses its own guest paths and unit
 and removes them when its test ends.
-
-## Release verification
-
-Run these commands from the repository root with both backends available.
-
-```sh
-make lint
-go test ./...
-make test
-make build
-go test -race -shuffle=on -count=5 ./internal/engine ./internal/inventory ./internal/variables ./internal/playbook/... ./internal/tasks
-GOFLAGS=-count=1 make test-all
-```
-
-Confirm the final output includes both tagged packages with elapsed times.
-Compare Docker containers and libvirt domains before and after the run,
-including after a controlled child failure. Check that temporary suite
-directories disappear. Cached images and Vagrant boxes may remain.
-
-Follow the [local walkthrough](../examples/README.md#try-it-on-debian) to
-compare preview events, applied permissions and an unchanged repeat.
-The CLI syntax test loads the shipped playbook offline. The example test
-uses a temporary directory and synthetic host probes to check notifications,
-shell results, directories and file modes through drift and repair.
-
-Build `./cmd/gear` with `CGO_ENABLED=0` for each combination of
-`GOOS=linux` or `darwin` and `GOARCH=amd64` or `arm64`. Use `file` to
-verify the architecture and static linking of the Linux binaries.

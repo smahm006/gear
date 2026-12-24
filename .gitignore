@@ -4,9 +4,10 @@
 # Binaries built by make build.
 /bin/
 
-# Only the documentation site under docs/ is tracked.
+# Track only the documentation site and testing standard under docs/.
 /docs/*
 !/docs/site/
+!/docs/testing.md
 /docs/site/node_modules/
 /docs/site/.vitepress/cache/
 /docs/site/.vitepress/dist/
