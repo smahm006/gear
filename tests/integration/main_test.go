@@ -72,6 +72,8 @@ func runSuite() (err error) {
 		return err
 	}
 
+	started := time.Now()
+	fmt.Println("[integration] Building Debian image...")
 	image, err := docker("build", "-q", ".")
 	if err != nil {
 		return err
@@ -80,7 +82,14 @@ func runSuite() (err error) {
 	// Include containers created by the child's rollback test, even if
 	// that child crashes between docker create and cleanup.
 	label := "gear-integration-test=" + filepath.Base(dir)
-	defer func() { err = errors.Join(err, removeSuiteContainers(label)) }()
+	defer func() {
+		fmt.Println("[integration] Removing containers...")
+		if cleanup_err := removeSuiteContainers(label); cleanup_err != nil {
+			err = errors.Join(err, cleanup_err)
+			return
+		}
+		fmt.Println("[integration] Containers removed.")
+	}()
 	targets, err := startTargets(label, pub_line, []roleImage{
 		{role: "web01", image: image}, {role: "web02", image: image}, {role: "controller", image: image},
 	})
@@ -92,6 +101,7 @@ func runSuite() (err error) {
 	if err := writeKnownHosts(known, targets); err != nil {
 		return err
 	}
+	fmt.Println("[integration] Checking SSH authentication...")
 	if err := authenticateTargets(key_path, known, targets); err != nil {
 		return err
 	}
@@ -102,6 +112,7 @@ func runSuite() (err error) {
 	suite := exec.Command(os.Args[0], os.Args[1:]...)
 	suite.Env = append(os.Environ(), "GEAR_TEST_TARGETS="+string(raw), "SSH_AUTH_SOCK=")
 	suite.Stdout, suite.Stderr = os.Stdout, os.Stderr
+	fmt.Printf("[integration] All %d hosts ready (%.1fs). Running tests...\n", len(targets), time.Since(started).Seconds())
 	return suite.Run()
 }
 
@@ -137,6 +148,7 @@ type roleImage struct{ role, image string }
 func startTargets(label, public_key string, specs []roleImage) ([]target, error) {
 	targets := make([]target, len(specs))
 	for i, spec := range specs {
+		fmt.Printf("[integration] Starting %s...\n", spec.role)
 		id, err := docker("create", "--pull=never",
 			"--hostname", spec.role, "--label", label,
 			"-e", "GEAR_TEST_PUBKEY="+public_key, "-e", "GEAR_TEST_PATH="+spec.role,

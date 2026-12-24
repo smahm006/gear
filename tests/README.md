@@ -1,8 +1,10 @@
 # Test suites
 
 Run `make test-all` to run L1, L2 and L3 in sequence, even under parallel
-make. Missing infrastructure fails the requested suite. Both tagged suites
-use `-count=1` to avoid cached results.
+make. Missing infrastructure fails the requested suite. Each target runs only
+its own suite. The integration and system targets use `-count=1` to avoid
+cached results and `-v` to show setup, individual tests and cleanup
+as they happen.
 
 ## L1 - unit tests
 

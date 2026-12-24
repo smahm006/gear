@@ -58,6 +58,7 @@ func runSuite() (err error) {
 	binary, _ := os.LookupEnv("GEAR_TEST_BINARY")
 	if binary == "" {
 		// Direct tagged go test runs have no Makefile build prerequisite.
+		fmt.Println("[system] Building Gear...")
 		binary = filepath.Join(dir, "gear")
 		build := exec.Command("go", "build", "-o", binary, "./cmd/gear")
 		build.Dir = "../.."
@@ -79,14 +80,20 @@ func runSuite() (err error) {
 	vg := vagrantEnv(dir)
 	// Even a failed provisioner can leave a running domain.
 	defer func() {
+		fmt.Println("[system] Destroying Vagrant guest...")
 		if destroy_err := vagrant(vg, "destroy", "-f"); destroy_err != nil {
 			err = errors.Join(err, fmt.Errorf("vagrant destroy: %w", destroy_err))
+			return
 		}
+		fmt.Println("[system] Guest destroyed.")
 	}()
+	started := time.Now()
+	fmt.Println("[system] Starting and provisioning Vagrant guest...")
 	if err := vagrant(vg, "up", "--provider=libvirt"); err != nil {
 		return fmt.Errorf("vagrant up: %w", err)
 	}
 
+	fmt.Println("[system] Checking guest SSH access...")
 	cfg, err := sshConfig(vg)
 	if err != nil {
 		return err
@@ -112,6 +119,7 @@ func runSuite() (err error) {
 	suite := exec.Command(os.Args[0], os.Args[1:]...)
 	suite.Env = append(os.Environ(), "SSH_AUTH_SOCK=", guestEnvVar+"="+string(raw))
 	suite.Stdout, suite.Stderr = os.Stdout, os.Stderr
+	fmt.Printf("[system] Guest ready (%.1fs). Running tests...\n", time.Since(started).Seconds())
 	return suite.Run()
 }
 
