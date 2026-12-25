@@ -192,3 +192,39 @@ func installSudoSpy(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 }
+
+// passiveModule is a connection-free fake: it reports a fixed verdict and
+// response and records every connection it was handed, so a test can
+// prove tasks.Task never dials a target for it.
+type passiveModule struct {
+	verdict exchange.Request
+	resp    exchange.Response
+	conns   []connection.Connection
+}
+
+func (m *passiveModule) Passive() bool { return true }
+
+func (m *passiveModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	m.conns = append(m.conns, conn)
+	return &exchange.TaskRequest{Type: m.verdict}, nil
+}
+
+func (m *passiveModule) act(conn connection.Connection) (*exchange.TaskResponse, error) {
+	m.conns = append(m.conns, conn)
+	resp := exchange.NewTaskResponse()
+	resp.Type = m.resp
+	return resp, nil
+}
+
+func (m *passiveModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(conn)
+}
+func (m *passiveModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(conn)
+}
+func (m *passiveModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(conn)
+}
+func (m *passiveModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act(conn)
+}
