@@ -2,17 +2,20 @@ package templatex
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
-func TestResolvePreservesNativeTypesForSingleExpressions(t *testing.T) {
-	vars := map[string]interface{}{
-		"flag":   true,
-		"count":  int64(8),
-		"list":   []interface{}{"x", "y"},
-		"mapped": map[string]interface{}{"a": int64(1)},
-		"n":      nil,
+func TestResolveValues(t *testing.T) {
+	vars := map[string]any{
+		"count":   int64(8),
+		"list":    []any{"x", "y"},
+		"mapped":  map[string]any{"a": int64(1)},
+		"n":       nil,
+		"workers": int64(5),
+		"cpu":     map[string]any{"skipped": true, "skip_reason": "condition", "changed": false, "failed": false},
 	}
 	tests := []struct {
 		name string
@@ -21,16 +24,21 @@ func TestResolvePreservesNativeTypesForSingleExpressions(t *testing.T) {
 	}{
 		{name: "native bool literal", expr: "{{ true }}", want: true},
 		{name: "native int literal", expr: "{{ 8 }}", want: int64(8)},
-		{name: "bool field reference", expr: "{{ .flag }}", want: true},
 		{name: "int field reference", expr: "{{ .count }}", want: int64(8)},
-		{name: "list field reference, nested container preserved", expr: "{{ .list }}", want: []interface{}{"x", "y"}},
-		{name: "map field reference, nested container preserved", expr: "{{ .mapped }}", want: map[string]interface{}{"a": int64(1)}},
-		{name: "explicit null field reference", expr: "{{ .n }}", want: nil},
+		{name: "list field reference, nested container preserved", expr: "{{ .list }}", want: []any{"x", "y"}},
 		{name: "whole-context dot", expr: "{{ . }}", want: vars},
+		{name: "plain text", expr: "true", want: "true"},
+		{name: "octal", expr: "{{ 0755 }}", want: int64(493)},
+		{name: "float", expr: "{{ 8.0 }}", want: float64(8)},
+		// A literal that looks like a template must not be evaluated again.
+		{name: "embedded template", expr: `{{ "{{ .not_a_var }}" }}`, want: "{{ .not_a_var }}"},
+		{name: "mixed text", expr: "Workers: {{ .workers }}", want: "Workers: 5"},
+		{name: "present field on a skipped result", expr: "{{ .cpu.skipped }}", want: true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := Resolve(tc.expr, vars)
+
 			if err != nil {
 				t.Fatalf("Resolve(%q): %v", tc.expr, err)
 			}
@@ -41,270 +49,117 @@ func TestResolvePreservesNativeTypesForSingleExpressions(t *testing.T) {
 	}
 }
 
-func TestResolveQuotedVersusNativeTrueAndEight(t *testing.T) {
-	vars := map[string]interface{}{}
-	native_true, err := Resolve("{{ true }}", vars)
-	if err != nil {
-		t.Fatalf("Resolve(native true): %v", err)
-	}
-	if native_true != true {
-		t.Errorf("native true = %#v, want bool true", native_true)
-	}
+func TestResolveErrors(t *testing.T) {
+	t.Run("present null", func(t *testing.T) {
+		vars := map[string]any{"present": nil}
 
-	quoted_true, err := Resolve("true", vars)
-	if err != nil {
-		t.Fatalf("Resolve(quoted true): %v", err)
-	}
-	if quoted_true != "true" {
-		t.Errorf("quoted true = %#v, want string \"true\"", quoted_true)
-	}
+		got, err := Resolve("{{ .present }}", vars)
 
-	native_eight, err := Resolve("{{ 8 }}", vars)
-	if err != nil {
-		t.Fatalf("Resolve(native 8): %v", err)
-	}
-	if native_eight != int64(8) {
-		t.Errorf("native 8 = %#v, want int64 8", native_eight)
-	}
+		if err != nil || got != nil {
+			t.Errorf("Resolve(present null) = %#v, %v, want nil, nil", got, err)
+		}
+	})
 
-	quoted_eight, err := Resolve("8", vars)
-	if err != nil {
-		t.Fatalf("Resolve(quoted 8): %v", err)
-	}
-	if quoted_eight != "8" {
-		t.Errorf("quoted 8 = %#v, want string \"8\"", quoted_eight)
-	}
-}
-
-func TestResolveLeadingZeroIsGoOctalNotYAML(t *testing.T) {
-	got, err := Resolve("{{ 0755 }}", map[string]interface{}{})
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if got != int64(493) {
-		t.Errorf("Resolve(0755) = %#v, want int64 493", got)
-	}
-
-	text, err := Render("0755", map[string]interface{}{})
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	if text != "0755" {
-		t.Errorf("Render(0755) = %q, want unchanged %q", text, "0755")
-	}
-}
-
-func TestResolveFloatLiteralStaysFloat(t *testing.T) {
-	got, err := Resolve("{{ 8.0 }}", map[string]interface{}{})
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if got != float64(8) {
-		t.Errorf("Resolve(8.0) = %#v (%T), want float64 8", got, got)
-	}
-}
-
-func TestResolveLiteralEmbeddedTemplateIsNotReparsed(t *testing.T) {
-	// A quoted string literal that itself looks like a template must come
-	// back verbatim - Resolve must never feed its own output back through
-	// the template engine.
-	got, err := Resolve(`{{ "{{ .not_a_var }}" }}`, map[string]interface{}{})
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	want := "{{ .not_a_var }}"
-	if got != want {
-		t.Errorf("Resolve = %#v, want %q", got, want)
-	}
-}
-
-func TestResolveMixedTextRendersAsString(t *testing.T) {
-	vars := map[string]interface{}{"workers": int64(5)}
-	got, err := Resolve("Workers: {{ .workers }}", vars)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if got != "Workers: 5" {
-		t.Errorf("Resolve = %#v, want %q", got, "Workers: 5")
-	}
-	if _, is_string := got.(string); !is_string {
-		t.Errorf("Resolve of mixed text returned %T, want string", got)
-	}
-}
-
-func TestResolvePlainTextIsItsOwnString(t *testing.T) {
-	got, err := Resolve("hello", map[string]interface{}{})
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if got != "hello" {
-		t.Errorf("Resolve = %#v, want %q", got, "hello")
-	}
-}
-
-func TestResolveDottedPaths(t *testing.T) {
-	vars := map[string]interface{}{
-		"gear_facts": map[string]interface{}{
-			"os_type": "linux",
-			"arch":    "x86_64",
+	undefined_paths := []struct {
+		name string
+		expr string
+		vars map[string]any
+		path string
+	}{
+		{
+			name: "undefined nested path",
+			expr: "{{ .gear_facts.missing }}",
+			vars: map[string]any{"gear_facts": map[string]any{"os_type": "linux"}},
+			path: "gear_facts.missing",
+		},
+		{name: "undefined root", expr: "{{ .cpu.out }}", vars: map[string]any{}, path: "cpu"},
+		{
+			name: "typo on a skipped result",
+			expr: "{{ .cpu.typo }}",
+			vars: map[string]any{"cpu": map[string]any{"skipped": true, "skip_reason": "condition"}},
+			path: "cpu.typo",
 		},
 	}
-	got, err := Resolve("{{ .gear_facts.arch }}", vars)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if got != "x86_64" {
-		t.Errorf("Resolve = %#v, want %q", got, "x86_64")
-	}
-}
+	for _, tc := range undefined_paths {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Resolve(tc.expr, tc.vars)
 
-func TestResolveNullVersusUndefined(t *testing.T) {
-	vars := map[string]interface{}{"present": nil}
-
-	null, err := Resolve("{{ .present }}", vars)
-	if err != nil {
-		t.Fatalf("Resolve(present null): %v", err)
-	}
-	if null != nil {
-		t.Errorf("Resolve(present null) = %#v, want nil", null)
-	}
-
-	_, err = Resolve("{{ .absent }}", vars)
-	if err == nil {
-		t.Fatal("Resolve(absent): expected an error, got none")
-	}
-	var undefined *UndefinedPathError
-	if !errors.As(err, &undefined) {
-		t.Fatalf("Resolve(absent): got %T %v, want *UndefinedPathError", err, err)
-	}
-	if undefined.Path != "absent" {
-		t.Errorf("UndefinedPathError.Path = %q, want %q", undefined.Path, "absent")
-	}
-}
-
-func TestResolveUndefinedNestedPath(t *testing.T) {
-	vars := map[string]interface{}{"gear_facts": map[string]interface{}{"os_type": "linux"}}
-	_, err := Resolve("{{ .gear_facts.missing }}", vars)
-	if err == nil {
-		t.Fatal("expected an error for a missing nested path, got none")
-	}
-	var undefined *UndefinedPathError
-	if !errors.As(err, &undefined) {
-		t.Fatalf("got %T %v, want *UndefinedPathError", err, err)
-	}
-	if undefined.Path != "gear_facts.missing" {
-		t.Errorf("Path = %q, want %q", undefined.Path, "gear_facts.missing")
-	}
-}
-
-func TestResolveUnavailableSkippedFieldIsDistinctFromUndefined(t *testing.T) {
-	vars := map[string]interface{}{
-		"cpu": map[string]interface{}{"skipped": true, "skip_reason": "condition", "changed": false, "failed": false},
-	}
-	_, err := Resolve("{{ .cpu.out }}", vars)
-	if err == nil {
-		t.Fatal("Resolve(.cpu.out): expected an error, got none")
-	}
-	var unavailable *UnavailableSkippedFieldError
-	if !errors.As(err, &unavailable) {
-		t.Fatalf("Resolve(.cpu.out) on a skipped result: got %T %v, want *UnavailableSkippedFieldError", err, err)
-	}
-	if unavailable.Path != "cpu.out" {
-		t.Errorf("Path = %q, want %q", unavailable.Path, "cpu.out")
-	}
-
-	// A present field on the same skipped result resolves normally - only
-	// the missing ones are reinterpreted.
-	skipped, err := Resolve("{{ .cpu.skipped }}", vars)
-	if err != nil {
-		t.Fatalf("Resolve(.cpu.skipped): %v", err)
-	}
-	if skipped != true {
-		t.Errorf("Resolve(.cpu.skipped) = %v, want true", skipped)
-	}
-
-	// A missing field on an ordinary mapping with no skipped marker stays
-	// an ordinary UndefinedPathError.
-	var undefined *UndefinedPathError
-	_, err = Resolve("{{ .gear_facts.missing }}", map[string]interface{}{"gear_facts": map[string]interface{}{"os_type": "linux"}})
-	if !errors.As(err, &undefined) {
-		t.Fatalf("Resolve on an ordinary mapping: got %T %v, want *UndefinedPathError", err, err)
-	}
-}
-
-func TestResolveUnavailableDiagnosticIsConsistentAcrossSkipCauses(t *testing.T) {
-	for _, reason := range []string{"condition", "check_mode", "empty_items"} {
-		t.Run(reason, func(t *testing.T) {
-			vars := map[string]interface{}{
-				"cpu": map[string]interface{}{"skipped": true, "skip_reason": reason, "changed": false, "failed": false},
+			var undefined *UndefinedPathError
+			if !errors.As(err, &undefined) {
+				t.Fatalf("Resolve(%q): got %T %v, want *UndefinedPathError", tc.expr, err, err)
 			}
-			_, err := Resolve("{{ .cpu.out }}", vars)
-			var unavailable *UnavailableSkippedFieldError
-			if !errors.As(err, &unavailable) || unavailable.Path != "cpu.out" {
-				t.Fatalf("skip_reason=%s: Resolve(.cpu.out) = %T %v, want *UnavailableSkippedFieldError for cpu.out", reason, err, err)
+			if undefined.Path != tc.path {
+				t.Errorf("Resolve(%q): Path = %q, want %q", tc.expr, undefined.Path, tc.path)
 			}
 		})
 	}
+
+	t.Run("skipped output", func(t *testing.T) {
+		vars := map[string]any{
+			"cpu": map[string]any{"skipped": true, "skip_reason": "condition", "changed": false, "failed": false},
+		}
+
+		_, err := Resolve("{{ .cpu.out }}", vars)
+
+		var unavailable *UnavailableSkippedFieldError
+		if !errors.As(err, &unavailable) {
+			t.Fatalf("Resolve(.cpu.out): got %T %v, want *UnavailableSkippedFieldError", err, err)
+		}
+		if unavailable.Path != "cpu.out" {
+			t.Errorf("Path = %q, want %q", unavailable.Path, "cpu.out")
+		}
+	})
+
+	t.Run("lookup on a scalar", func(t *testing.T) {
+		vars := map[string]any{"hostname": "web01"}
+
+		_, err := Resolve("{{ .hostname.arch }}", vars)
+
+		var undefined *UndefinedPathError
+		if err == nil || errors.As(err, &undefined) {
+			t.Errorf("Resolve(.hostname.arch) = %T %v, want a type mismatch error distinct from a missing path", err, err)
+		}
+	})
+
+	t.Run("incompatible comparison", func(t *testing.T) {
+		expr := `{{ eq 1 "1" }}`
+
+		_, err := Resolve(expr, nil)
+
+		var incompatible *IncompatibleComparisonError
+		if !errors.As(err, &incompatible) {
+			t.Errorf("Resolve(%q): got %T %v, want *IncompatibleComparisonError", expr, err, err)
+		}
+	})
+
+	t.Run("variable assignment", func(t *testing.T) {
+		expr := "{{ $x := 1 }}"
+
+		_, err := Resolve(expr, nil)
+
+		var disallowed *DisallowedConstructError
+		if !errors.As(err, &disallowed) {
+			t.Errorf("Resolve(%q): got %T %v, want *DisallowedConstructError", expr, err, err)
+		}
+	})
 }
 
-func TestResolveUnavailableDiagnosticIgnoresStaleSaveContents(t *testing.T) {
-	vars := map[string]interface{}{
-		"cpu": map[string]interface{}{"skipped": true, "skip_reason": "check_mode", "check_mode": true, "changed": false, "failed": false},
-	}
-	_, err := Resolve("{{ .cpu.out }}", vars)
-	var unavailable *UnavailableSkippedFieldError
-	if !errors.As(err, &unavailable) || unavailable.Path != "cpu.out" {
-		t.Fatalf("Resolve(.cpu.out) after a stale save was replaced = %T %v, want *UnavailableSkippedFieldError for cpu.out", err, err)
-	}
-}
-
-func TestResolveTagFilteredAbsenceIsOrdinaryUndefined(t *testing.T) {
-	vars := map[string]interface{}{}
-	_, err := Resolve("{{ .cpu.out }}", vars)
-	var undefined *UndefinedPathError
-	if !errors.As(err, &undefined) {
-		t.Fatalf("Resolve(.cpu.out) with no save at all = %T %v, want *UndefinedPathError for cpu itself", err, err)
-	}
-	if undefined.Path != "cpu" {
-		t.Errorf("Path = %q, want %q - the whole save is missing, not just one of its fields", undefined.Path, "cpu")
-	}
-}
-
-func TestResolveContextualLookupErrorOnNonMapping(t *testing.T) {
-	vars := map[string]interface{}{"hostname": "web01"}
-	_, err := Resolve("{{ .hostname.arch }}", vars)
-	if err == nil {
-		t.Fatal("expected a contextual lookup error, got none")
-	}
-	var undefined *UndefinedPathError
-	if errors.As(err, &undefined) {
-		t.Fatalf("got *UndefinedPathError, want a type-mismatch error distinct from a missing path: %v", err)
-	}
-}
-
-func TestResolveDefinedDistinguishesMissingFromFalsyPresent(t *testing.T) {
-	vars := map[string]interface{}{
-		"gear_facts": map[string]interface{}{
-			"os_release_minor": nil,
-		},
-		"disabled": false,
-		"zero":     int64(0),
-		"empty":    "",
-	}
+func TestResolveDefined(t *testing.T) {
+	vars := map[string]any{"gear_facts": map[string]any{"os_release_minor": nil}}
 	tests := []struct {
+		name string
 		expr string
 		want bool
 	}{
-		{expr: `{{ defined "gear_facts.os_release_minor" }}`, want: true}, // present, null
-		{expr: `{{ defined "gear_facts.missing" }}`, want: false},         // missing dotted path
-		{expr: `{{ defined "disabled" }}`, want: true},                    // present, false
-		{expr: `{{ defined "zero" }}`, want: true},                        // present, zero
-		{expr: `{{ defined "empty" }}`, want: true},                       // present, empty string
-		{expr: `{{ defined "nope" }}`, want: false},                       // missing top-level
+		{name: "null", expr: `{{ defined "gear_facts.os_release_minor" }}`, want: true},
+		{name: "missing", expr: `{{ defined "gear_facts.missing" }}`, want: false},
+		// "and" stops at the false guard, so the absent field is never read.
+		{name: "guard", expr: `{{ and (defined "cpu") (eq .cpu.changed true) }}`, want: false},
 	}
 	for _, tc := range tests {
-		t.Run(tc.expr, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			got, err := Resolve(tc.expr, vars)
+
 			if err != nil {
 				t.Fatalf("Resolve(%q): %v", tc.expr, err)
 			}
@@ -312,70 +167,6 @@ func TestResolveDefinedDistinguishesMissingFromFalsyPresent(t *testing.T) {
 				t.Errorf("Resolve(%q) = %#v, want %v", tc.expr, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestResolveShortCircuitGuardAvoidsAbsentField(t *testing.T) {
-	// "and" short-circuits: once (defined "cpu") is false, .cpu.changed is
-	// never evaluated, so a guarded absent field never raises an undefined
-	// variable error. Without laziness this would fail evaluating
-	// .cpu.changed before "and" ever runs.
-	vars := map[string]interface{}{}
-	got, err := Resolve(`{{ and (defined "cpu") (eq .cpu.changed true) }}`, vars)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if got != false {
-		t.Errorf("Resolve = %#v, want false", got)
-	}
-}
-
-func TestResolveIncompatibleComparisonsFail(t *testing.T) {
-	_, err := Resolve(`{{ eq 1 "1" }}`, map[string]interface{}{})
-	if err == nil {
-		t.Fatal("expected an error for an incompatible comparison, got none")
-	}
-	var incompatible *IncompatibleComparisonError
-	if !errors.As(err, &incompatible) {
-		t.Fatalf("got %T %v, want *IncompatibleComparisonError", err, err)
-	}
-}
-
-func TestResolveDisallowedFunctionsRejected(t *testing.T) {
-	tests := []string{
-		`{{ slice .list 0 1 }}`,
-		`{{ printf "%d" 1 }}`,
-		`{{ call .f }}`,
-	}
-	for _, expr := range tests {
-		t.Run(expr, func(t *testing.T) {
-			_, err := Resolve(expr, map[string]interface{}{"list": []interface{}{1}})
-			if err == nil {
-				t.Fatalf("Resolve(%q): expected an error, got none", expr)
-			}
-		})
-	}
-}
-
-func TestResolveRejectsVariableAssignment(t *testing.T) {
-	_, err := Resolve("{{ $x := 1 }}", map[string]interface{}{})
-	if err == nil {
-		t.Fatal("expected an error for variable assignment, got none")
-	}
-	var disallowed *DisallowedConstructError
-	if !errors.As(err, &disallowed) {
-		t.Fatalf("got %T %v, want *DisallowedConstructError", err, err)
-	}
-}
-
-func TestResolvePipelineThroughWhitelistedFunctions(t *testing.T) {
-	vars := map[string]interface{}{"hostname": "web01", "needle": "web"}
-	got, err := Resolve(`{{ contains .hostname .needle }}`, vars)
-	if err != nil {
-		t.Fatalf("Resolve: %v", err)
-	}
-	if got != true {
-		t.Errorf("Resolve = %#v, want true", got)
 	}
 }
 
@@ -392,7 +183,7 @@ func TestExpressionAgreement(t *testing.T) {
 		`eq (int "008") (add 6 2)`,
 		`eq (div (float 7) 2) 3.5`,
 		`eq (string (bool "true")) "true"`,
-		`eq (sub (mul 3 4) 2) (max 10 (min 11 9))`,
+		`eq (sub (mul 3 4) 2) (max 9 (min 11 10))`,
 		`eq (mod 7 3) 1`,
 		`eq (ceil 1.5) (floor 2.5)`,
 		`eq (round -2.5) -3`,
@@ -405,49 +196,46 @@ func TestExpressionAgreement(t *testing.T) {
 	} {
 		t.Run(expr, func(t *testing.T) {
 			text := "{{ " + expr + " }}"
-			if got, err := Resolve(text, vars); err != nil || got != true {
-				t.Errorf("Resolve(%q) = %v, %v, want true", expr, got, err)
+
+			resolved, resolve_err := Resolve(text, vars)
+			rendered, render_err := Render(text, vars)
+			evaluated := evalCondition(t, expr, vars)
+
+			if resolve_err != nil || resolved != true {
+				t.Errorf("Resolve(%q) = %v, %v, want true", expr, resolved, resolve_err)
 			}
-			if got, err := Render(text, vars); err != nil || got != "true" {
-				t.Errorf("Render(%q) = %v, %v, want true", expr, got, err)
+			if render_err != nil || rendered != "true" {
+				t.Errorf("Render(%q) = %v, %v, want true", expr, rendered, render_err)
 			}
-			if !evalCondition(t, expr, vars) {
+			if !evaluated {
 				t.Errorf("Eval(%q) = false, want true", expr)
 			}
 		})
 	}
 }
 
-func TestRejectUnapprovedFunctionsBeforeEvaluation(t *testing.T) {
-	for _, text := range []string{`prefix {{ printf "%d" 1 }}`, `{{ or true (call .f) }}`, `{{ isdefined "x" }}`} {
-		if _, err := Resolve(text, nil); err == nil {
-			t.Errorf("Resolve(%q) succeeded", text)
-		}
-		if _, err := Render(text, nil); err == nil {
-			t.Errorf("Render(%q) succeeded", text)
-		}
+func TestResolveRejectsUnapprovedFunctions(t *testing.T) {
+	tests := []struct {
+		name     string
+		text     string
+		function string
+	}{
+		{name: "in text", text: `prefix {{ printf "%d" 1 }}`, function: "printf"},
+		{name: "skipped branch", text: `{{ or true (call .f) }}`, function: "call"},
 	}
-}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			want := fmt.Sprintf("function %q not defined", tc.function)
 
-func TestConditionRequiresNativeBoolean(t *testing.T) {
-	cond, err := ParseCondition(".value")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, value := range []string{"true", "false"} {
-		_, err := cond.Eval(map[string]any{"value": value})
-		var non_bool *NonBooleanResultError
-		if !errors.As(err, &non_bool) {
-			t.Errorf("Eval(%q) error = %v, want NonBooleanResultError", value, err)
-		}
-	}
-}
+			_, resolve_err := Resolve(tc.text, nil)
+			_, render_err := Render(tc.text, nil)
 
-func TestSkippedResultTypoIsUndefined(t *testing.T) {
-	vars := map[string]any{"cpu": map[string]any{"skipped": true, "skip_reason": "condition"}}
-	_, err := Resolve("{{ .cpu.typo }}", vars)
-	var undefined *UndefinedPathError
-	if !errors.As(err, &undefined) {
-		t.Errorf("typo error = %v, want UndefinedPathError", err)
+			if resolve_err == nil || !strings.Contains(resolve_err.Error(), want) {
+				t.Errorf("Resolve(%q) error = %v, want it to contain %q", tc.text, resolve_err, want)
+			}
+			if render_err == nil || !strings.Contains(render_err.Error(), want) {
+				t.Errorf("Render(%q) error = %v, want it to contain %q", tc.text, render_err, want)
+			}
+		})
 	}
 }

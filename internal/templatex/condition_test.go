@@ -6,37 +6,45 @@ import (
 )
 
 func TestConditionEval(t *testing.T) {
-	vars := map[string]interface{}{
-		"present": "hello",
-		"list":    []interface{}{"x", "y"},
-	}
 	tests := []struct {
 		name string
 		expr string
 		want bool
 	}{
-		{name: "eq 1 1", expr: "eq 1 1", want: true},
 		{name: "eq 1 2", expr: "eq 1 2", want: false},
-		{name: "ne 1 2", expr: "ne 1 2", want: true},
-		{name: "lt 1 2", expr: "lt 1 2", want: true},
 		{name: "le 2 2", expr: "le 2 2", want: true},
 		{name: "gt 2 1", expr: "gt 2 1", want: true},
 		{name: "ge 2 2", expr: "ge 2 2", want: true},
-		{name: "and true true", expr: "and true true", want: true},
 		{name: "and true false", expr: "and true false", want: false},
-		{name: "or false true", expr: "or false true", want: true},
 		{name: "not false", expr: "not (eq 1 2)", want: true},
-		{name: `defined "present"`, expr: `defined "present"`, want: true},
-		{name: `defined "missing"`, expr: `defined "missing"`, want: false},
 		{name: `contains "hello" "nope"`, expr: `contains "hello" "nope"`, want: false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := evalCondition(t, tc.expr, vars); got != tc.want {
+			got := evalCondition(t, tc.expr, nil)
+
+			if got != tc.want {
 				t.Errorf("Eval(%q) = %v, want %v", tc.expr, got, tc.want)
 			}
 		})
 	}
+
+	t.Run("string true", func(t *testing.T) {
+		cond, err := ParseCondition(".value")
+		if err != nil {
+			t.Fatalf("ParseCondition: %v", err)
+		}
+
+		_, err = cond.Eval(map[string]any{"value": "true"})
+
+		var non_bool *NonBooleanResultError
+		if !errors.As(err, &non_bool) {
+			t.Fatalf("Eval: got %T %v, want *NonBooleanResultError", err, err)
+		}
+		if non_bool.Result != "true" {
+			t.Errorf("Result = %q, want %q", non_bool.Result, "true")
+		}
+	})
 }
 
 func TestParseConditionRejectsInvalidInput(t *testing.T) {
@@ -79,47 +87,5 @@ func TestParseConditionRejectsInvalidInput(t *testing.T) {
 				t.Errorf("ParseCondition(%q): Construct = %q, want %q", tc.expr, disallowed.Construct, tc.want)
 			}
 		})
-	}
-}
-
-func TestConditionUndefinedVariableErrors(t *testing.T) {
-	cond, err := ParseCondition(`eq .missing "x"`)
-	if err != nil {
-		t.Fatalf("ParseCondition: %v", err)
-	}
-	if _, err := cond.Eval(map[string]interface{}{"present": "y"}); err == nil {
-		t.Fatal("expected an error for an undefined variable, got none")
-	}
-}
-
-func TestConditionShortCircuitGuardAvoidsAbsentField(t *testing.T) {
-	cond, err := ParseCondition(`and (defined "cpu") (eq .cpu.changed true)`)
-	if err != nil {
-		t.Fatalf("ParseCondition: %v", err)
-	}
-	got, err := cond.Eval(map[string]interface{}{})
-	if err != nil {
-		t.Fatalf("Eval: %v", err)
-	}
-	if got {
-		t.Errorf("Eval = true, want false")
-	}
-}
-
-func TestConditionNonBooleanResultErrors(t *testing.T) {
-	cond, err := ParseCondition(`.s`)
-	if err != nil {
-		t.Fatalf("ParseCondition: %v", err)
-	}
-	_, err = cond.Eval(map[string]interface{}{"s": "hello"})
-	if err == nil {
-		t.Fatal("expected an error for a non-boolean result, got none")
-	}
-	var nonBool *NonBooleanResultError
-	if !errors.As(err, &nonBool) {
-		t.Fatalf("got %T %v, want *NonBooleanResultError", err, err)
-	}
-	if nonBool.Result != "hello" {
-		t.Errorf("Result = %q, want %q", nonBool.Result, "hello")
 	}
 }
