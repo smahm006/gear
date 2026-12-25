@@ -100,3 +100,15 @@ func mustDecodeFacts(t *testing.T, doc string) *Facts {
 	}
 	return m
 }
+
+// mustDecodeFail requires a valid decoded fail module.
+func mustDecodeFail(t *testing.T, doc string) *Fail {
+	t.Helper()
+	var holder struct {
+		Fail *Fail `yaml:"fail"`
+	}
+	if err := yamlx.Unmarshal("", []byte(doc), &holder); err != nil {
+		t.Fatalf("Unmarshal(%q): %v", doc, err)
+	}
+	return holder.Fail
+}
