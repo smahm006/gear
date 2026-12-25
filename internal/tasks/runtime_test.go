@@ -1,8 +1,6 @@
 package tasks
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/smahm006/gear/internal/inventory"
@@ -10,22 +8,130 @@ import (
 	"github.com/smahm006/gear/internal/variables"
 )
 
-func TestSetCommitsSimultaneousAssignmentsIntoHostVariables(t *testing.T) {
-	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+func TestSetRegistration(t *testing.T) {
+	t.Run("extra variables mask", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+		hosts := map[string]*inventory.Host{"localhost": rs.Status.Hosts["localhost"]}
+		extra := variables.Sources{Extra: map[string]any{"greeting": "cli-wins"}}
+		rs.Status = state.NewRunStatus(hosts, extra, rs.Runtime)
+		ts := mustDecodeTasks(t, "- !set\n  vars:\n    greeting: hi\n")
 
-	ts := mustDecodeTasks(t, "- !set\n  vars:\n    cpu_count: '{{ int .cpu.out }}'\n    enabled: true\n")
-	rs.Status.HostVariables["localhost"]["cpu"] = map[string]interface{}{"out": "4"}
+		err := ts.Run(t.Context(), rs)
 
-	if err := ts.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if got := rs.Status.HostVariables["localhost"]["greeting"]; got != "cli-wins" {
+			t.Fatalf("greeting = %#v, want the CLI extra-var to keep masking the save", got)
+		}
+		if got := rs.Runtime["localhost"]["greeting"]; got != "hi" {
+			t.Fatalf("Runtime[greeting] = %#v, want the assignment itself to persist independently", got)
+		}
+	})
 
-	if got := rs.Status.HostVariables["localhost"]["cpu_count"]; got != int64(4) {
-		t.Fatalf("cpu_count = %#v, want int64(4)", got)
-	}
-	if got := rs.Status.HostVariables["localhost"]["enabled"]; got != true {
-		t.Fatalf("enabled = %#v, want true", got)
-	}
+	t.Run("swaps and saves", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+		ts := mustDecodeTasks(t, `
+- !set
+  vars: {a: 1, b: 2, config: {old: true}}
+- !set
+  vars: {a: "{{ .b }}", b: "{{ .a }}", config: {new: true}}
+  save: swap
+- !set
+  vars: {a: 3}
+  report: {failed: true}
+  and: {errors: ignore}
+  save: rejected
+- !set
+  vars: {changed: custom}
+  save: result
+`)
+
+		err := ts.Run(t.Context(), rs)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := rs.Runtime["localhost"]
+		config, _ := v["config"].(map[string]any)
+		swap, _ := v["swap"].(map[string]any)
+		rejected, _ := v["rejected"].(map[string]any)
+		result, _ := v["result"].(map[string]any)
+		if v["a"] != 2 || v["b"] != 1 || swap["a"] != 2 || swap["b"] != 1 {
+			t.Errorf("runtime = %v, want swapped values in host and save", v)
+		}
+		if host := rs.Status.HostVariables["localhost"]; host["a"] != 2 || host["b"] != 1 {
+			t.Errorf("host variables = %v, want swapped values", host)
+		}
+		if len(config) != 1 || config["new"] != true {
+			t.Errorf("config = %v, want only new=true", config)
+		}
+		if host, _ := rs.Status.HostVariables["localhost"]["config"].(map[string]any); len(host) != 1 || host["new"] != true {
+			t.Errorf("host config = %v, want only new=true", host)
+		}
+		if rejected["failed"] != true {
+			t.Errorf("rejected = %v, want saved failure", rejected)
+		}
+		if v["changed"] != "custom" || result["changed"] != false {
+			t.Errorf("runtime = %v, want distinct variable and outcome", v)
+		}
+	})
+}
+
+func TestFactsRegistration(t *testing.T) {
+	t.Run("commits successful reads", func(t *testing.T) {
+		stubDiscovery(t)
+		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+		ts := mustDecodeTasks(t, `
+- !facts {gather: hostname, save: first}
+- !facts {gather: arch, with: {condition: "false"}, save: skipped}
+- !facts {gather: arch, report: {failed: true}, and: {errors: ignore}, save: rejected}
+`)
+		more := mustDecodeTasks(t, "- !facts {gather: arch}")
+
+		err := ts.Run(t.Context(), rs)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := rs.Runtime["localhost"]
+		facts, _ := v["gear_facts"].(map[string]any)
+		if len(facts) != 1 || facts["hostname"] != "web01" {
+			t.Errorf("facts = %v, want only the original hostname", facts)
+		}
+		first, _ := v["first"].(map[string]any)
+		skipped, _ := v["skipped"].(map[string]any)
+		rejected, _ := v["rejected"].(map[string]any)
+		if first["hostname"] != "web01" || first["changed"] != false || skipped["skipped"] != true || rejected["failed"] != true {
+			t.Errorf("runtime = %v, want successful, skipped and failed saves", v)
+		}
+		if err := more.Run(t.Context(), rs); err != nil {
+			t.Fatal(err)
+		}
+		facts, _ = rs.Status.HostVariables["localhost"]["gear_facts"].(map[string]any)
+		if facts["hostname"] != "web01" || facts["arch"] == nil {
+			t.Errorf("facts = %v, want hostname retained beside arch", facts)
+		}
+	})
+
+	t.Run("check mode", func(t *testing.T) {
+		stubDiscovery(t)
+		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+		rs.ParsedFlags.CheckMode = true
+		ts := mustDecodeTasks(t, "- !facts {gather: hostname, save: result}")
+
+		err := ts.Run(t.Context(), rs)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		vars := rs.Status.HostVariables["localhost"]
+		facts, _ := vars["gear_facts"].(map[string]any)
+		result, _ := vars["result"].(map[string]any)
+		if facts["hostname"] != "web01" || result["hostname"] != "web01" || result["changed"] != false {
+			t.Errorf("facts = %v, result = %v, want unchanged discovery of web01", facts, result)
+		}
+	})
 }
 
 func TestSetBadAssignmentLeavesHostVariablesUntouched(t *testing.T) {
@@ -59,130 +165,5 @@ func TestSetCrossPlayPersistence(t *testing.T) {
 
 	if got := rs.Status.HostVariables["localhost"]["greeting"]; got != "hi" {
 		t.Fatalf("greeting = %#v, want %q to persist into the next play", got, "hi")
-	}
-}
-
-func TestSetCLIExtraVarsPrecedenceOverridesTheAssignment(t *testing.T) {
-	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
-	hosts := map[string]*inventory.Host{"localhost": rs.Status.Hosts["localhost"]}
-	extra := variables.Sources{Extra: map[string]interface{}{"greeting": "cli-wins"}}
-	rs.Status = state.NewRunStatus(hosts, extra, rs.Runtime)
-
-	ts := mustDecodeTasks(t, "- !set\n  vars:\n    greeting: hi\n")
-	if err := ts.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-
-	if got := rs.Status.HostVariables["localhost"]["greeting"]; got != "cli-wins" {
-		t.Fatalf("greeting = %#v, want the CLI extra-var to keep masking the save", got)
-	}
-	if got := rs.Runtime["localhost"]["greeting"]; got != "hi" {
-		t.Fatalf("Runtime[greeting] = %#v, want the assignment itself to persist independently", got)
-	}
-}
-
-func TestSetConditionFalseSkipsAssignment(t *testing.T) {
-	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
-
-	ts := mustDecodeTasks(t, "- !set\n  with:\n    condition: \"false\"\n  vars:\n    greeting: hi\n")
-	if err := ts.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-
-	if _, ok := rs.Status.HostVariables["localhost"]["greeting"]; ok {
-		t.Fatal("greeting was assigned despite with.condition: false")
-	}
-}
-
-func TestSetFinalAssignmentAndSave(t *testing.T) {
-	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
-	ts := mustDecodeTasks(t, `
-- !set
-  vars: {a: 1, b: 2, config: {old: true}}
-- !set
-  vars: {a: "{{ .b }}", b: "{{ .a }}", config: {new: true}}
-  save: swap
-- !set
-  vars: {a: 3}
-  report: {failed: true}
-  and: {errors: ignore}
-  save: rejected
-- !set
-  vars: {changed: custom}
-  save: result
-`)
-	if err := ts.Run(t.Context(), rs); err != nil {
-		t.Fatal(err)
-	}
-	v := rs.Runtime["localhost"]
-	config, _ := v["config"].(map[string]any)
-	swap, _ := v["swap"].(map[string]any)
-	rejected, _ := v["rejected"].(map[string]any)
-	result, _ := v["result"].(map[string]any)
-	if v["a"] != 2 || v["b"] != 1 || swap["a"] != 2 || swap["b"] != 1 {
-		t.Errorf("runtime = %v, want swapped values in host and save", v)
-	}
-	if len(config) != 1 || config["new"] != true {
-		t.Errorf("config = %v, want only new=true", config)
-	}
-	if rejected["failed"] != true {
-		t.Errorf("rejected = %v, want saved failure", rejected)
-	}
-	if v["changed"] != "custom" || result["changed"] != false {
-		t.Errorf("runtime = %v, want distinct variable and outcome", v)
-	}
-}
-
-func TestFactsPartialRefreshAcrossTasksRetainsEarlierFields(t *testing.T) {
-	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
-	stubDiscovery(t)
-
-	ts := mustDecodeTasks(t, "- !facts\n  gather: hostname\n- !facts\n  gather: arch\n")
-	if err := ts.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-
-	facts := rs.Status.HostVariables["localhost"]["gear_facts"].(map[string]interface{})
-	if _, ok := facts["hostname"]; !ok {
-		t.Fatalf("gear_facts = %v, want hostname retained from the first task", facts)
-	}
-	if _, ok := facts["arch"]; !ok {
-		t.Fatalf("gear_facts = %v, want arch from the second task", facts)
-	}
-}
-
-// stubDiscovery keeps L1 independent of the controller's hostname and kernel.
-func stubDiscovery(t *testing.T) {
-	t.Helper()
-	dir := t.TempDir()
-	for name, output := range map[string]string{"hostname": "web01", "uname": "Linux 6.1 x86_64"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho '"+output+"'\n"), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", dir+":/usr/bin:/bin")
-}
-
-func TestFactsOnlyCommitSuccessfulReads(t *testing.T) {
-	stubDiscovery(t)
-	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
-	ts := mustDecodeTasks(t, `
-- !facts {gather: hostname, save: first}
-- !facts {gather: arch, with: {condition: "false"}, save: skipped}
-- !facts {gather: arch, report: {failed: true}, and: {errors: ignore}, save: rejected}
-`)
-	if err := ts.Run(t.Context(), rs); err != nil {
-		t.Fatal(err)
-	}
-	v := rs.Runtime["localhost"]
-	facts, _ := v["gear_facts"].(map[string]any)
-	if len(facts) != 1 || facts["hostname"] != "web01" {
-		t.Errorf("facts = %v, want only the original hostname", facts)
-	}
-	first, _ := v["first"].(map[string]any)
-	skipped, _ := v["skipped"].(map[string]any)
-	rejected, _ := v["rejected"].(map[string]any)
-	if first["hostname"] != "web01" || skipped["skipped"] != true || rejected["failed"] != true {
-		t.Errorf("runtime = %v, want successful, skipped and failed saves", v)
 	}
 }

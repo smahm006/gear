@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -62,4 +63,16 @@ func echoTask(name, subscribe string) *Task {
 func shellReportTask(t *testing.T, cmd string, report *Report) *Task {
 	t.Helper()
 	return &Task{Name: "t", Module: shellModule(t, cmd), Report: report, Save: "result"}
+}
+
+// stubDiscovery keeps L1 independent of the controller's hostname and kernel.
+func stubDiscovery(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, output := range map[string]string{"hostname": "web01", "uname": "Linux 6.1 x86_64"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\necho '"+output+"'\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
 }
