@@ -77,21 +77,22 @@ func tryPlayContext(ctx context.Context, t *testing.T, cfg *cli.Config, hosts, b
 // one returns the only event of type E that host produced for task.
 func one[E events.Event](t *testing.T, got transcript, host, task string) E {
 	t.Helper()
-	var found []E
+	var found E
+	var count int
 	for _, env := range got.all {
 		e, ok := env.Event.(E)
 		if !ok {
 			continue
 		}
 		if h, name := origin(env.Event); h == host && name == task {
-			found = append(found, e)
+			found = e
+			count++
 		}
 	}
-	if len(found) != 1 {
-		var zero E
-		t.Fatalf("%s/%q produced %d %T events, want 1; events: %+v", host, task, len(found), zero, got.all)
+	if count != 1 {
+		t.Fatalf("%s/%q produced %d %T events, want 1", host, task, count, found)
 	}
-	return found[0]
+	return found
 }
 
 func origin(e events.Event) (host, task string) {
