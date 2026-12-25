@@ -61,3 +61,14 @@ func taskFailedEventsFor(sink *eventSinkSpy, host string) []events.TaskFailed {
 	}
 	return out
 }
+
+// echoedTasks names the task behind each published echo, in order.
+func echoedTasks(sink *eventSinkSpy) []string {
+	var out []string
+	for _, e := range sink.events() {
+		if echo, ok := e.(events.TaskEcho); ok {
+			out = append(out, echo.Task)
+		}
+	}
+	return out
+}

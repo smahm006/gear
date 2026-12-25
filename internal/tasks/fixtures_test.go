@@ -8,6 +8,7 @@ import (
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/variables"
 )
 
@@ -50,4 +51,9 @@ func unreachableRunState(t *testing.T, sink events.Sink) *state.RunState {
 	host.Variables["gear_connection"] = "ssh"
 	host.Variables["gear_ssh_private_key"] = filepath.Join(t.TempDir(), "missing")
 	return rs
+}
+
+// echoTask builds a handler that shows its own runs.
+func echoTask(name, subscribe string) *Task {
+	return &Task{Name: name, Module: &modules.Echo{Msg: name + " ran"}, With: &modules.With{Subscribe: subscribe}}
 }

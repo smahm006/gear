@@ -207,7 +207,7 @@ func TestLoopOverSavedChanges(t *testing.T) {
 	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	rs.ParsedFlags.CheckMode = true
 	ts := mustDecodeTasks(t, "- !echo {msg: '{{ .item }}', with: {items: made.changes, key: item}, save: said}\n")
-	ts = append(Tasks{&Task{Module: &previewModule{verdict: exchange.NeedsModification}, Save: "made"}}, ts...)
+	ts = append(Tasks{&Task{Module: &previewModuleStub{verdict: exchange.NeedsModification}, Save: "made"}}, ts...)
 	if err := ts.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Run: %v", err)
 	}

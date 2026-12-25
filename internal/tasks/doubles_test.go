@@ -135,6 +135,27 @@ func (m *recordingModuleSpy) Execute(ctx context.Context, conn connection.Connec
 	panic("not used")
 }
 
+// previewModuleStub predicts changes without touching the filesystem.
+type previewModuleStub struct {
+	verdict exchange.Request
+}
+
+func (m *previewModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: m.verdict, Changes: []string{"mode"}}, nil
+}
+func (m *previewModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("mutating dispatch under --check")
+}
+func (m *previewModuleStub) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("mutating dispatch under --check")
+}
+func (m *previewModuleStub) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("mutating dispatch under --check")
+}
+func (m *previewModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("mutating dispatch under --check")
+}
+
 // concurrencyModuleSpy measures peak concurrent executions. Run it inside
 // synctest, where its delay ends only once every other host is blocked.
 type concurrencyModuleSpy struct {
