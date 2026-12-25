@@ -375,7 +375,7 @@ func (m *blockingModuleStub) Query(ctx context.Context, conn connection.Connecti
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-m.release:
-		return &exchange.TaskRequest{Type: exchange.Execute}, nil
+		return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
 	}
 }
 
@@ -392,9 +392,7 @@ func (m *blockingModuleStub) Remove(ctx context.Context, conn connection.Connect
 }
 
 func (m *blockingModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	resp := exchange.NewTaskResponse()
-	resp.Type = exchange.Executed
-	return resp, nil
+	panic("not used")
 }
 
 // handlerModuleSpy logs every host it ran Execute for, so a test
