@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -37,6 +39,25 @@ func names(tasks []*Task) []string {
 	out := make([]string, len(tasks))
 	for i, t := range tasks {
 		out[i] = t.Name
+	}
+	return out
+}
+
+func shellModule(t *testing.T, cmd string) *modules.Shell {
+	t.Helper()
+	m, err := modules.NewShell(cmd)
+	if err != nil {
+		t.Fatalf("NewShell: %v", err)
+	}
+	return m
+}
+
+func taskFailedEventsFor(sink *eventSinkSpy, host string) []events.TaskFailed {
+	var out []events.TaskFailed
+	for _, e := range sink.events() {
+		if f, ok := e.(events.TaskFailed); ok && f.Host == host {
+			out = append(out, f)
+		}
 	}
 	return out
 }

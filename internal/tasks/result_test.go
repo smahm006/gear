@@ -50,7 +50,7 @@ func TestConditionSkipSavesSkipReasonAndUnavailableOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseCondition: %v", err)
 	}
-	task := &Task{Name: "never runs", Module: &recordingModule{}, condition: condition, Save: "cpu"}
+	task := &Task{Name: "never runs", Module: &recordingModuleSpy{}, condition: condition, Save: "cpu"}
 	if err := task.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Task.Run: %v", err)
 	}

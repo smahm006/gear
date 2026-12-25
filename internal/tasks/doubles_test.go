@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/events"
@@ -83,6 +84,79 @@ func (m *flakyModuleStub) Execute(ctx context.Context, conn connection.Connectio
 		resp.Message = "not yet"
 		return resp, nil
 	}
+	resp.Type = exchange.Executed
+	return resp, nil
+}
+
+// matchedModuleStub always reports IsMatched - a no-op task, used where the
+// test only cares about the banner or the host fan-out, not the verdict.
+type matchedModuleStub struct{}
+
+func (matchedModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
+}
+func (matchedModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (matchedModuleStub) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (matchedModuleStub) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (matchedModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+
+// recordingModuleSpy captures the vars it was queried with, so a test can
+// assert what Task.Run actually handed the module - gear_sudo, item, and so
+// on - without a real connection.
+type recordingModuleSpy struct {
+	mu      sync.Mutex
+	queried []map[string]interface{}
+}
+
+func (m *recordingModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	m.mu.Lock()
+	m.queried = append(m.queried, vars)
+	m.mu.Unlock()
+	return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
+}
+func (m *recordingModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *recordingModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *recordingModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *recordingModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+
+// concurrencyModuleSpy measures peak concurrent executions. Run it inside
+// synctest, where its delay ends only once every other host is blocked.
+type concurrencyModuleSpy struct {
+	matchedModuleStub
+	mu        sync.Mutex
+	inside    int
+	maxInside int
+}
+
+func (m *concurrencyModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+}
+func (m *concurrencyModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	m.mu.Lock()
+	m.inside++
+	m.maxInside = max(m.maxInside, m.inside)
+	m.mu.Unlock()
+	time.Sleep(time.Second)
+	m.mu.Lock()
+	m.inside--
+	m.mu.Unlock()
+	resp := exchange.NewTaskResponse()
 	resp.Type = exchange.Executed
 	return resp, nil
 }

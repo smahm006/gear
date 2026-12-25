@@ -42,7 +42,7 @@ func TestGearCheckModeVarBoundInBothModes(t *testing.T) {
 		rs := newTestRunState(t, sink, "localhost")
 		rs.ParsedFlags.CheckMode = checkMode
 
-		recorder := &recordingModule{}
+		recorder := &recordingModuleSpy{}
 		task := &Task{Name: "whoami", Module: recorder}
 		if err := task.Run(t.Context(), rs); err != nil {
 			t.Fatalf("checkMode=%v: Task.Run: %v", checkMode, err)

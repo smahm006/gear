@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -30,40 +29,11 @@ func unreachableRunState(t *testing.T, sink events.Sink) *state.RunState {
 	return rs
 }
 
-func shellModule(t *testing.T, cmd string) *modules.Shell {
-	t.Helper()
-	m, err := modules.NewShell(cmd)
-	if err != nil {
-		t.Fatalf("NewShell: %v", err)
-	}
-	return m
-}
-
-// matchedModule always reports IsMatched - a no-op task, used where the
-// test only cares about the banner or the host fan-out, not the verdict.
-type matchedModule struct{}
-
-func (matchedModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
-}
-func (matchedModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (matchedModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (matchedModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (matchedModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-
 func TestRunTaskBannerIsEmittedVerbatim(t *testing.T) {
 	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
-	task := &Task{Name: "deploy {{ .version }}", Module: matchedModule{}}
+	task := &Task{Name: "deploy {{ .version }}", Module: matchedModuleStub{}}
 	if err := task.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Task.Run: %v", err)
 	}
@@ -86,7 +56,7 @@ func TestRunTaskItemsFromInlineList(t *testing.T) {
 
 	task := &Task{
 		Name:   "fan out",
-		Module: matchedModule{},
+		Module: matchedModuleStub{},
 		With:   &modules.With{Items: &modules.ItemsSpec{Literal: []interface{}{"a", "b", "c"}}},
 	}
 	if err := task.Run(t.Context(), rs); err != nil {
@@ -112,7 +82,7 @@ func TestRunTaskItemsFromVariable(t *testing.T) {
 
 	task := &Task{
 		Name:   "fan out",
-		Module: matchedModule{},
+		Module: matchedModuleStub{},
 		With:   &modules.With{Items: &modules.ItemsSpec{VarName: "my_list"}},
 	}
 	if err := task.Run(t.Context(), rs); err != nil {
@@ -149,7 +119,7 @@ func TestRunTaskAbortsOnceAllHostsFailed(t *testing.T) {
 	rs := newTestRunState(t, sink, "localhost")
 	rs.Status.FailedHosts["localhost"] = rs.Status.Hosts["localhost"]
 
-	task := &Task{Name: "unreachable", Module: matchedModule{}}
+	task := &Task{Name: "unreachable", Module: matchedModuleStub{}}
 	err := task.Run(t.Context(), rs)
 	if err == nil {
 		t.Fatal("expected an error: every host in the play has already failed")
@@ -160,40 +130,13 @@ func TestRunTaskAbortsOnceAllHostsFailed(t *testing.T) {
 	}
 }
 
-// recordingModule captures the vars it was queried with, so a test can
-// assert what Task.Run actually handed the module - gear_sudo, item, and so
-// on - without a real connection.
-type recordingModule struct {
-	mu      sync.Mutex
-	queried []map[string]interface{}
-}
-
-func (m *recordingModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	m.mu.Lock()
-	m.queried = append(m.queried, vars)
-	m.mu.Unlock()
-	return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
-}
-func (m *recordingModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *recordingModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *recordingModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *recordingModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-
 func TestRunTaskSudoResolvesIntoVars(t *testing.T) {
 	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	rs.ParsedFlags.Sudo = "alice"
 	rs.Status.PlaySudo = modules.SudoUser("bob")
 
-	recorder := &recordingModule{}
+	recorder := &recordingModuleSpy{}
 	task := &Task{Name: "whoami", Module: recorder, With: &modules.With{Sudo: modules.SudoUser("carol")}}
 	if err := task.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Task.Run: %v", err)
@@ -215,7 +158,7 @@ func TestRunTaskConditionFalseSkipsWithoutQueryingModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseCondition: %v", err)
 	}
-	recorder := &recordingModule{}
+	recorder := &recordingModuleSpy{}
 	task := &Task{Name: "never runs", Module: recorder, condition: condition}
 	if err := task.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Task.Run: %v", err)
@@ -238,7 +181,7 @@ func TestRunTaskConditionFalseSkipsWithoutQueryingModule(t *testing.T) {
 
 // A slow host waits for a different host to enter the following task.
 type barrierModule struct {
-	matchedModule
+	matchedModuleStub
 	query func(context.Context, map[string]any) error
 }
 
@@ -341,7 +284,7 @@ func TestAllConnectionsFail(t *testing.T) {
 	host := rs.Status.Hosts["missing"]
 	host.Variables["gear_connection"] = "ssh"
 	host.Variables["gear_ssh_private_key"] = filepath.Join(t.TempDir(), "missing")
-	task := Task{Name: "connect", Module: matchedModule{}}
+	task := Task{Name: "connect", Module: matchedModuleStub{}}
 	var noHosts *NoLiveHostsError
 	if err := task.Run(t.Context(), rs); !errors.As(err, &noHosts) {
 		t.Errorf("Task.Run = %v, want NoLiveHostsError", err)
@@ -370,7 +313,7 @@ func TestTaskOrderForksOneIsDeterministic(t *testing.T) {
 		rs.ParsedFlags.Forks = 1
 		rs.Status.PlayExecutionOrder = engine.TaskOrder
 
-		task := &Task{Name: "deploy", Module: matchedModule{}}
+		task := &Task{Name: "deploy", Module: matchedModuleStub{}}
 		if err := task.Run(t.Context(), rs); err != nil {
 			t.Fatalf("run %d: Task.Run: %v", i, err)
 		}

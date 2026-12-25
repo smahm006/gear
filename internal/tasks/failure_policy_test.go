@@ -8,20 +8,9 @@ import (
 	"testing"
 
 	"github.com/smahm006/gear/internal/engine"
-	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templatex"
 )
-
-func taskFailedEventsFor(sink *eventSinkSpy, host string) []events.TaskFailed {
-	var out []events.TaskFailed
-	for _, e := range sink.events() {
-		if f, ok := e.(events.TaskFailed); ok && f.Host == host {
-			out = append(out, f)
-		}
-	}
-	return out
-}
 
 func TestFailurePolicy(t *testing.T) {
 	for _, tc := range []struct{ name, task, message string }{
@@ -113,7 +102,7 @@ func TestAndErrorsIgnoreNeverMasksAConnectionFailure(t *testing.T) {
 	sink := &eventSinkSpy{}
 	rs := unreachableRunState(t, sink)
 
-	task := &Task{Name: "t", Module: matchedModule{}, And: &modules.And{Errors: modules.ErrorsIgnore}}
+	task := &Task{Name: "t", Module: matchedModuleStub{}, And: &modules.And{Errors: modules.ErrorsIgnore}}
 	err := task.Run(t.Context(), rs)
 	var noHosts *NoLiveHostsError
 	if !errors.As(err, &noHosts) {

@@ -33,3 +33,10 @@ func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state
 	rs.Status = state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
 	return rs
 }
+
+// addDelegateHost declares an inventory target outside the play.
+func addDelegateHost(rs *state.RunState, name string) {
+	h := inventory.NewHost(name)
+	h.Variables["gear_connection"] = "local"
+	rs.Inventory.Hosts[name] = h
+}

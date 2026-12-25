@@ -47,7 +47,7 @@ func TestNotifySkipsOnUnchangedResult(t *testing.T) {
 	rs := newTestRunState(t, sink, "solo")
 
 	handlers := Tasks{echoTask("restart nginx", "web changed")}.Scoped("", nil, nil, nil, nil)
-	trigger := Tasks{{Name: "configure", Module: matchedModule{}, And: &modules.And{Notify: "web changed"}}}.
+	trigger := Tasks{{Name: "configure", Module: matchedModuleStub{}, And: &modules.And{Notify: "web changed"}}}.
 		Scoped("", nil, nil, nil, handlers)
 
 	if err := trigger.Run(t.Context(), rs); err != nil {
@@ -266,7 +266,7 @@ func TestNotifyHandlerFailureStopsSubsequentWork(t *testing.T) {
 
 	failingHandler := &Task{Name: "broken handler", Module: &modules.Fail{}, With: &modules.With{Subscribe: "web changed"}}
 	handlers := Tasks{failingHandler}.Scoped("", nil, nil, nil, nil)
-	after := &recordingModule{}
+	after := &recordingModuleSpy{}
 	trigger := Tasks{
 		{Name: "configure", Module: shellModule(t, "true"), And: &modules.And{Notify: "web changed"}},
 		{Name: "after", Module: after},
