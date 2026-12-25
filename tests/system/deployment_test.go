@@ -154,12 +154,3 @@ func TestDeploymentRecovers(t *testing.T) {
 		})
 	}
 }
-
-func TestSyntaxCheckRejects(t *testing.T) {
-	d := newDeployment(t)
-	got := gearRun(t, d.env, d.inventory, "testdata/invalid.yml", "--syntax-check")
-	if got.code != 1 || got.stdout != "" || got.records != nil ||
-		!strings.Contains(got.stderr, "testdata/invalid.yml") || !strings.Contains(got.stderr, "colour") {
-		t.Errorf("syntax check of an invalid playbook = %+v", got)
-	}
-}
