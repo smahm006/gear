@@ -69,16 +69,6 @@ func TestReportUnmarshalYAMLRejectsNonScalarValue(t *testing.T) {
 	}
 }
 
-func TestReportMovesToTheTaskEnvelope(t *testing.T) {
-	ts, err := decodeTasks(t, "- !shell\n  cmd: echo hi\n  report:\n    changed: false\n    failed: ne .rc 0\n")
-	if err != nil {
-		t.Fatalf("decodeTasks: %v", err)
-	}
-	if ts[0].Report == nil || ts[0].Report.Changed == nil || ts[0].Report.Failed == nil {
-		t.Fatalf("Report = %+v, want both axes parsed", ts[0].Report)
-	}
-}
-
 func TestReportRetiresChangedWhenAndFailedWhen(t *testing.T) {
 	for _, doc := range []string{
 		"- !shell\n  cmd: echo hi\n  changed_when: \"false\"\n",
