@@ -43,3 +43,26 @@ func hostVarsAdmit() func(ctx context.Context, h *Host, item any) (func(), error
 		return func() {}, nil
 	}
 }
+
+// loopItems builds an engine.Task.Items resolver from a fixed, per-host
+// item map - the production resolver instead reads with.items against a
+// host's own variables, but the scheduling contract under test here does
+// not depend on how items were sourced.
+func loopItems(byHost map[string][]string, keyed bool) func(context.Context, *Host) ([]LoopItem, bool, error) {
+	return func(_ context.Context, h *Host) ([]LoopItem, bool, error) {
+		values := byHost[h.Name]
+		items := make([]LoopItem, len(values))
+		for i, v := range values {
+			items[i] = LoopItem{Value: v, Key: v}
+		}
+		return items, keyed, nil
+	}
+}
+
+// bindItemAdmit is a minimal Admit that binds vars["item"] the way
+// package tasks does for a real loop attempt, without any target or
+// delegation machinery to get in the way of the scheduling assertions.
+func bindItemAdmit(ctx context.Context, h *Host, item any) (func(), error) {
+	h.Vars = map[string]interface{}{"host": h.Name, "item": item}
+	return func() {}, nil
+}

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -472,4 +473,60 @@ func (m *hostRoutedModuleStub) Remove(ctx context.Context, conn connection.Conne
 }
 func (m *hostRoutedModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	return m.pick(vars).Execute(ctx, conn, req, vars)
+}
+
+// itemModuleSpy logs every item it was called with, per host. It reports Failed
+// for items in failItems, and for the first transient[item] calls of an item.
+type itemModuleSpy struct {
+	mu        sync.Mutex
+	calls     []string
+	failItems map[string]bool
+	transient map[string]int
+}
+
+func (m *itemModuleSpy) record(vars map[string]interface{}) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	host, _ := vars["host"].(string)
+	item := fmt.Sprintf("%v", vars["item"])
+	m.calls = append(m.calls, host+":"+item)
+}
+
+func (m *itemModuleSpy) Calls() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.calls)
+}
+
+func (m *itemModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+}
+
+func (m *itemModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	m.record(vars)
+	resp := exchange.NewTaskResponse()
+	item := fmt.Sprintf("%v", vars["item"])
+	m.mu.Lock()
+	transient := m.transient[item] > 0
+	if transient {
+		m.transient[item]--
+	}
+	m.mu.Unlock()
+	if m.failItems[item] || transient {
+		resp.Type = exchange.Failed
+		resp.Message = "boom: " + item
+		return resp, nil
+	}
+	resp.Type = exchange.Executed
+	return resp, nil
+}
+
+func (m *itemModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Execute(ctx, conn, req, vars)
+}
+func (m *itemModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Execute(ctx, conn, req, vars)
+}
+func (m *itemModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Execute(ctx, conn, req, vars)
 }
