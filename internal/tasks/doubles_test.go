@@ -2,7 +2,10 @@ package tasks
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sync"
+	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/events"
@@ -82,4 +85,15 @@ func (m *flakyModuleStub) Execute(ctx context.Context, conn connection.Connectio
 	}
 	resp.Type = exchange.Executed
 	return resp, nil
+}
+
+// installSudoSpy puts a sudo on PATH that prints its arguments, one per line,
+// without running the command.
+func installSudoSpy(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
 }

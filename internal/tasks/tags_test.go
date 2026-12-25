@@ -25,24 +25,6 @@ func buildTasks() []*Task {
 	}
 }
 
-// selectTasks projects Filter's set back onto all in declaration order -
-// what the playbook loader does with it, and the shape these tests assert.
-func selectTasks(tags string, all Tasks) (Tasks, error) {
-	selected, err := all.Filter(tags)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(slices.Clone(all), func(t *Task) bool { return !selected[t] }), nil
-}
-
-func names(tasks []*Task) []string {
-	out := make([]string, len(tasks))
-	for i, t := range tasks {
-		out[i] = t.Name
-	}
-	return out
-}
-
 func TestGetTasksGivenTags(t *testing.T) {
 	all := buildTasks()
 

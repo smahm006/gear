@@ -1,0 +1,7 @@
+- !block
+  name: outer
+  and: {errors: ignore}
+  report: {failed: true}
+  tasks:
+    - !echo {msg: ok}
+- !echo {msg: resumed}

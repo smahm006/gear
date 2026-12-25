@@ -1,0 +1,6 @@
+- !block
+  name: outer
+  report: {failed: true}
+  tasks:
+    - !echo {msg: ok}
+- !echo {msg: unreachable}

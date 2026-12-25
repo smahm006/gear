@@ -1,0 +1,5 @@
+- !block
+  and: {notify: broken}
+  tasks:
+    - !echo {msg: ok, report: {changed: true}}
+- !echo {msg: unreachable}

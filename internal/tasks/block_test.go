@@ -2,14 +2,244 @@ package tasks
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
-func TestBlockLoadsNestedTasksRecursively(t *testing.T) {
-	ts := mustDecodeTasks(t, `
+func TestBlockExecution(t *testing.T) {
+	t.Run("saves direct children", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+		ts := mustDecodeTasks(t, `
+- !block
+  name: outer
+  save: configuration
+  tasks:
+    - !echo {name: a, msg: hi, save: main_config}
+    - !echo {name: b, msg: bye}
+`)
+
+		err := ts.Run(t.Context(), rs)
+
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		vars := rs.Status.HostVariables["localhost"]
+		config, ok := vars["configuration"].(map[string]any)
+		if !ok {
+			t.Fatalf("configuration = %#v, want a saved map", vars["configuration"])
+		}
+		if config["changed"] != false {
+			t.Errorf("configuration.changed = %v, want false - echo never changes", config["changed"])
+		}
+		results, ok := config["results"].(map[string]any)
+		if !ok {
+			t.Fatalf("configuration.results = %#v, want a map", config["results"])
+		}
+		if _, ok := results["main_config"]; !ok || len(results) != 1 {
+			t.Errorf("configuration.results = %v, want only \"main_config\", the one child with a save name", results)
+		}
+		if _, ok := vars["main_config"]; !ok {
+			t.Error("main_config is not saved on the host, want it saved outside the aggregate too")
+		}
+	})
+
+	t.Run("false condition skips every child", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+		ts := mustDecodeTasks(t, `
+- !block
+  name: outer
+  save: configuration
+  with: {condition: "false"}
+  tasks:
+    - !echo {msg: hi, save: never}
+`)
+
+		err := ts.Run(t.Context(), rs)
+
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		vars := rs.Status.HostVariables["localhost"]
+		if got, ok := vars["never"]; ok {
+			t.Errorf("never = %v, want no result from a child of a skipped block", got)
+		}
+		config, ok := vars["configuration"].(map[string]any)
+		if !ok || config["skipped"] != true {
+			t.Errorf("configuration = %#v, want a skipped aggregate", vars["configuration"])
+		}
+	})
+
+	t.Run("children inherit or override sudo", func(t *testing.T) {
+		installSudoSpy(t)
+		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+		ts := mustDecodeTasks(t, `
+- !block
+  name: outer
+  with: {sudo: root}
+  tasks:
+    - !shell {cmd: printf plain, save: inherited}
+    - !shell {cmd: printf plain, save: overridden, with: {sudo: carol}}
+`).Scoped("", nil, nil, nil, nil)
+
+		err := ts.Run(t.Context(), rs)
+
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		for save, user := range map[string]string{"inherited": "root", "overridden": "carol"} {
+			result, _ := rs.Status.HostVariables["localhost"][save].(map[string]any)
+			want := "-u\n" + user + "\n/usr/bin/env\nsh\n-c\n/usr/bin/env sh -c 'printf plain'\n"
+			if got := result["out"]; got != want {
+				t.Errorf("%s.out = %q, want %q", save, got, want)
+			}
+		}
+	})
+
+	t.Run("ignored child keeps the block running", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+		ts := mustDecodeTasks(t, `
+- !block
+  name: outer
+  save: configuration
+  tasks:
+    - !fail {msg: boom, save: failing, and: {errors: ignore}}
+    - !echo {msg: hi, save: sibling}
+`)
+
+		err := ts.Run(t.Context(), rs)
+
+		if err != nil {
+			t.Fatalf("Run: %v, want the ignored child kept from the block", err)
+		}
+		vars := rs.Status.HostVariables["localhost"]
+		if _, ok := vars["sibling"]; !ok {
+			t.Error("sibling has no result, want it to run after an ignored failure")
+		}
+		config, _ := vars["configuration"].(map[string]any)
+		if config["failed"] != true {
+			t.Errorf("configuration.failed = %v, want true - an ignored failure still counts in the aggregate", config["failed"])
+		}
+	})
+
+	t.Run("aggregates carry check mode only for previews", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+		rs.ParsedFlags.CheckMode = true
+		ts := mustDecodeTasks(t, `
+- !shell {cmd: "true", with: {items: [1]}, save: loop}
+- !block {save: block, tasks: [!shell {cmd: "true", save: child}]}
+- !shell {cmd: "true", with: {items: []}, save: empty}
+- !block {save: bypassed, with: {condition: "false"}, tasks: [!shell {cmd: "true"}]}
+- !echo {msg: hi, with: {items: [1]}, save: passive}
+`)
+
+		err := ts.Run(t.Context(), rs)
+
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		for name, want := range map[string]any{"loop": true, "block": true, "child": true, "empty": true, "bypassed": true, "passive": nil} {
+			result, ok := rs.Status.HostVariables["localhost"][name].(map[string]any)
+			if !ok {
+				t.Errorf("%s = %#v, want a saved map", name, rs.Status.HostVariables["localhost"][name])
+				continue
+			}
+			if got := result["check_mode"]; got != want {
+				t.Errorf("%s.check_mode = %v, want %v", name, got, want)
+			}
+		}
+	})
+}
+
+func TestBlockOutcomes(t *testing.T) {
+	cases := []struct {
+		name string
+		file string
+		// looped blocks take the same path in either order, so they run once.
+		looped bool
+		// dropped expects the run to fail and lose the host.
+		dropped bool
+		// reported expects one diagnostic failure from the block named outer,
+		// ignored unless the host is dropped.
+		reported bool
+		counts   events.HostCounts
+	}{
+		{name: "outer item restored", file: "outer_item_restored", looped: true, counts: events.HostCounts{OK: 6}},
+		{name: "looped block counts only leaves", file: "looped_leaf_counts", looped: true, counts: events.HostCounts{OK: 2}},
+		{name: "only direct children contribute", file: "direct_children_only", counts: events.HostCounts{OK: 3}},
+		{name: "report drops host", file: "report_drops_host", dropped: true, reported: true, counts: events.HostCounts{OK: 1}},
+		{name: "ignored report resumes", file: "ignored_report_resumes", reported: true, counts: events.HostCounts{OK: 2}},
+		{name: "report clears propagated failure", file: "report_clears_failure", counts: events.HostCounts{Failed: 1, OK: 1}},
+		{name: "handler reads trigger save", file: "handler_reads_save", counts: events.HostCounts{Changed: 1, OK: 1}},
+		{name: "child handler failure reaches block policy", file: "child_handler_failure", counts: events.HostCounts{Changed: 1, Failed: 1, OK: 1}},
+		{name: "failed block handler stops host", file: "block_handler_failure", dropped: true, counts: events.HostCounts{Changed: 1, Failed: 1}},
+		{name: "ignored child failure", file: "ignored_child_failure", dropped: true, reported: true, counts: events.HostCounts{Failed: 1}},
+		{name: "looped block", file: "looped_report_failure", looped: true, dropped: true, reported: true, counts: events.HostCounts{OK: 1}},
+	}
+	read := func(t *testing.T, file string) string {
+		t.Helper()
+		doc, err := os.ReadFile(filepath.Join("testdata", "block", "test_block_outcomes", file+".yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(doc)
+	}
+	for _, order := range []engine.Strategy{engine.TaskOrder, engine.HostOrder} {
+		for _, tc := range cases {
+			if tc.looped && order == engine.HostOrder {
+				continue
+			}
+			t.Run(order.String()+"/"+tc.name, func(t *testing.T) {
+				sink := &eventSinkSpy{}
+				rs := newTestRunState(t, sink, "solo")
+				rs.Status.PlayExecutionOrder = order
+				rs.ParsedFlags.Forks = 1
+				handlers := mustDecodeTasks(t, read(t, "handlers")).Scoped("", nil, nil, nil, nil)
+				ts := mustDecodeTasks(t, read(t, tc.file)).Scoped("", nil, nil, nil, handlers)
+
+				err := ts.Run(t.Context(), rs)
+				rs.Stop()
+
+				if (err != nil) != tc.dropped {
+					t.Errorf("Run() = %v, want failure %v", err, tc.dropped)
+				}
+				if _, dropped := rs.Status.FailedHosts["solo"]; dropped != tc.dropped {
+					t.Errorf("solo dropped = %v, want %v", dropped, tc.dropped)
+				}
+				var counts events.HostCounts
+				var reported []events.TaskFailed
+				for _, event := range sink.events() {
+					switch e := event.(type) {
+					case events.Summary:
+						counts = e.Counts["solo"]
+					case events.TaskFailed:
+						if e.Task == "outer" {
+							reported = append(reported, e)
+						}
+					}
+				}
+				if counts != tc.counts {
+					t.Errorf("counts = %+v, want %+v", counts, tc.counts)
+				}
+				if !tc.reported {
+					return
+				}
+				if len(reported) != 1 || !reported[0].Diagnostic || reported[0].Ignored == tc.dropped {
+					t.Errorf("block failures = %+v, want one diagnostic with Ignored = %v", reported, !tc.dropped)
+				}
+			})
+		}
+	}
+}
+
+func TestBlockDecoding(t *testing.T) {
+	t.Run("nested tasks with a retried child", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
 - !block
   name: outer
   tasks:
@@ -17,126 +247,81 @@ func TestBlockLoadsNestedTasksRecursively(t *testing.T) {
       name: inner
       cmd: echo hi
       save: result
+      and: {retry: 3, delay: 1}
     - !block
       name: nested
       tasks:
-        - !echo
-          name: deepest
-          msg: hi
+        - !echo {name: deepest, msg: hi}
 `)
-	if len(ts) != 1 || ts[0].Block == nil {
-		t.Fatalf("got %+v, want one block task", ts)
-	}
-	outer := ts[0].Block.Tasks
-	if len(outer) != 2 {
-		t.Fatalf("outer block has %d children, want 2", len(outer))
-	}
-	shell, ok := outer[0].Module.(*modules.Shell)
-	if !ok || shell.Cmd != "echo hi" {
-		t.Fatalf("outer[0].Module = %#v, want shell echo hi", outer[0].Module)
-	}
-	nested := outer[1]
-	if nested.Block == nil || len(nested.Block.Tasks) != 1 || nested.Block.Tasks[0].Name != "deepest" {
-		t.Fatalf("nested block = %+v, want one child named deepest", nested.Block)
-	}
+
+		if len(ts) != 1 || ts[0].Block == nil {
+			t.Fatalf("got %+v, want one block task", ts)
+		}
+		children := ts[0].Block.Tasks
+		if len(children) != 2 {
+			t.Fatalf("outer block has %d children, want 2", len(children))
+		}
+		inner, nested := children[0], children[1]
+		if inner.Name != "inner" || inner.Save != "result" {
+			t.Errorf("shell child name, save = %q, %q, want inner, result", inner.Name, inner.Save)
+		}
+		if shell, ok := inner.Module.(*modules.Shell); !ok || shell.Cmd != "echo hi" {
+			t.Errorf("shell child module = %#v, want shell echo hi", inner.Module)
+		}
+		if inner.And == nil || inner.And.Retry != 3 || inner.And.Delay != 1 {
+			t.Errorf("shell child and = %+v, want retry 3 and delay 1", inner.And)
+		}
+		if nested.Block == nil || len(nested.Block.Tasks) != 1 || nested.Block.Tasks[0].Name != "deepest" {
+			t.Errorf("nested block = %+v, want one child named deepest", nested.Block)
+		}
+	})
+
+	t.Run("no tasks", func(t *testing.T) {
+		_, err := decodeTasks(t, "- !block {name: outer, tasks: []}\n")
+
+		if err == nil || !strings.Contains(err.Error(), ErrEmptyBlock.Error()) {
+			t.Errorf("decodeTasks() = %v, want ErrEmptyBlock", err)
+		}
+	})
+
+	t.Run("explicit retry", func(t *testing.T) {
+		_, err := decodeTasks(t, "- !block {and: {retry: 0}, tasks: [!fail ]}\n")
+
+		if err == nil || !strings.Contains(err.Error(), ErrBlockRetryNotAllowed.Error()) {
+			t.Errorf("decodeTasks() = %v, want ErrBlockRetryNotAllowed", err)
+		}
+	})
 }
 
-func TestBlockRejectsEmptyTasksList(t *testing.T) {
-	_, err := decodeTasks(t, "- !block\n  name: outer\n  tasks: []\n")
-	if err == nil || !strings.Contains(err.Error(), ErrEmptyBlock.Error()) {
-		t.Fatalf("decodeTasks(empty block) = %v, want ErrEmptyBlock", err)
-	}
-}
-
-func TestBlockRejectsOmittedTasksList(t *testing.T) {
-	_, err := decodeTasks(t, "- !block\n  name: outer\n")
-	if err == nil || !strings.Contains(err.Error(), ErrEmptyBlock.Error()) {
-		t.Fatalf("decodeTasks(block with no tasks key) = %v, want ErrEmptyBlock", err)
-	}
-}
-
-func TestBlockRejectsRetry(t *testing.T) {
-	_, err := decodeTasks(t, "- !block\n  name: outer\n  tasks:\n    - !echo\n      msg: hi\n  and:\n    retry: 3\n")
-	if err == nil || !strings.Contains(err.Error(), ErrBlockRetryNotAllowed.Error()) {
-		t.Fatalf("decodeTasks(block with retry) = %v, want ErrBlockRetryNotAllowed", err)
-	}
-}
-
-func TestBlockRejectsDelay(t *testing.T) {
-	_, err := decodeTasks(t, "- !block\n  name: outer\n  tasks:\n    - !echo\n      msg: hi\n  and:\n    retry: 1\n    delay: 5\n")
-	if err == nil || !strings.Contains(err.Error(), ErrBlockRetryNotAllowed.Error()) {
-		t.Fatalf("decodeTasks(block with delay) = %v, want ErrBlockRetryNotAllowed", err)
-	}
-}
-
-func TestBlockChildRetryStillAllowed(t *testing.T) {
-	ts := mustDecodeTasks(t, "- !block\n  name: outer\n  tasks:\n    - !echo\n      msg: hi\n      and:\n        retry: 3\n        delay: 1\n")
-	if ts[0].Block.Tasks[0].And.Retry != 3 {
-		t.Fatalf("child retry = %+v, want 3", ts[0].Block.Tasks[0].And)
-	}
-}
-
-func TestValidateRejectsDuplicateSaveInSavedBlock(t *testing.T) {
-	ts := mustDecodeTasks(t, `
+func TestBlockSaveNames(t *testing.T) {
+	t.Run("duplicates allowed outside a saved block", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
 - !block
-  name: outer
-  save: configuration
+  name: unsaved
   tasks:
-    - !echo
-      msg: a
-      save: main_config
-    - !echo
-      msg: b
-      save: main_config
-`)
-	err := Validate(ts, false, nil, nil)
-	var dup *DuplicateBlockSaveError
-	if !errors.As(err, &dup) || dup.Save != "main_config" {
-		t.Fatalf("Validate(duplicate saves) = %v, want DuplicateBlockSaveError(main_config)", err)
-	}
-}
-
-func TestValidateAllowsDuplicateSaveWhenBlockItselfIsNotSaved(t *testing.T) {
-	ts := mustDecodeTasks(t, `
-- !block
-  name: outer
-  tasks:
-    - !echo
-      msg: a
-      save: result
-    - !echo
-      msg: b
-      save: result
-`)
-	if err := Validate(ts, false, nil, nil); err != nil {
-		t.Fatalf("Validate(unsaved block with duplicate child saves) = %v, want nil", err)
-	}
-}
-
-func TestValidateAllowsDuplicateSaveAcrossDifferentBlocks(t *testing.T) {
-	ts := mustDecodeTasks(t, `
+    - !echo {msg: a, save: result}
+    - !echo {msg: b, save: result}
 - !block
   name: first
   save: a
   tasks:
-    - !echo
-      msg: x
-      save: shared
+    - !echo {msg: x, save: shared}
 - !block
   name: second
   save: b
   tasks:
-    - !echo
-      msg: y
-      save: shared
+    - !echo {msg: y, save: shared}
 `)
-	if err := Validate(ts, false, nil, nil); err != nil {
-		t.Fatalf("Validate(same save name in different blocks) = %v, want nil", err)
-	}
-}
 
-func TestValidateRecursesIntoNestedBlocks(t *testing.T) {
-	ts := mustDecodeTasks(t, `
+		err := Validate(ts, false, nil, nil)
+
+		if err != nil {
+			t.Errorf("Validate() = %v, want nil", err)
+		}
+	})
+
+	t.Run("nested duplicate rejected", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
 - !block
   name: outer
   tasks:
@@ -144,18 +329,17 @@ func TestValidateRecursesIntoNestedBlocks(t *testing.T) {
       name: inner
       save: nested
       tasks:
-        - !echo
-          msg: a
-          save: dup
-        - !echo
-          msg: b
-          save: dup
+        - !echo {msg: a, save: dup}
+        - !echo {msg: b, save: dup}
 `)
-	err := Validate(ts, false, nil, nil)
-	var dup *DuplicateBlockSaveError
-	if !errors.As(err, &dup) {
-		t.Fatalf("Validate(nested duplicate) = %v, want DuplicateBlockSaveError", err)
-	}
+
+		err := Validate(ts, false, nil, nil)
+
+		var dup *DuplicateBlockSaveError
+		if !errors.As(err, &dup) || dup.Save != "dup" {
+			t.Errorf("Validate() = %v, want DuplicateBlockSaveError for \"dup\"", err)
+		}
+	})
 }
 
 func TestValidateRejectsSubscribeOnBlockOutsideHandlers(t *testing.T) {
@@ -166,259 +350,174 @@ func TestValidateRejectsSubscribeOnBlockOutsideHandlers(t *testing.T) {
 	}
 }
 
-func TestBlockScopeMergesTagsWithRoleAndRestoresOutsideTheBlock(t *testing.T) {
-	ts := mustDecodeTasks(t, `
+func TestBlockScope(t *testing.T) {
+	t.Run("tags", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
 - !block
   name: outer
-  with:
-    tags: [nginx]
+  with: {tags: [nginx]}
   tasks:
-    - !echo
-      name: inner
-      msg: hi
-- !echo
-  name: sibling
-  msg: bye
-`)
-	scoped := ts.Scoped("web", nil, []string{"deploy"}, nil, nil)
-	block := scoped[0]
-	inner := block.Block.Tasks[0]
-	sibling := scoped[1]
-
-	if !inner.hasTag("nginx") {
-		t.Error("inner task should inherit the enclosing block's tag")
-	}
-	if !inner.hasTag("deploy") {
-		t.Error("inner task should still inherit the role's tag through the block")
-	}
-	if sibling.hasTag("nginx") {
-		t.Error("a sibling outside the block must not inherit the block's own tag")
-	}
-	if !sibling.hasTag("deploy") {
-		t.Error("a sibling outside the block must still see the role's own tag")
-	}
-}
-
-func TestBlockScopeNestedTagsAccumulate(t *testing.T) {
-	ts := mustDecodeTasks(t, `
-- !block
-  name: outer
-  with:
-    tags: [outer-tag]
-  tasks:
+    - !echo {name: child, msg: hi}
     - !block
       name: inner
-      with:
-        tags: [inner-tag]
+      with: {tags: [config]}
       tasks:
-        - !echo
-          name: leaf
-          msg: hi
+        - !echo {name: leaf, msg: hi}
+- !echo {name: sibling, msg: bye}
 `)
-	scoped := ts.Scoped("", nil, nil, nil, nil)
-	leaf := scoped[0].Block.Tasks[0].Block.Tasks[0]
-	if !leaf.hasTag("outer-tag") || !leaf.hasTag("inner-tag") {
-		t.Errorf("leaf should inherit tags from every enclosing block")
-	}
-}
 
-func TestBlockScopeSudoNearestWins(t *testing.T) {
-	ts := mustDecodeTasks(t, `
+		scoped := ts.Scoped("web", nil, []string{"deploy"}, nil, nil)
+
+		child, inner, sibling := scoped[0].Block.Tasks[0], scoped[0].Block.Tasks[1], scoped[1]
+		leaf := inner.Block.Tasks[0]
+		for _, tc := range []struct {
+			task *Task
+			tag  string
+			want bool
+		}{
+			{task: child, tag: "nginx", want: true},
+			{task: child, tag: "deploy", want: true},
+			{task: leaf, tag: "nginx", want: true},
+			{task: leaf, tag: "config", want: true},
+			{task: sibling, tag: "nginx", want: false},
+			{task: sibling, tag: "deploy", want: true},
+		} {
+			if got := tc.task.hasTag(tc.tag); got != tc.want {
+				t.Errorf("%s has tag %s = %v, want %v", tc.task.Name, tc.tag, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("sudo", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
 - !block
   name: outer
-  with:
-    sudo: root
+  with: {sudo: root}
   tasks:
     - !block
-      name: inner
+      name: inherited
       tasks:
-        - !echo
-          name: leaf
-          msg: hi
+        - !echo {name: leaf, msg: hi}
     - !block
       name: overridden
-      with:
-        sudo: carol
+      with: {sudo: carol}
       tasks:
-        - !echo
-          name: leaf2
-          msg: hi
+        - !echo {name: leaf, msg: hi}
+    - !block
+      name: disabled
+      with: {sudo: false}
+      tasks:
+        - !echo {name: leaf, msg: hi}
 `)
-	scoped := ts.Scoped("", nil, nil, nil, nil)
-	outer := scoped[0]
-	inner := outer.Block.Tasks[0]
-	leaf := inner.Block.Tasks[0]
-	if user, set := leaf.scope.effectiveSudo(); !set || user != "root" {
-		t.Errorf("leaf.scope.effectiveSudo() = (%q, %v), want (root, true) inherited from outer block", user, set)
-	}
 
-	overridden := outer.Block.Tasks[1]
-	leaf2 := overridden.Block.Tasks[0]
-	if user, set := leaf2.scope.effectiveSudo(); !set || user != "carol" {
-		t.Errorf("leaf2.scope.effectiveSudo() = (%q, %v), want (carol, true) - nearest block wins", user, set)
-	}
-}
+		scoped := ts.Scoped("", nil, nil, nil, nil)
 
-func TestBlockScopeSudoFalseCancelsInheritedEscalation(t *testing.T) {
-	ts := mustDecodeTasks(t, `
+		blocks := scoped[0].Block.Tasks
+		for i, want := range []string{"root", "carol", ""} {
+			leaf := blocks[i].Block.Tasks[0]
+			if got := resolveSudo("cli-user", modules.SudoSetting{}, leaf.With, leaf.scope, nil); got != want {
+				t.Errorf("sudo user in %s = %q, want %q", blocks[i].Name, got, want)
+			}
+		}
+	})
+
+	t.Run("delegation", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
 - !block
   name: outer
-  with:
-    sudo: root
+  with: {delegate_to: worker}
   tasks:
+    - !echo {name: inherited, msg: hi}
     - !block
       name: inner
-      with:
-        sudo: false
+      with: {delegate_to: other}
       tasks:
-        - !echo
-          name: leaf
-          msg: hi
+        - !echo {name: overridden, msg: hi}
 `)
-	scoped := ts.Scoped("", nil, nil, nil, nil)
-	leaf := scoped[0].Block.Tasks[0].Block.Tasks[0]
-	user := resolveSudo("cli-user", modules.SudoSetting{}, leaf.With, leaf.scope, nil)
-	if user != "" {
-		t.Errorf("resolveSudo = %q, want \"\" - with.sudo: false on the inner block cancels the outer block's escalation", user)
-	}
+
+		scoped := ts.Scoped("", nil, nil, nil, nil)
+
+		inherited := scoped[0].Block.Tasks[0]
+		if name, set := inherited.scope.effectiveDelegate(); !set || name != "worker" {
+			t.Errorf("inherited delegate = (%q, %v), want (worker, true)", name, set)
+		}
+		overridden := scoped[0].Block.Tasks[1].Block.Tasks[0]
+		if name, set := overridden.scope.effectiveDelegate(); !set || name != "other" {
+			t.Errorf("overridden delegate = (%q, %v), want (other, true) from the nearest block", name, set)
+		}
+	})
 }
 
-func TestBlockScopeDelegateInheritsAndOverrides(t *testing.T) {
-	ts := mustDecodeTasks(t, `
+func TestBlockTagSelection(t *testing.T) {
+	t.Run("matching descendant", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
+- !block
+  name: partial
+  tasks:
+    - !echo {name: matched, msg: hi, with: {tags: [keep]}}
+    - !echo {name: unmatched, msg: hi}
+- !block
+  name: empty
+  tasks:
+    - !echo {name: hidden, msg: hi}
+- !echo {name: untouched, msg: hi}
+`)
+		partial, empty, untouched := ts[0], ts[1], ts[2]
+
+		selected, err := ts.Filter("keep")
+
+		if err != nil {
+			t.Fatalf("Filter: %v", err)
+		}
+		if !selected[partial] {
+			t.Error("partial is not selected, want it kept for its matching child")
+		}
+		if got := partial.Block.Tasks; len(got) != 1 || got[0].Name != "matched" {
+			t.Errorf("partial children = %v, want only matched", names(got))
+		}
+		if selected[empty] {
+			t.Error("empty is selected, want a block without a match left out")
+		}
+		if selected[untouched] {
+			t.Error("untouched is selected, want an untagged sibling left out")
+		}
+	})
+
+	t.Run("block tag", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
 - !block
   name: outer
-  with:
-    delegate_to: worker
+  with: {tags: [nginx]}
   tasks:
-    - !echo
-      name: leaf
-      msg: hi
-    - !block
-      name: inner
-      with:
-        delegate_to: other
-      tasks:
-        - !echo
-          name: leaf2
-          msg: hi
-`)
-	scoped := ts.Scoped("", nil, nil, nil, nil)
-	leaf := scoped[0].Block.Tasks[0]
-	if name, set := leaf.scope.effectiveDelegate(); !set || name != "worker" {
-		t.Errorf("leaf delegate = (%q, %v), want (worker, true)", name, set)
-	}
-	leaf2 := scoped[0].Block.Tasks[1].Block.Tasks[0]
-	if name, set := leaf2.scope.effectiveDelegate(); !set || name != "other" {
-		t.Errorf("leaf2 delegate = (%q, %v), want (other, true) - nearest block wins", name, set)
-	}
-}
+    - !echo {name: a, msg: hi}
+    - !echo {name: b, msg: hi}
+`).Scoped("", nil, nil, nil, nil)
+		block := ts[0]
 
-func TestFilterKeepsBlockWhenAnyDescendantMatchesAndPrunesTheRest(t *testing.T) {
-	ts := mustDecodeTasks(t, `
-- !block
-  name: outer
-  tasks:
-    - !echo
-      name: matched
-      msg: hi
-      with:
-        tags: [keep]
-    - !echo
-      name: unmatched
-      msg: hi
-- !echo
-  name: untouched
-  msg: hi
-`)
-	selected, err := ts.Filter("keep")
-	if err != nil {
-		t.Fatalf("Filter: %v", err)
-	}
-	block := ts[0]
-	if !selected[block] {
-		t.Fatal("block should be kept because one of its descendants matched")
-	}
-	if len(block.Block.Tasks) != 1 || block.Block.Tasks[0].Name != "matched" {
-		t.Fatalf("block.Block.Tasks = %v, want only the matched child", names(block.Block.Tasks))
-	}
-	if selected[ts[1]] {
-		t.Error("an untagged sibling outside the block must not be selected")
-	}
-}
+		selected, err := ts.Filter("nginx")
 
-func TestFilterSelectingBlockTagKeepsEveryChild(t *testing.T) {
-	ts := mustDecodeTasks(t, `
-- !block
-  name: outer
-  with:
-    tags: [nginx]
-  tasks:
-    - !echo
-      name: a
-      msg: hi
-    - !echo
-      name: b
-      msg: hi
-`)
-	scoped := ts.Scoped("", nil, nil, nil, nil)
-	selected, err := scoped.Filter("nginx")
-	if err != nil {
-		t.Fatalf("Filter: %v", err)
-	}
-	block := scoped[0]
-	if !selected[block] || len(block.Block.Tasks) != 2 {
-		t.Fatalf("selecting the block's own tag should keep every child, got %v", names(block.Block.Tasks))
-	}
-}
+		if err != nil {
+			t.Fatalf("Filter: %v", err)
+		}
+		if !selected[block] || len(block.Block.Tasks) != 2 {
+			t.Errorf("block selected = %v with children %v, want it selected with both", selected[block], names(block.Block.Tasks))
+		}
+	})
 
-func TestFilterPrunesWholeBlockWhenNothingInsideMatches(t *testing.T) {
-	ts := mustDecodeTasks(t, `
-- !block
-  name: outer
-  tasks:
-    - !echo
-      name: a
-      msg: hi
-- !echo
-  name: b
-  msg: hi
-  with:
-    tags: [keep]
-`)
-	selected, err := ts.Filter("keep")
-	if err != nil {
-		t.Fatalf("Filter: %v", err)
-	}
-	if selected[ts[0]] {
-		t.Error("a block with no matching descendant must not be selected")
-	}
-	if !selected[ts[1]] {
-		t.Error("the matching sibling must still be selected")
-	}
-}
-
-func TestBlockRejectsExplicitZeroRetries(t *testing.T) {
-	_, err := decodeTasks(t, `- !block
-  and: {retry: 0}
-  tasks:
-    - !fail
-`)
-	if err == nil || !strings.Contains(err.Error(), ErrBlockRetryNotAllowed.Error()) {
-		t.Errorf("decodeTasks() = %v, want ErrBlockRetryNotAllowed", err)
-	}
-}
-
-func TestFilterExcludesBlockWithoutSelectedChildren(t *testing.T) {
-	ts := mustDecodeTasks(t, `
+	t.Run("block without selected children", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
 - !block
   tasks:
     - !echo {msg: hidden, with: {tags: [hidden]}}
 `).Scoped("", nil, nil, nil, nil)
-	got, err := selectTasks("NOT hidden", ts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 0 {
-		t.Errorf("selected %d empty blocks, want 0", len(got))
-	}
+
+		got, err := selectTasks("NOT hidden", ts)
+
+		if err != nil {
+			t.Fatalf("selectTasks: %v", err)
+		}
+		if len(got) != 0 {
+			t.Errorf("selected %d tasks, want 0", len(got))
+		}
+	})
 }

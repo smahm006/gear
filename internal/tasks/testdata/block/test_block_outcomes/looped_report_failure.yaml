@@ -1,0 +1,6 @@
+- !block
+  name: outer
+  with: {items: [1]}
+  report: {failed: true}
+  tasks:
+    - !echo {msg: ok}

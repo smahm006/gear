@@ -1,0 +1,5 @@
+- !block
+  name: outer
+  report: {failed: true}
+  tasks:
+    - !fail {and: {errors: ignore}}

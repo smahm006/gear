@@ -1,0 +1,4 @@
+- !block
+  with: {items: [a, b]}
+  tasks:
+    - !echo {msg: ok}

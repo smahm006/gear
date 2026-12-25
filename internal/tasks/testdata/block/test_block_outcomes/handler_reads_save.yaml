@@ -1,0 +1,5 @@
+- !block
+  save: group
+  and: {notify: updated}
+  tasks:
+    - !echo {msg: ok, report: {changed: true}}

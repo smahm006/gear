@@ -1,0 +1,8 @@
+- !block
+  with: {items: [{values: [a, b]}, {values: [c, d]}]}
+  tasks:
+    - !echo
+      msg: "{{ .item }}"
+      with: {items: item.values}
+    - !echo
+      msg: "{{ len .item.values }}"

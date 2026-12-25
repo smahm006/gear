@@ -1,0 +1,5 @@
+- !block
+  report: {failed: false}
+  tasks:
+    - !fail
+- !echo {msg: resumed}

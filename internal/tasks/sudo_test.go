@@ -1,8 +1,6 @@
 package tasks
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -99,13 +97,8 @@ func TestSudoSettingRejectsTrueAndMalformedValues(t *testing.T) {
 	}
 }
 
-// The stand-in prints sudo's arguments without executing the requested script.
 func TestShellSudoOnCachedTransport(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	installSudoSpy(t)
 	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	m, err := modules.NewShell("printf plain")
 	if err != nil {
@@ -166,11 +159,7 @@ func TestShellSudoOnCachedTransport(t *testing.T) {
 }
 
 func TestDelegatedSudoUsesTargetInventoryFallback(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	installSudoSpy(t)
 	rs := newTestRunState(t, &eventSinkSpy{}, "origin")
 	rs.Status.Hosts["origin"].Variables["gear_sudo"] = "origin-user"
 	addDelegateHost(rs, "worker")

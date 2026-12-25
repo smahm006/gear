@@ -1,0 +1,12 @@
+- !block
+  save: batch
+  and: {errors: ignore}
+  tasks:
+    - !echo
+      msg: changed
+      report: {changed: true}
+      save: change
+      and: {notify: broken}
+    - !fail {name: unreachable}
+- !assert
+  all: [.batch.failed, .batch.results.change.changed, not .batch.results.change.failed]

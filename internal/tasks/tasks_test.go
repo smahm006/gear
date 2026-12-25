@@ -9,22 +9,6 @@ import (
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
-func decodeTasks(t *testing.T, doc string) (Tasks, error) {
-	t.Helper()
-	var ts Tasks
-	err := yamlx.Unmarshal("", []byte(doc), &ts)
-	return ts, err
-}
-
-func mustDecodeTasks(t *testing.T, doc string) Tasks {
-	t.Helper()
-	ts, err := decodeTasks(t, doc)
-	if err != nil {
-		t.Fatalf("decodeTasks(%q): %v", doc, err)
-	}
-	return ts
-}
-
 func TestTaskNormalMappingSyntaxStillLoads(t *testing.T) {
 	ts, err := decodeTasks(t, "- !shell\n  name: greet\n  cmd: echo hi\n  save: result\n")
 	if err != nil {

@@ -1,0 +1,13 @@
+- !block
+  save: group
+  tasks:
+    - !block
+      save: inner
+      with: {items: [one]}
+      tasks:
+        - !echo {msg: ok, save: leaf}
+    - !echo
+      msg: ok
+      with: {items: [one]}
+- !assert
+  that: eq (len .group.results) 1
