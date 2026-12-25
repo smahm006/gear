@@ -77,7 +77,7 @@ func TestShellPreview(t *testing.T) {
 			}
 		})
 
-		got := f.failEverywhere(t, "testdata/shell_output.yml", "--check")
+		got := f.failEverywhere(t, "testdata/shell_output.yml", "consume", "--check")
 		for _, host := range sources {
 			failed := one[events.TaskFailed](t, got, host, "consume")
 			if !strings.Contains(failed.Message, "cpu.out is unavailable because the producing task was skipped") {
@@ -89,7 +89,7 @@ func TestShellPreview(t *testing.T) {
 
 func TestShellFailure(t *testing.T) {
 	forBothOrders(t, func(t *testing.T, f fixture) {
-		got := f.failEverywhere(t, "testdata/shell_failure.yml")
+		got := f.failEverywhere(t, "testdata/shell_failure.yml", "exhausted")
 		for _, host := range sources {
 			failed := one[events.TaskFailed](t, got, host, "exhausted")
 			if failed.RC != 7 || failed.Stderr != "broken\n" || failed.Ignored {

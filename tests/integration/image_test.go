@@ -4,12 +4,9 @@ package integration_test
 
 import (
 	"archive/tar"
-	"bufio"
-	"compress/gzip"
 	"encoding/json"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"testing"
 )
@@ -59,39 +56,5 @@ func TestImageHasNoPrivateKey(t *testing.T) {
 			t.Fatalf("missing image layer %q", name)
 		}
 		checkLayer(t, name, layer)
-	}
-}
-
-func checkLayer(t *testing.T, name string, layer io.Reader) {
-	t.Helper()
-	// Docker saves either a plain tar or a gzip-compressed layer.
-	reader := bufio.NewReader(layer)
-	magic, err := reader.Peek(2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var contents io.Reader = reader
-	if string(magic) == "\x1f\x8b" {
-		compressed, err := gzip.NewReader(reader)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer compressed.Close()
-		contents = compressed
-	}
-	tr := tar.NewReader(contents)
-	for {
-		header, err := tr.Next()
-		if err == io.EOF {
-			return
-		}
-		if err != nil {
-			t.Fatalf("reading layer %s: %v", name, err)
-		}
-		switch path.Base(header.Name) {
-		case "id_ed25519", "id_rsa", "id_ecdsa", "id_dsa",
-			"ssh_host_ed25519_key", "ssh_host_rsa_key", "ssh_host_ecdsa_key", "ssh_host_dsa_key":
-			t.Errorf("image layer %s contains private key %s", name, header.Name)
-		}
 	}
 }

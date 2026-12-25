@@ -3,16 +3,22 @@
 package integration_test
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/tasks"
 )
 
@@ -140,13 +146,13 @@ func (f fixture) untouched(t *testing.T, observe func()) {
 	}
 }
 
-// failEverywhere runs a book that must leave no host alive.
-func (f fixture) failEverywhere(t *testing.T, book string, args ...string) transcript {
+// failEverywhere runs a book that must leave no host alive at task.
+func (f fixture) failEverywhere(t *testing.T, book, task string, args ...string) transcript {
 	t.Helper()
 	got, err := f.try(t, book, args...)
 	var no_hosts *tasks.NoLiveHostsError
-	if !errors.As(err, &no_hosts) {
-		t.Fatalf("Run = %v, want no live hosts", err)
+	if !errors.As(err, &no_hosts) || no_hosts.Task != task {
+		t.Fatalf("Run = %v, want no live hosts at %s", err, task)
 	}
 	return got
 }
@@ -199,4 +205,71 @@ func (c coordination) absent(t *testing.T, role string, names ...string) {
 			t.Errorf("%s: %s exists, want absent", role, found)
 		}
 	}
+}
+
+func hostFor(t *testing.T, tgt target) *inventory.Host {
+	t.Helper()
+	host := inventory.NewHost(tgt.Role)
+	h, port, err := net.SplitHostPort(tgt.Addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.Variables["gear_ssh_hostname"] = h
+	host.Variables["gear_ssh_port"] = port
+	return host
+}
+
+// generateClientKey creates a throwaway client keypair outside any image
+// layer. Only its public half is ever handed to a container.
+func generateClientKey(dir string) (key_path, public_line string, err error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "gear-integration-test")
+	if err != nil {
+		return "", "", err
+	}
+	key_path = filepath.Join(dir, "id_ed25519")
+	if err := os.WriteFile(key_path, pem.EncodeToMemory(block), 0600); err != nil {
+		return "", "", err
+	}
+	ssh_pub, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		return "", "", err
+	}
+	return key_path, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(ssh_pub))), nil
+}
+
+// Register each container before starting it. Even a failed start or
+// port lookup leaves a container that the parent must remove.
+func startTargets(label, public_key string, specs []roleImage) ([]target, error) {
+	targets := make([]target, len(specs))
+	for i, spec := range specs {
+		fmt.Printf("[integration] Starting %s...\n", spec.role)
+		id, err := docker("create", "--pull=never",
+			"--hostname", spec.role, "--label", label,
+			"-e", "GEAR_TEST_PUBKEY="+public_key, "-e", "GEAR_TEST_PATH="+spec.role,
+			"-p", "127.0.0.1::22", spec.image)
+		if err != nil {
+			return nil, errors.Join(err, stopTargets(targets[:i]))
+		}
+		targets[i] = target{Role: spec.role, ID: id}
+		if err := targets[i].start(); err != nil {
+			return nil, errors.Join(err, stopTargets(targets[:i+1]))
+		}
+	}
+	return targets, nil
+}
+
+func writeKnownHosts(path string, targets []target) error {
+	var sb strings.Builder
+	for _, t := range targets {
+		host, port, err := net.SplitHostPort(t.Addr)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&sb, "[%s]:%s %s\n", host, port, t.HostKey)
+	}
+	return os.WriteFile(path, []byte(sb.String()), 0600)
 }

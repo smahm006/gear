@@ -87,16 +87,3 @@ func TestCancellation(t *testing.T) {
 		})
 	}
 }
-
-// await blocks until path exists in container id, ctx ends or a deadline passes.
-func await(ctx context.Context, id, path string) error {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	for {
-		// The wait itself runs in the container, to spare one exec per poll.
-		_, err := docker("exec", id, "timeout", "1", "sh", "-c", `until [ -e "$1" ]; do sleep 0.05; done`, "sh", path)
-		if err == nil || ctx.Err() != nil {
-			return err
-		}
-	}
-}

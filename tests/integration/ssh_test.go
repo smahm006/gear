@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,20 +15,7 @@ import (
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/events"
-	"github.com/smahm006/gear/internal/inventory"
 )
-
-func hostFor(t *testing.T, tgt target) *inventory.Host {
-	t.Helper()
-	host := inventory.NewHost(tgt.Role)
-	h, port, err := net.SplitHostPort(tgt.Addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	host.Variables["gear_ssh_hostname"] = h
-	host.Variables["gear_ssh_port"] = port
-	return host
-}
 
 func TestSSHConvergence(t *testing.T) {
 	env := loadSuiteEnv(t)
@@ -150,7 +136,7 @@ func TestConnectionReuseAndReconnect(t *testing.T) {
 
 	accepts := func() int {
 		t.Helper()
-		out, err := dockerLogs(web01.ID)
+		out, err := dockerLogs(t.Context(), web01.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -206,13 +192,4 @@ func TestPartialStartupCleanup(t *testing.T) {
 	if !slices.Equal(before, after) {
 		t.Fatalf("containers after a failed batch = %v, want unchanged from %v", after, before)
 	}
-}
-
-func dockerLogs(id string) (string, error) {
-	cmd := exec.Command("docker", "logs", id)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("docker logs %s: %w", id, err)
-	}
-	return string(out), nil
 }

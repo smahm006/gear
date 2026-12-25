@@ -3,11 +3,19 @@
 package integration_test
 
 import (
+	"archive/tar"
+	"bufio"
+	"compress/gzip"
 	"context"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/events"
@@ -118,4 +126,65 @@ func stdout(result any) string {
 	fields, _ := result.(map[string]any)
 	out, _ := fields["out"].(string)
 	return strings.TrimSpace(out)
+}
+
+// await blocks until path exists in container id, ctx ends or a deadline passes.
+func await(ctx context.Context, id, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	for {
+		// The wait itself runs in the container, to spare one exec per poll.
+		_, err := docker("exec", id, "timeout", "1", "sh", "-c", `until [ -e "$1" ]; do sleep 0.05; done`, "sh", path)
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+	}
+}
+
+func checkLayer(t *testing.T, name string, layer io.Reader) {
+	t.Helper()
+	// Docker saves either a plain tar or a gzip-compressed layer.
+	reader := bufio.NewReader(layer)
+	magic, err := reader.Peek(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var contents io.Reader = reader
+	if string(magic) == "\x1f\x8b" {
+		compressed, err := gzip.NewReader(reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer compressed.Close()
+		contents = compressed
+	}
+	tr := tar.NewReader(contents)
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			return
+		}
+		if err != nil {
+			t.Fatalf("reading layer %s: %v", name, err)
+		}
+		switch path.Base(header.Name) {
+		case "id_ed25519", "id_rsa", "id_ecdsa", "id_dsa",
+			"ssh_host_ed25519_key", "ssh_host_rsa_key", "ssh_host_ecdsa_key", "ssh_host_dsa_key":
+			t.Errorf("image layer %s contains private key %s", name, header.Name)
+		}
+	}
+}
+
+// dockerLogs returns both streams of a container's log. sshd writes to
+// stderr, which docker omits.
+func dockerLogs(ctx context.Context, id string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "docker", "logs", id)
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("docker logs %s: %w", id, err)
+	}
+	return string(out), nil
 }
