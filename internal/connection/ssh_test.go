@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -21,49 +20,6 @@ import (
 	"github.com/smahm006/gear/internal/inventory"
 	"golang.org/x/crypto/ssh"
 )
-
-const testSSHPassword = "hunter2"
-
-// newTestSSHHost builds a host wired to dial srv over loopback, verifying
-// against a known_hosts file written with srv's real key.
-func newTestSSHHost(t *testing.T, srv *testSSHServer) (*inventory.Host, *cli.Config) {
-	t.Helper()
-	return newTestSSHHostWithKey(t, srv, srv.hostKeyLine(srv.signer))
-}
-
-func newTestSSHHostWithKey(t *testing.T, srv *testSSHServer, line string) (*inventory.Host, *cli.Config) {
-	t.Helper()
-	hostname, port, err := net.SplitHostPort(srv.addr)
-	if err != nil {
-		t.Fatalf("splitting server address %q: %v", srv.addr, err)
-	}
-
-	known_hosts := filepath.Join(t.TempDir(), "known_hosts")
-	if err := os.WriteFile(known_hosts, []byte(line+"\n"), 0o600); err != nil {
-		t.Fatalf("writing known_hosts: %v", err)
-	}
-
-	host := inventory.NewHost(hostname)
-	host.Variables["gear_ssh_port"] = port
-	host.Variables["gear_ssh_password"] = testSSHPassword
-
-	cfg := &cli.Config{
-		SSHUser:        "testuser",
-		KnownHostsPath: known_hosts,
-	}
-	return host, cfg
-}
-
-func connectedSSH(t *testing.T, srv *testSSHServer) *SSH {
-	t.Helper()
-	host, cfg := newTestSSHHost(t, srv)
-	conn := NewSSH(host, cfg)
-	if err := conn.Connect(context.Background()); err != nil {
-		t.Fatalf("Connect() error = %v", err)
-	}
-	t.Cleanup(func() { conn.Close(context.Background()) })
-	return conn
-}
 
 func TestSSHTwoCommandsOverOneConnection(t *testing.T) {
 	srv := startTestSSHServer(t, testSSHPassword)

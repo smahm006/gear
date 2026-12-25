@@ -1,17 +1,22 @@
 package connection
 
 import (
-	"crypto"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
 	"net"
-	"os/exec"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/inventory"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
+
+const testSSHPassword = "hunter2"
 
 // testSSHServer runs commands via /bin/sh on loopback to exercise exit codes,
 // streams and cancellation.
@@ -88,41 +93,6 @@ func (s *testSSHServer) handleConn(nConn net.Conn, config *ssh.ServerConfig) {
 	}
 }
 
-// handleSession serves either one "exec" request (the shape Execute's
-// one-session-per-command design produces, replied to with a real
-// exit-status) per channel.
-func handleSession(channel ssh.Channel, requests <-chan *ssh.Request) {
-	defer channel.Close()
-	for req := range requests {
-		switch req.Type {
-		case "exec":
-			var payload struct{ Command string }
-			ssh.Unmarshal(req.Payload, &payload)
-			req.Reply(true, nil)
-
-			cmd := exec.Command("/bin/sh", "-c", payload.Command)
-			cmd.Stdout = channel
-			cmd.Stderr = channel.Stderr()
-			runErr := cmd.Run()
-
-			status := 0
-			if runErr != nil {
-				if exitErr, ok := runErr.(*exec.ExitError); ok {
-					status = exitErr.ExitCode()
-				} else {
-					status = 1
-				}
-			}
-			channel.SendRequest("exit-status", false, ssh.Marshal(&struct{ Status uint32 }{uint32(status)}))
-			return
-		default:
-			if req.WantReply {
-				req.Reply(false, nil)
-			}
-		}
-	}
-}
-
 func (s *testSSHServer) hostKeyLine(key ssh.Signer) string {
 	return knownhosts.Line([]string{knownhosts.Normalize(s.addr)}, key.PublicKey())
 }
@@ -136,11 +106,43 @@ func newTestEd25519Signer(t *testing.T) ssh.Signer {
 	return testSigner(t, key)
 }
 
-func testSigner(t *testing.T, key crypto.Signer) ssh.Signer {
+// newTestSSHHost builds a host wired to dial srv over loopback, verifying
+// against a known_hosts file written with srv's real key.
+func newTestSSHHost(t *testing.T, srv *testSSHServer) (*inventory.Host, *cli.Config) {
 	t.Helper()
-	signer, err := ssh.NewSignerFromSigner(key)
+	return newTestSSHHostWithKey(t, srv, srv.hostKeyLine(srv.signer))
+}
+
+func newTestSSHHostWithKey(t *testing.T, srv *testSSHServer, line string) (*inventory.Host, *cli.Config) {
+	t.Helper()
+	hostname, port, err := net.SplitHostPort(srv.addr)
 	if err != nil {
-		t.Fatalf("building signer: %v", err)
+		t.Fatalf("splitting server address %q: %v", srv.addr, err)
 	}
-	return signer
+
+	known_hosts := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(known_hosts, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatalf("writing known_hosts: %v", err)
+	}
+
+	host := inventory.NewHost(hostname)
+	host.Variables["gear_ssh_port"] = port
+	host.Variables["gear_ssh_password"] = testSSHPassword
+
+	cfg := &cli.Config{
+		SSHUser:        "testuser",
+		KnownHostsPath: known_hosts,
+	}
+	return host, cfg
+}
+
+func connectedSSH(t *testing.T, srv *testSSHServer) *SSH {
+	t.Helper()
+	host, cfg := newTestSSHHost(t, srv)
+	conn := NewSSH(host, cfg)
+	if err := conn.Connect(context.Background()); err != nil {
+		t.Fatalf("Connect() error = %v", err)
+	}
+	t.Cleanup(func() { conn.Close(context.Background()) })
+	return conn
 }

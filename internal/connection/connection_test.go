@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestWrapCommandComposesEnvThenSudo(t *testing.T) {
+func TestWrapCommand(t *testing.T) {
 	env := map[string]string{"FOO": "bar"}
 	tests := []struct {
 		name       string
@@ -20,6 +20,7 @@ func TestWrapCommandComposesEnvThenSudo(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := wrapCommand("true", tc.env, tc.sudo)
+
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -30,20 +31,33 @@ func TestWrapCommandComposesEnvThenSudo(t *testing.T) {
 	}
 }
 
-func TestWrappedExitCodes(t *testing.T) {
-	conn := connectedSSH(t, startTestSSHServer(t, testSSHPassword))
-	session, err := conn.Client.NewSession()
-	if err != nil {
-		t.Fatal(err)
+func TestCommandResponse(t *testing.T) {
+	tests := []struct {
+		name string
+		exit func(t *testing.T) error
+	}{
+		{name: "local exit", exit: func(t *testing.T) error {
+			return exec.CommandContext(t.Context(), "sh", "-c", "exit 42").Run()
+		}},
+		{name: "SSH exit", exit: func(t *testing.T) error {
+			conn := connectedSSH(t, startTestSSHServer(t, testSSHPassword))
+			session, err := conn.Client.NewSession()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			return session.Run("exit 42")
+		}},
 	}
-	defer session.Close()
-	for name, exit := range map[string]error{
-		"local": exec.CommandContext(t.Context(), "sh", "-c", "exit 42").Run(),
-		"ssh":   session.Run("exit 42"),
-	} {
-		resp := commandResponse("exit 42", "", "stderr", fmt.Errorf("run: %w", exit))
-		if got := resp.CommandResult; got.RC != 42 || got.Err != "stderr" {
-			t.Errorf("%s response = %+v, want rc 42 and original stderr", name, got)
-		}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			wrapped := fmt.Errorf("run: %w", tc.exit(t))
+
+			resp := commandResponse("exit 42", "", "stderr", wrapped)
+
+			if got := resp.CommandResult; got.RC != 42 || got.Err != "stderr" {
+				t.Errorf("response = %+v, want rc 42 and original stderr", got)
+			}
+		})
 	}
 }
