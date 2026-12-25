@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 )
 
@@ -24,29 +23,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// countConnections listens on a sentinel socket and hangs up on every caller.
-func countConnections(t *testing.T, network, address string) (net.Addr, *atomic.Int32) {
-	t.Helper()
-	listener, err := net.Listen(network, address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { listener.Close() })
-	count := new(atomic.Int32)
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			count.Add(1)
-			conn.Close()
-		}
-	}()
-	return listener.Addr(), count
-}
-
-func TestSyntaxCheckStaysOffline(t *testing.T) {
+func TestSyntaxCheckOffline(t *testing.T) {
 	dir := t.TempDir()
 	ssh, dials := countConnections(t, "tcp", "127.0.0.1:0")
 	agent, agent_calls := countConnections(t, "unix", filepath.Join(dir, "agent"))
@@ -91,7 +68,11 @@ func TestSyntaxCheckStaysOffline(t *testing.T) {
 			"--log", log_path,
 		}, args...)
 		command := exec.CommandContext(t.Context(), binary, args...)
-		command.Env = []string{"HOME=" + dir, "PATH=" + filepath.Join(dir, "bin"), "SSH_AUTH_SOCK=" + agent.String()}
+		// A coverage build warns on stderr unless the child has its own GOCOVERDIR.
+		command.Env = []string{
+			"HOME=" + dir, "PATH=" + filepath.Join(dir, "bin"), "SSH_AUTH_SOCK=" + agent.String(),
+			"GOCOVERDIR=" + t.TempDir(),
+		}
 		var out, errs strings.Builder
 		command.Stdout, command.Stderr = &out, &errs
 		var exit *exec.ExitError
@@ -101,52 +82,84 @@ func TestSyntaxCheckStaysOffline(t *testing.T) {
 		return out.String(), errs.String(), command.ProcessState.ExitCode()
 	}
 
-	stdout, stderr, code := gear(t, "site.yml", "--syntax-check")
-	if code != 0 || !strings.HasPrefix(stdout, "syntax check passed: ") || stderr != "" {
-		t.Errorf("valid book: exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-	stdout, stderr, code = gear(t, "broken.yml", "--syntax-check")
-	if code != 1 || stdout != "" || !strings.Contains(stderr, "broken.yml:2:") {
-		t.Errorf("broken book: exit %d, stdout %q, stderr %q", code, stdout, stderr)
-	}
-	if _, stderr, code = gear(t, "site.yml", "--syntax-check", "--check"); code != 1 || !strings.Contains(stderr, "cannot be combined") {
-		t.Errorf("with --check: exit %d, stderr %q", code, stderr)
-	}
-	if dials.Load() != 0 || agent_calls.Load() != 0 {
-		t.Errorf("syntax check made %d connections and %d agent calls, want none", dials.Load(), agent_calls.Load())
-	}
-	for _, path := range []string{command_marker, log_path} {
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("syntax check created %s (stat error %v)", path, err)
+	assertOffline := func(t *testing.T) {
+		t.Helper()
+		if dials.Load() != 0 || agent_calls.Load() != 0 {
+			t.Errorf("syntax check made %d connections and %d agent calls, want none", dials.Load(), agent_calls.Load())
+		}
+		for _, path := range []string{command_marker, log_path} {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("syntax check created %s (stat error %v)", path, err)
+			}
 		}
 	}
 
-	// A passing syntax check says nothing about reaching the hosts.
-	if stdout, stderr, code = gear(t, "site.yml", "--check"); code != 1 {
-		t.Errorf("real check: exit %d, stdout %q, stderr %q, want failure", code, stdout, stderr)
-	}
+	t.Run("valid book", func(t *testing.T) {
+		stdout, stderr, code := gear(t, "site.yml", "--syntax-check")
+
+		if code != 0 || !strings.HasPrefix(stdout, "syntax check passed: ") || stderr != "" {
+			t.Errorf("valid book: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+		assertOffline(t)
+	})
+
+	t.Run("broken book", func(t *testing.T) {
+		stdout, stderr, code := gear(t, "broken.yml", "--syntax-check")
+
+		if code != 1 || stdout != "" || !strings.Contains(stderr, "broken.yml:2:") {
+			t.Errorf("broken book: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+		assertOffline(t)
+	})
+
+	t.Run("combined with check", func(t *testing.T) {
+		_, stderr, code := gear(t, "site.yml", "--syntax-check", "--check")
+
+		if code != 1 || !strings.Contains(stderr, "cannot be combined") {
+			t.Errorf("with --check: exit %d, stderr %q", code, stderr)
+		}
+		assertOffline(t)
+	})
+
+	// A passing syntax check says nothing about reaching the hosts. This runs
+	// last because it dials the sentinels and writes the log.
+	t.Run("real check fails", func(t *testing.T) {
+		stdout, stderr, code := gear(t, "site.yml", "--check")
+
+		if code != 1 {
+			t.Errorf("real check: exit %d, stdout %q, stderr %q, want failure", code, stdout, stderr)
+		}
+	})
 }
 
-func TestSyntaxCheckRequiresBothInputs(t *testing.T) {
-	for _, tt := range []struct{ flag, want string }{
-		{flag: "-p", want: "no inventory path"},
-		{flag: "-i", want: "no playbook path"},
+func TestSyntaxCheckInputs(t *testing.T) {
+	for _, tt := range []struct{ name, flag, want string }{
+		{name: "missing inventory", flag: "-p", want: "no inventory path"},
+		{name: "missing playbook", flag: "-i", want: "no playbook path"},
 	} {
-		err := run([]string{tt.flag, "unused.yml", "--syntax-check"})
-		if err == nil || !strings.Contains(err.Error(), tt.want) {
-			t.Errorf("run with only %s = %v, want %q", tt.flag, err, tt.want)
-		}
-	}
-}
+		t.Run(tt.name, func(t *testing.T) {
+			args := []string{tt.flag, "unused.yml", "--syntax-check"}
 
-func TestShippedExampleSyntax(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("PATH", dir)
-	t.Setenv("GEAR_ROLES_PATH", "")
-	t.Setenv("GEAR_LOG", "")
-	t.Setenv("SSH_AUTH_SOCK", "")
-	if err := run([]string{"--syntax-check", "-i", "../../examples/inventory/inventory.yml", "-p", "../../examples/playbook/playbook.yml"}); err != nil {
-		t.Fatal(err)
+			err := run(args)
+
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("run with only %s = %v, want %q", tt.flag, err, tt.want)
+			}
+		})
 	}
+
+	t.Run("shipped example", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Setenv("HOME", dir)
+		t.Setenv("PATH", dir)
+		t.Setenv("GEAR_ROLES_PATH", "")
+		t.Setenv("GEAR_LOG", "")
+		t.Setenv("SSH_AUTH_SOCK", "")
+
+		err := run([]string{"--syntax-check", "-i", "../../examples/inventory/inventory.yml", "-p", "../../examples/playbook/playbook.yml"})
+
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
 }
