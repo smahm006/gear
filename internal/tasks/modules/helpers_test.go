@@ -59,3 +59,24 @@ func mustDecodeDebug(t *testing.T, doc string) *Debug {
 	}
 	return m
 }
+
+func decodeEcho(t *testing.T, doc string) (*Echo, error) {
+	t.Helper()
+	var holder struct {
+		Echo *Echo `yaml:"echo"`
+	}
+	err := yamlx.Unmarshal("", []byte(doc), &holder)
+	if err != nil {
+		return nil, err
+	}
+	return holder.Echo, nil
+}
+
+func mustDecodeEcho(t *testing.T, doc string) *Echo {
+	t.Helper()
+	m, err := decodeEcho(t, doc)
+	if err != nil {
+		t.Fatalf("decodeEcho(%q): %v", doc, err)
+	}
+	return m
+}
