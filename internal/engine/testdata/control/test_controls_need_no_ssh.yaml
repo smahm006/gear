@@ -1,0 +1,22 @@
+- name: controls without ssh
+  groups: [targets]
+  pre:
+    - !set
+      name: assign
+      vars:
+        answer: "{{ add 40 2 }}"
+    - !assert
+      name: verify
+      that: eq .answer 42
+    - !echo
+      name: announce
+      msg: "answer {{ .answer }}"
+    - !debug
+      name: inspect
+      vars: answer
+    - !fail
+      name: reject
+      and:
+        errors: ignore
+    - !facts
+      name: gather
