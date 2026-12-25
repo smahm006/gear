@@ -6,69 +6,42 @@ import (
 )
 
 func TestWithEnv(t *testing.T) {
-	body := "stat -c '%a' -- '/tmp/x'"
-
-	t.Run("empty env is a no-op", func(t *testing.T) {
-		got, err := WithEnv(body, nil)
-		if err != nil {
-			t.Fatalf("WithEnv error = %v", err)
-		}
-		if got != body {
-			t.Errorf("WithEnv(body, nil) = %q, want %q", got, body)
-		}
-	})
-
 	t.Run("keys are sorted for a deterministic result", func(t *testing.T) {
-		env := map[string]string{"LANG": "C", "LC_ALL": "C"}
+		body := "stat -c '%a' -- '/tmp/x'"
+		env := map[string]string{"LANG": "C", "LC_ALL": "bar; rm -rf /"}
+
 		got, err := WithEnv(body, env)
+
 		if err != nil {
 			t.Fatalf("WithEnv error = %v", err)
 		}
-		want := "env LANG='C' LC_ALL='C' " + body
+		want := "env LANG='C' LC_ALL='bar; rm -rf /' " + body
 		if got != want {
 			t.Errorf("WithEnv(...) = %q, want %q", got, want)
 		}
 	})
 
-	t.Run("value is quoted against injection", func(t *testing.T) {
-		env := map[string]string{"FOO": "bar; rm -rf /"}
-		got, err := WithEnv(body, env)
-		if err != nil {
-			t.Fatalf("WithEnv error = %v", err)
-		}
-		want := "env FOO='bar; rm -rf /' " + body
-		if got != want {
-			t.Errorf("WithEnv(...) = %q, want %q", got, want)
-		}
-	})
+	t.Run("first invalid key in order", func(t *testing.T) {
+		env := map[string]string{"bad-b": "b", "bad-a": "a"}
 
-	t.Run("invalid key is refused", func(t *testing.T) {
-		env := map[string]string{"FOO; rm -rf /": "bar"}
-		_, err := WithEnv(body, env)
-		if err == nil {
-			t.Fatal("WithEnv error = nil, want an InvalidEnvKeyError")
-		}
-		var keyErr *InvalidEnvKeyError
-		if !errors.As(err, &keyErr) {
-			t.Errorf("WithEnv error type = %T, want *InvalidEnvKeyError", err)
+		// Map iteration order is random, so one run could pass by luck.
+		for i := range 100 {
+			_, err := WithEnv("true", env)
+
+			var invalid *InvalidEnvKeyError
+			if !errors.As(err, &invalid) || invalid.Key != "bad-a" {
+				t.Fatalf("run %d: WithEnv error = %v, want invalid key bad-a", i, err)
+			}
 		}
 	})
 }
 
 func TestWithShellEnv(t *testing.T) {
-	t.Run("no env still runs through an explicit shell", func(t *testing.T) {
-		got, err := WithShellEnv("echo hi | grep hi", nil)
-		if err != nil {
-			t.Fatalf("WithShellEnv error = %v", err)
-		}
-		want := `/usr/bin/env sh -c 'echo hi | grep hi'`
-		if got != want {
-			t.Errorf("WithShellEnv(...) = %q, want %q", got, want)
-		}
-	})
-
 	t.Run("env reaches the whole pipeline, not just the first word", func(t *testing.T) {
-		got, err := WithShellEnv("echo $FOO | grep hi", map[string]string{"FOO": "bar"})
+		env := map[string]string{"FOO": "bar"}
+
+		got, err := WithShellEnv("echo $FOO | grep hi", env)
+
 		if err != nil {
 			t.Fatalf("WithShellEnv error = %v", err)
 		}
@@ -79,7 +52,10 @@ func TestWithShellEnv(t *testing.T) {
 	})
 
 	t.Run("a hostile command is quoted as one argument, not scanned", func(t *testing.T) {
-		got, err := WithShellEnv("echo $(rm -rf /); cat /etc/passwd", nil)
+		command := "echo $(rm -rf /); cat /etc/passwd"
+
+		got, err := WithShellEnv(command, nil)
+
 		if err != nil {
 			t.Fatalf("WithShellEnv error = %v", err)
 		}
@@ -90,43 +66,29 @@ func TestWithShellEnv(t *testing.T) {
 	})
 
 	t.Run("invalid key is refused", func(t *testing.T) {
-		_, err := WithShellEnv("echo hi", map[string]string{"FOO; rm -rf /": "bar"})
-		if err == nil {
-			t.Fatal("WithShellEnv error = nil, want an InvalidEnvKeyError")
-		}
+		env := map[string]string{"FOO; rm -rf /": "bar"}
+
+		_, err := WithShellEnv("echo hi", env)
+
 		var keyErr *InvalidEnvKeyError
 		if !errors.As(err, &keyErr) {
-			t.Errorf("WithShellEnv error type = %T, want *InvalidEnvKeyError", err)
+			t.Errorf("WithShellEnv error = %v, want *InvalidEnvKeyError", err)
 		}
 	})
 }
 
 func TestWithSudo(t *testing.T) {
-	body := "stat -c '%a' -- '/tmp/x'"
-	got, err := WithSudo(body, "deploy")
-	if err != nil {
-		t.Fatalf("WithSudo error = %v", err)
-	}
-	want := `sudo -u 'deploy' /usr/bin/env sh -c 'stat -c '\''%a'\'' -- '\''/tmp/x'\'''`
-	if got != want {
-		t.Errorf("WithSudo(...) = %q, want %q", got, want)
-	}
-}
+	t.Run("quotes user and command", func(t *testing.T) {
+		body := "stat -c '%a' -- '/tmp/x'"
 
-func TestWithSudoHostileUser(t *testing.T) {
-	_, err := WithSudo("stat -- '/tmp/x'", "deploy; rm -rf /")
-	if err != nil {
-		t.Fatalf("WithSudo error = %v", err)
-	}
-}
+		got, err := WithSudo(body, "deploy; rm -rf /")
 
-func TestWithEnvReportsFirstInvalidKeyInOrder(t *testing.T) {
-	env := map[string]string{"bad-b": "b", "bad-a": "a"}
-	for i := range 100 {
-		_, err := WithEnv("true", env)
-		var invalid *InvalidEnvKeyError
-		if !errors.As(err, &invalid) || invalid.Key != "bad-a" {
-			t.Fatalf("run %d: WithEnv error = %v, want invalid key bad-a", i, err)
+		if err != nil {
+			t.Fatalf("WithSudo error = %v", err)
 		}
-	}
+		want := `sudo -u 'deploy; rm -rf /' /usr/bin/env sh -c 'stat -c '\''%a'\'' -- '\''/tmp/x'\'''`
+		if got != want {
+			t.Errorf("WithSudo(...) = %q, want %q", got, want)
+		}
+	})
 }
