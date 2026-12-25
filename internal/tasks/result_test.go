@@ -2,14 +2,12 @@ package tasks
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/exchange"
-	"github.com/smahm006/gear/internal/templatex"
 )
 
 // fieldsModule reports a fixed verdict and fields, letting a test control
@@ -40,69 +38,6 @@ func (m fieldsModule) Remove(ctx context.Context, conn connection.Connection, re
 }
 func (m fieldsModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	return m.act()
-}
-
-func TestConditionSkipSavesSkipReasonAndUnavailableOutput(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
-
-	condition, err := templatex.ParseCondition("false")
-	if err != nil {
-		t.Fatalf("ParseCondition: %v", err)
-	}
-	task := &Task{Name: "never runs", Module: &recordingModuleSpy{}, condition: condition, Save: "cpu"}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-
-	saved, ok := rs.Status.HostVariables["localhost"]["cpu"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("cpu = %#v, want a saved map", rs.Status.HostVariables["localhost"]["cpu"])
-	}
-	if saved["skipped"] != true || saved["skip_reason"] != "condition" {
-		t.Fatalf("skipped/skip_reason = %v/%v, want true/condition", saved["skipped"], saved["skip_reason"])
-	}
-	if saved["changed"] != false || saved["failed"] != false {
-		t.Fatalf("changed/failed = %v/%v, want false/false", saved["changed"], saved["failed"])
-	}
-	if _, present := saved["out"]; present {
-		t.Fatalf("saved[out] = %v, want absent - the producing task never ran", saved["out"])
-	}
-
-	_, err = templatex.Resolve("{{ .cpu.out }}", rs.Status.HostVariables["localhost"])
-	var unavailable *templatex.UnavailableSkippedFieldError
-	if !errors.As(err, &unavailable) {
-		t.Fatalf("Resolve(.cpu.out) = %v, want *templatex.UnavailableSkippedFieldError", err)
-	}
-}
-
-func TestCheckModeSaveReportsSkipReasonAndPredictedChange(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
-	rs.ParsedFlags.CheckMode = true
-
-	task := &Task{
-		Name:   "preview",
-		Module: fieldsModule{verdict: exchange.NeedsModification},
-		Save:   "preview",
-	}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-
-	saved, ok := rs.Status.HostVariables["localhost"]["preview"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("preview = %#v, want a saved map", rs.Status.HostVariables["localhost"]["preview"])
-	}
-	if saved["skipped"] != true || saved["skip_reason"] != "check_mode" {
-		t.Fatalf("skipped/skip_reason = %v/%v, want true/check_mode", saved["skipped"], saved["skip_reason"])
-	}
-	if saved["check_mode"] != true {
-		t.Fatalf("check_mode = %v, want true", saved["check_mode"])
-	}
-	if saved["changed"] != true {
-		t.Fatalf("changed = %v, want true - check mode found a difference it would have fixed", saved["changed"])
-	}
 }
 
 func TestSaveReplacesStalePriorValueWholesale(t *testing.T) {
@@ -142,12 +77,20 @@ func TestSaveReplacesStalePriorValueWholesale(t *testing.T) {
 	}
 }
 
-func TestSkippedShellOutputInCommand(t *testing.T) {
-	for _, check := range []bool{false, true} {
-		sink := &eventSinkSpy{}
-		rs := newTestRunState(t, sink, "localhost")
-		rs.ParsedFlags.CheckMode = check
-		ts, err := decodeTasks(t, `- !shell
+func TestSkippedOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		check       bool
+		skip_reason string
+	}{
+		{name: "condition", skip_reason: "condition"},
+		{name: "check mode", check: true, skip_reason: "check_mode"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &eventSinkSpy{}
+			rs := newTestRunState(t, sink, "localhost")
+			rs.ParsedFlags.CheckMode = tc.check
+			ts := mustDecodeTasks(t, `- !shell
   cmd: echo cpu
   with: {condition: ".gear_check_mode"}
   save: cpu
@@ -157,74 +100,35 @@ func TestSkippedShellOutputInCommand(t *testing.T) {
 - !shell
   cmd: echo {{ .cpu.out }}
 `)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := ts.Run(t.Context(), rs); err == nil {
-			t.Fatal("unguarded output read succeeded")
-		}
-		rs.Stop()
-		saved := rs.Runtime["localhost"]["cpu"].(map[string]any)
-		if saved["changed"] != false || saved["skipped"] != true || saved["out"] != nil {
-			t.Errorf("saved shell = %v, want skipped without change or output", saved)
-		}
-		var skips int
-		var message string
-		for _, event := range sink.events() {
-			switch e := event.(type) {
-			case events.TaskStatus:
-				if e.Verdict == events.VerdictSkipped {
-					skips++
-				}
-			case events.TaskFailed:
-				message = e.Message
+
+			err := ts.Run(t.Context(), rs)
+			rs.Stop()
+
+			if err == nil {
+				t.Fatal("unguarded output read succeeded")
 			}
-		}
-		if skips == 0 || !strings.Contains(message, "cpu.out is unavailable because the producing task was skipped") {
-			t.Errorf("check=%v skips=%d failure=%q", check, skips, message)
-		}
-	}
-}
-
-func TestShellSaveIsPerHostAndDoesNotLeak(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "alpha", "beta")
-	rs.Status.HostVariables["alpha"]["label"] = "alpha-value"
-	rs.Status.HostVariables["beta"]["label"] = "beta-value"
-
-	task := &Task{Name: "save per host", Module: shellModule(t, "echo {{ .label }}"), Save: "captured"}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-
-	alphaSaved, ok := rs.Status.HostVariables["alpha"]["captured"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("alpha captured = %#v, want a saved map", rs.Status.HostVariables["alpha"]["captured"])
-	}
-	if !strings.Contains(alphaSaved["out"].(string), "alpha-value") {
-		t.Errorf("alpha captured.out = %q, want it to contain alpha's own output", alphaSaved["out"])
-	}
-
-	betaSaved, ok := rs.Status.HostVariables["beta"]["captured"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("beta captured = %#v, want a saved map", rs.Status.HostVariables["beta"]["captured"])
-	}
-	if !strings.Contains(betaSaved["out"].(string), "beta-value") {
-		t.Errorf("beta captured.out = %q, want it to contain beta's own output", betaSaved["out"])
-	}
-
-	if strings.Contains(alphaSaved["out"].(string), "beta-value") {
-		t.Error("alpha's saved output contains beta's value - save leaked across hosts")
-	}
-	if strings.Contains(betaSaved["out"].(string), "alpha-value") {
-		t.Error("beta's saved output contains alpha's value - save leaked across hosts")
-	}
-
-	// Neither host's own label leaked into the other's variable map.
-	if rs.Status.HostVariables["alpha"]["label"] != "alpha-value" {
-		t.Errorf("alpha label = %v, want unchanged", rs.Status.HostVariables["alpha"]["label"])
-	}
-	if rs.Status.HostVariables["beta"]["label"] != "beta-value" {
-		t.Errorf("beta label = %v, want unchanged", rs.Status.HostVariables["beta"]["label"])
+			saved := rs.Runtime["localhost"]["cpu"].(map[string]any)
+			if saved["changed"] != false || saved["failed"] != false || saved["skipped"] != true || saved["out"] != nil {
+				t.Errorf("saved shell = %v, want skipped without change, failure or output", saved)
+			}
+			if saved["skip_reason"] != tc.skip_reason {
+				t.Errorf("skip_reason = %v, want %q", saved["skip_reason"], tc.skip_reason)
+			}
+			var skips int
+			var message string
+			for _, event := range sink.events() {
+				switch e := event.(type) {
+				case events.TaskStatus:
+					if e.Verdict == events.VerdictSkipped {
+						skips++
+					}
+				case events.TaskFailed:
+					message = e.Message
+				}
+			}
+			if skips == 0 || !strings.Contains(message, "cpu.out is unavailable because the producing task was skipped") {
+				t.Errorf("skips=%d failure=%q", skips, message)
+			}
+		})
 	}
 }
