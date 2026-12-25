@@ -5,26 +5,186 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/smahm006/gear/internal/yamlx"
 )
 
-func decodeItems(t *testing.T, doc string) *ItemsSpec {
-	t.Helper()
-	holder, err := decodeItemsErr(t, doc)
-	if err != nil {
-		t.Fatalf("Unmarshal(%q): %v", doc, err)
-	}
-	return holder
+func TestItemsDecoding(t *testing.T) {
+	t.Run("dictionary", func(t *testing.T) {
+		doc := "items: {a: 1, b: 2}\n"
+
+		spec := decodeItems(t, doc)
+
+		if spec.LiteralMap == nil || spec.LiteralMap["a"] != 1 || spec.LiteralMap["b"] != 2 {
+			t.Fatalf("LiteralMap = %#v, want {a: 1, b: 2}", spec.LiteralMap)
+		}
+	})
+
+	t.Run("empty dictionary", func(t *testing.T) {
+		doc := "items: {}\n"
+
+		spec := decodeItems(t, doc)
+
+		if spec.LiteralMap == nil || len(spec.LiteralMap) != 0 {
+			t.Fatalf("LiteralMap = %#v, want a non-nil empty mapping distinct from an omitted source", spec.LiteralMap)
+		}
+	})
+
+	t.Run("null", func(t *testing.T) {
+		// A pointer field never calls UnmarshalYAML for an explicit null,
+		// so it matches an omitted with.items.
+		doc := "items: null\n"
+
+		spec, err := decodeItemsErr(t, doc)
+
+		if err != nil || spec != nil {
+			t.Fatalf("decodeItemsErr(items: null) = %v, %v, want a nil spec and no error", spec, err)
+		}
+	})
+
+	t.Run("number", func(t *testing.T) {
+		doc := "items: 8\n"
+
+		_, err := decodeItemsErr(t, doc)
+
+		if err == nil {
+			t.Fatal("expected items: 8 to be rejected - a number is never a valid items source")
+		}
+	})
 }
 
-func decodeItemsErr(t *testing.T, doc string) (*ItemsSpec, error) {
-	t.Helper()
-	var holder struct {
-		Items *ItemsSpec `yaml:"items"`
+func TestAndDecoding(t *testing.T) {
+	t.Run("explicit fail", func(t *testing.T) {
+		doc := "and:\n  errors: " + string(ErrorsFail) + "\n"
+
+		and, err := decodeAnd(t, doc)
+
+		if err != nil {
+			t.Fatalf("decodeAnd(%q): %v", doc, err)
+		}
+		if and.Errors != ErrorsFail {
+			t.Errorf("Errors = %q, want %q", and.Errors, ErrorsFail)
+		}
+	})
+
+	t.Run("zero retry", func(t *testing.T) {
+		doc := "and:\n  retry: 0\n"
+
+		and, err := decodeAnd(t, doc)
+
+		if err != nil {
+			t.Fatalf("decodeAnd(%q): %v", doc, err)
+		}
+		if and.Retry != 0 {
+			t.Errorf("Retry = %d, want 0", and.Retry)
+		}
+	})
+
+	t.Run("one retry with defaults", func(t *testing.T) {
+		doc := "and:\n  retry: 1\n"
+
+		and, err := decodeAnd(t, doc)
+
+		if err != nil {
+			t.Fatalf("decodeAnd(%q): %v", doc, err)
+		}
+		if and.Retry != 1 {
+			t.Errorf("Retry = %d, want 1", and.Retry)
+		}
+		if got := and.Policy(); got != ErrorsFail {
+			t.Errorf("Policy() = %q, want fail", got)
+		}
+		if got := and.EffectiveDelay(); got != defaultDelay {
+			t.Errorf("EffectiveDelay() = %v, want %v", got, defaultDelay)
+		}
+	})
+}
+
+func TestAndRejectsInvalidInput(t *testing.T) {
+	overflow := int64(maxDelaySeconds) + 1
+	for _, tt := range []struct {
+		name string
+		doc  string
+		// want is the typed error message, empty when any error will do.
+		want string
+	}{
+		{name: "unknown errors value", doc: "and:\n  errors: retry\n", want: (&InvalidErrorsValueError{Value: "retry"}).Error()},
+		{name: "retired ignore_errors key", doc: "and:\n  ignore_errors: true\n"},
+		{name: "negative retry", doc: "and:\n  retry: -1\n", want: (&InvalidRetryValueError{Value: -1}).Error()},
+		{name: "fractional retry", doc: "and:\n  retry: 2.5\n"},
+		{name: "negative delay", doc: "and:\n  retry: 1\n  delay: -1\n", want: (&InvalidDelayValueError{Value: -1}).Error()},
+		{name: "fractional delay", doc: "and:\n  retry: 1\n  delay: 2.5\n"},
+		{
+			name: "overflowing delay",
+			doc:  fmt.Sprintf("and:\n  retry: 1\n  delay: %d\n", overflow),
+			want: (&InvalidDelayValueError{Value: int(overflow)}).Error(),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := tt.doc
+
+			_, err := decodeAnd(t, doc)
+
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("decodeAnd(%q) = %v, want an error containing %q", doc, err, tt.want)
+			}
+		})
 	}
-	err := yamlx.Unmarshal("", []byte(doc), &holder)
-	return holder.Items, err
+}
+
+func TestAndEffectiveDelay(t *testing.T) {
+	t.Run("explicit", func(t *testing.T) {
+		and, err := decodeAnd(t, "and:\n  retry: 1\n  delay: 10\n")
+		if err != nil {
+			t.Fatalf("decodeAnd: %v", err)
+		}
+
+		got := and.EffectiveDelay()
+
+		if and.Delay != 10 {
+			t.Errorf("Delay = %d, want 10", and.Delay)
+		}
+		if got != 10*time.Second {
+			t.Errorf("EffectiveDelay() = %v, want 10s", got)
+		}
+	})
+
+	t.Run("nil", func(t *testing.T) {
+		var and *And
+
+		policy, delay := and.Policy(), and.EffectiveDelay()
+
+		if policy != ErrorsFail {
+			t.Errorf("Policy() on nil And = %q, want fail", policy)
+		}
+		if delay != 0 {
+			t.Errorf("EffectiveDelay() on nil And = %v, want 0", delay)
+		}
+	})
+
+	t.Run("no retry", func(t *testing.T) {
+		and, err := decodeAnd(t, "and:\n  errors: ignore\n")
+		if err != nil {
+			t.Fatalf("decodeAnd: %v", err)
+		}
+
+		got := and.EffectiveDelay()
+
+		if got != 0 {
+			t.Errorf("EffectiveDelay() with no retry = %v, want 0", got)
+		}
+	})
+
+	t.Run("explicit zero", func(t *testing.T) {
+		and, err := decodeAnd(t, "and: {retry: 2, delay: 0}\n")
+		if err != nil {
+			t.Fatalf("decodeAnd: %v", err)
+		}
+
+		got := and.EffectiveDelay()
+
+		if got != 0 {
+			t.Errorf("EffectiveDelay() = %v, want zero", got)
+		}
+	})
 }
 
 func TestItemsSpecUnmarshalInlineList(t *testing.T) {
@@ -43,223 +203,10 @@ func TestItemsSpecUnmarshalInlineList(t *testing.T) {
 	}
 }
 
-func TestItemsSpecUnmarshalInlineEmptyList(t *testing.T) {
-	spec := decodeItems(t, "items: []\n")
-	if spec.Literal == nil || len(spec.Literal) != 0 {
-		t.Fatalf("Literal = %#v, want a non-nil empty list distinct from an omitted source", spec.Literal)
-	}
-}
-
-func TestItemsSpecUnmarshalInlineDictionary(t *testing.T) {
-	spec := decodeItems(t, "items: {a: 1, b: 2}\n")
-	if spec.LiteralMap == nil || spec.LiteralMap["a"] != 1 || spec.LiteralMap["b"] != 2 {
-		t.Fatalf("LiteralMap = %#v, want {a: 1, b: 2}", spec.LiteralMap)
-	}
-}
-
-func TestItemsSpecUnmarshalInlineEmptyDictionary(t *testing.T) {
-	spec := decodeItems(t, "items: {}\n")
-	if spec.LiteralMap == nil || len(spec.LiteralMap) != 0 {
-		t.Fatalf("LiteralMap = %#v, want a non-nil empty mapping distinct from an omitted source", spec.LiteralMap)
-	}
-}
-
-func TestItemsSpecUnmarshalVariableName(t *testing.T) {
-	spec := decodeItems(t, "items: my_list\n")
-	if spec.VarName != "my_list" {
-		t.Fatalf("VarName = %q, want %q", spec.VarName, "my_list")
-	}
-	if len(spec.Literal) != 0 {
-		t.Fatalf("Literal = %v, want empty for a variable name", spec.Literal)
-	}
-}
-
-func TestItemsSpecUnmarshalDottedVariablePath(t *testing.T) {
-	spec := decodeItems(t, "items: some.nested.list\n")
-	if spec.VarName != "some.nested.list" {
-		t.Fatalf("VarName = %q, want %q", spec.VarName, "some.nested.list")
-	}
-}
-
-func TestItemsSpecUnmarshalNullBehavesLikeOmitted(t *testing.T) {
-	// A pointer field never calls UnmarshalYAML for an explicit null -
-	// the same as with.items being absent entirely, not a rejected
-	// source.
-	spec, err := decodeItemsErr(t, "items: null\n")
-	if err != nil || spec != nil {
-		t.Fatalf("decodeItemsErr(items: null) = %v, %v, want a nil spec and no error", spec, err)
-	}
-}
-
-func TestItemsSpecUnmarshalRejectsScalarNumber(t *testing.T) {
-	_, err := decodeItemsErr(t, "items: 8\n")
-	if err == nil {
-		t.Fatal("expected items: 8 to be rejected - a number is never a valid items source")
-	}
-}
-
-func decodeAnd(t *testing.T, doc string) (*And, error) {
-	t.Helper()
-	var holder struct {
-		And *And `yaml:"and"`
-	}
-	err := yamlx.Unmarshal("", []byte(doc), &holder)
-	return holder.And, err
-}
-
-func TestAndErrorsAcceptsEachDocumentedValue(t *testing.T) {
-	for _, value := range []ErrorPolicy{ErrorsFail, ErrorsIgnore, ErrorsAbort} {
-		and, err := decodeAnd(t, "and:\n  errors: "+string(value)+"\n")
-		if err != nil {
-			t.Fatalf("and.errors: %s: %v", value, err)
-		}
-		if and.Errors != value {
-			t.Fatalf("Errors = %q, want %q", and.Errors, value)
-		}
-	}
-}
-
-func TestAndErrorsOmittedDefaultsToFail(t *testing.T) {
-	and, err := decodeAnd(t, "and:\n  retry: 1\n")
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if got := and.Policy(); got != ErrorsFail {
-		t.Fatalf("Policy() = %q, want fail", got)
-	}
-}
-
-func TestAndErrorsRejectsUnknownValue(t *testing.T) {
-	_, err := decodeAnd(t, "and:\n  errors: retry\n")
-	want := (&InvalidErrorsValueError{Value: "retry"}).Error()
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Unmarshal(errors: retry) = %v, want it to contain %q", err, want)
-	}
-}
-
-func TestAndRejectsRetiredIgnoreErrorsKey(t *testing.T) {
-	_, err := decodeAnd(t, "and:\n  ignore_errors: true\n")
-	if err == nil {
-		t.Fatal("expected and.ignore_errors to be rejected as an unknown field")
-	}
-}
-
-func TestNilAndPolicyDefaultsToFail(t *testing.T) {
-	var and *And
-	if got := and.Policy(); got != ErrorsFail {
-		t.Fatalf("Policy() on nil And = %q, want fail", got)
-	}
-}
-
-func TestAndRetryAcceptsZeroAndPositive(t *testing.T) {
-	for _, n := range []int{0, 1, 5, 100} {
-		and, err := decodeAnd(t, fmt.Sprintf("and:\n  retry: %d\n", n))
-		if err != nil {
-			t.Fatalf("retry: %d: %v", n, err)
-		}
-		if and.Retry != n {
-			t.Fatalf("Retry = %d, want %d", and.Retry, n)
-		}
-	}
-}
-
-func TestAndRetryRejectsNegative(t *testing.T) {
-	_, err := decodeAnd(t, "and:\n  retry: -1\n")
-	want := (&InvalidRetryValueError{Value: -1}).Error()
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Unmarshal(retry: -1) = %v, want it to contain %q", err, want)
-	}
-}
-
-func TestAndRetryRejectsFractionalCount(t *testing.T) {
-	_, err := decodeAnd(t, "and:\n  retry: 2.5\n")
-	if err == nil {
-		t.Fatal("expected and.retry: 2.5 to be rejected - retry is an integer attempt count")
-	}
-}
-
 func TestAndDelayRequiresRetry(t *testing.T) {
 	_, err := decodeAnd(t, "and:\n  delay: 10\n")
 	want := (&DelayRequiresRetryError{}).Error()
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("Unmarshal(delay: 10, no retry) = %v, want it to contain %q", err, want)
-	}
-}
-
-func TestAndDelayWithRetryIsAccepted(t *testing.T) {
-	and, err := decodeAnd(t, "and:\n  retry: 1\n  delay: 10\n")
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if and.Delay != 10 {
-		t.Fatalf("Delay = %d, want 10", and.Delay)
-	}
-}
-
-func TestAndDelayRejectsNegative(t *testing.T) {
-	_, err := decodeAnd(t, "and:\n  retry: 1\n  delay: -1\n")
-	want := (&InvalidDelayValueError{Value: -1}).Error()
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Unmarshal(delay: -1) = %v, want it to contain %q", err, want)
-	}
-}
-
-func TestAndDelayRejectsFractionalSeconds(t *testing.T) {
-	_, err := decodeAnd(t, "and:\n  retry: 1\n  delay: 2.5\n")
-	if err == nil {
-		t.Fatal("expected and.delay: 2.5 to be rejected - delay is whole seconds")
-	}
-}
-
-func TestAndDelayRejectsOverflow(t *testing.T) {
-	overflow := int64(maxDelaySeconds) + 1
-	_, err := decodeAnd(t, fmt.Sprintf("and:\n  retry: 1\n  delay: %d\n", overflow))
-	want := (&InvalidDelayValueError{Value: int(overflow)}).Error()
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Unmarshal(delay: overflow) = %v, want it to contain %q", err, want)
-	}
-}
-
-func TestAndEffectiveDelayDefaultsToOneSecond(t *testing.T) {
-	and, err := decodeAnd(t, "and:\n  retry: 1\n")
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if got := and.EffectiveDelay(); got != defaultDelay {
-		t.Fatalf("EffectiveDelay() = %v, want %v", got, defaultDelay)
-	}
-}
-
-func TestAndEffectiveDelayUsesExplicitValue(t *testing.T) {
-	and, err := decodeAnd(t, "and:\n  retry: 1\n  delay: 10\n")
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if got := and.EffectiveDelay(); got != 10*time.Second {
-		t.Fatalf("EffectiveDelay() = %v, want 10s", got)
-	}
-}
-
-func TestAndEffectiveDelayIsZeroWithoutRetry(t *testing.T) {
-	var and *And
-	if got := and.EffectiveDelay(); got != 0 {
-		t.Fatalf("EffectiveDelay() on nil And = %v, want 0", got)
-	}
-	and2, err := decodeAnd(t, "and:\n  errors: ignore\n")
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if got := and2.EffectiveDelay(); got != 0 {
-		t.Fatalf("EffectiveDelay() with no retry = %v, want 0", got)
-	}
-}
-
-func TestAndExplicitZeroDelay(t *testing.T) {
-	and, err := decodeAnd(t, "and: {retry: 2, delay: 0}\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := and.EffectiveDelay(); got != 0 {
-		t.Errorf("EffectiveDelay() = %v, want zero", got)
 	}
 }

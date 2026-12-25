@@ -112,3 +112,30 @@ func mustDecodeFail(t *testing.T, doc string) *Fail {
 	}
 	return holder.Fail
 }
+
+func decodeItems(t *testing.T, doc string) *ItemsSpec {
+	t.Helper()
+	holder, err := decodeItemsErr(t, doc)
+	if err != nil {
+		t.Fatalf("Unmarshal(%q): %v", doc, err)
+	}
+	return holder
+}
+
+func decodeItemsErr(t *testing.T, doc string) (*ItemsSpec, error) {
+	t.Helper()
+	var holder struct {
+		Items *ItemsSpec `yaml:"items"`
+	}
+	err := yamlx.Unmarshal("", []byte(doc), &holder)
+	return holder.Items, err
+}
+
+func decodeAnd(t *testing.T, doc string) (*And, error) {
+	t.Helper()
+	var holder struct {
+		And *And `yaml:"and"`
+	}
+	err := yamlx.Unmarshal("", []byte(doc), &holder)
+	return holder.And, err
+}
