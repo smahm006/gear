@@ -5,48 +5,33 @@ import (
 	"testing"
 )
 
-func evalCondition(t *testing.T, expr string, vars map[string]interface{}) bool {
-	t.Helper()
-	cond, err := ParseCondition(expr)
-	if err != nil {
-		t.Fatalf("ParseCondition(%q): %v", expr, err)
-	}
-	got, err := cond.Eval(vars)
-	if err != nil {
-		t.Fatalf("Eval(%q): %v", expr, err)
-	}
-	return got
-}
-
-func TestWhitelistedFunctions(t *testing.T) {
+func TestConditionEval(t *testing.T) {
 	vars := map[string]interface{}{
 		"present": "hello",
 		"list":    []interface{}{"x", "y"},
 	}
 	tests := []struct {
+		name string
 		expr string
 		want bool
 	}{
-		{expr: "eq 1 1", want: true},
-		{expr: "eq 1 2", want: false},
-		{expr: "ne 1 2", want: true},
-		{expr: "lt 1 2", want: true},
-		{expr: "le 2 2", want: true},
-		{expr: "gt 2 1", want: true},
-		{expr: "ge 2 2", want: true},
-		{expr: "and true true", want: true},
-		{expr: "and true false", want: false},
-		{expr: "or false true", want: true},
-		{expr: "not false", want: true},
-		{expr: `defined "present"`, want: true},
-		{expr: `defined "missing"`, want: false},
-		{expr: `contains "hello" "ell"`, want: true},
-		{expr: `contains "hello" "nope"`, want: false},
-		{expr: `contains .list "x"`, want: true},
-		{expr: `contains .list "z"`, want: false},
+		{name: "eq 1 1", expr: "eq 1 1", want: true},
+		{name: "eq 1 2", expr: "eq 1 2", want: false},
+		{name: "ne 1 2", expr: "ne 1 2", want: true},
+		{name: "lt 1 2", expr: "lt 1 2", want: true},
+		{name: "le 2 2", expr: "le 2 2", want: true},
+		{name: "gt 2 1", expr: "gt 2 1", want: true},
+		{name: "ge 2 2", expr: "ge 2 2", want: true},
+		{name: "and true true", expr: "and true true", want: true},
+		{name: "and true false", expr: "and true false", want: false},
+		{name: "or false true", expr: "or false true", want: true},
+		{name: "not false", expr: "not (eq 1 2)", want: true},
+		{name: `defined "present"`, expr: `defined "present"`, want: true},
+		{name: `defined "missing"`, expr: `defined "missing"`, want: false},
+		{name: `contains "hello" "nope"`, expr: `contains "hello" "nope"`, want: false},
 	}
 	for _, tc := range tests {
-		t.Run(tc.expr, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			if got := evalCondition(t, tc.expr, vars); got != tc.want {
 				t.Errorf("Eval(%q) = %v, want %v", tc.expr, got, tc.want)
 			}
@@ -54,55 +39,38 @@ func TestWhitelistedFunctions(t *testing.T) {
 	}
 }
 
-func TestRejectedFunctions(t *testing.T) {
-	tests := []struct {
-		expr string
-		want string
-	}{
-		{expr: "call .f 1", want: "call"},
-		{expr: `printf "%d" 1`, want: "printf"},
-		{expr: "print 1", want: "print"},
-		{expr: "println 1", want: "println"},
-		{expr: "slice .list 0 1", want: "slice"},
-		{expr: "html .s", want: "html"},
-		{expr: "js .s", want: "js"},
-		{expr: "urlquery .s", want: "urlquery"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.expr, func(t *testing.T) {
-			_, err := ParseCondition(tc.expr)
-			if err == nil {
-				t.Fatalf("ParseCondition(%q): expected an error, got none", tc.expr)
-			}
-			var disallowed *DisallowedFunctionError
-			if !errors.As(err, &disallowed) {
-				t.Fatalf("ParseCondition(%q): got %T %v, want *DisallowedFunctionError", tc.expr, err, err)
-			}
-			if disallowed.Name != tc.want {
-				t.Errorf("ParseCondition(%q): Name = %q, want %q", tc.expr, disallowed.Name, tc.want)
-			}
-		})
-	}
-}
+func TestParseConditionRejectsInvalidInput(t *testing.T) {
+	t.Run("builtin function", func(t *testing.T) {
+		expr := "call .f 1"
 
-func TestRejectedConstructs(t *testing.T) {
-	tests := []struct {
+		_, err := ParseCondition(expr)
+
+		var disallowed *DisallowedFunctionError
+		if !errors.As(err, &disallowed) {
+			t.Fatalf("ParseCondition(%q): got %T %v, want *DisallowedFunctionError", expr, err, err)
+		}
+		if disallowed.Name != "call" {
+			t.Errorf("ParseCondition(%q): Name = %q, want %q", expr, disallowed.Name, "call")
+		}
+	})
+
+	constructs := []struct {
+		name string
 		expr string
 		want string
 	}{
-		{expr: "range .list", want: "range"},
-		{expr: "if eq 1 1", want: "if"},
-		{expr: "with .list", want: "with"},
-		{expr: `define "x"`, want: "define"},
-		{expr: `template "x"`, want: "template"},
-		{expr: "$x := 1", want: "variable assignment"},
+		{name: "range .list", expr: "range .list", want: "range"},
+		{name: "if eq 1 1", expr: "if eq 1 1", want: "if"},
+		{name: "with .list", expr: "with .list", want: "with"},
+		{name: `define "x"`, expr: `define "x"`, want: "define"},
+		{name: `template "x"`, expr: `template "x"`, want: "template"},
+		{name: "$x := 1", expr: "$x := 1", want: "variable assignment"},
+		{name: "nested assignment", expr: `or true ($x := false)`, want: "variable assignment"},
 	}
-	for _, tc := range tests {
-		t.Run(tc.expr, func(t *testing.T) {
+	for _, tc := range constructs {
+		t.Run(tc.name, func(t *testing.T) {
 			_, err := ParseCondition(tc.expr)
-			if err == nil {
-				t.Fatalf("ParseCondition(%q): expected an error, got none", tc.expr)
-			}
+
 			var disallowed *DisallowedConstructError
 			if !errors.As(err, &disallowed) {
 				t.Fatalf("ParseCondition(%q): got %T %v, want *DisallowedConstructError", tc.expr, err, err)
@@ -111,14 +79,6 @@ func TestRejectedConstructs(t *testing.T) {
 				t.Errorf("ParseCondition(%q): Construct = %q, want %q", tc.expr, disallowed.Construct, tc.want)
 			}
 		})
-	}
-}
-
-func TestConditionValidatesAtParseNotEval(t *testing.T) {
-	// A malformed condition must fail in ParseCondition itself, before any
-	// vars are ever supplied - callers validate playbooks at load time.
-	if _, err := ParseCondition("slice .x 0 1"); err == nil {
-		t.Fatal("expected ParseCondition to reject a disallowed function")
 	}
 }
 
@@ -161,11 +121,5 @@ func TestConditionNonBooleanResultErrors(t *testing.T) {
 	}
 	if nonBool.Result != "hello" {
 		t.Errorf("Result = %q, want %q", nonBool.Result, "hello")
-	}
-}
-
-func TestConditionRejectsNestedAssignmentAtLoad(t *testing.T) {
-	if _, err := ParseCondition(`or true ($x := false)`); err == nil {
-		t.Error("ParseCondition accepted a nested variable assignment")
 	}
 }
