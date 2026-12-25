@@ -84,3 +84,19 @@ func hostWithGearSudo(name string, value any) *inventory.Host {
 	}
 	return h
 }
+
+func taskWithTags(name string, tags ...string) *Task {
+	return &Task{
+		Name: name,
+		With: &modules.With{Tags: tags},
+	}
+}
+
+func buildTasks() []*Task {
+	return []*Task{
+		taskWithTags("install", "deploy", "web"),
+		taskWithTags("restart", "deploy"),
+		taskWithTags("backup", "db"),
+		{Name: "untagged", With: &modules.With{}},
+	}
+}
