@@ -29,6 +29,10 @@ func TestResolveSudo(t *testing.T) {
 			playSudo: modules.SudoUser("bob"), host: hostWithGearSudo("h", "dana"), want: "bob",
 		},
 		{
+			name: "task with omitted sudo falls through to play", cliSudo: "alice",
+			playSudo: modules.SudoUser("bob"), with: &modules.With{}, host: hostWithGearSudo("h", nil), want: "bob",
+		},
+		{
 			name: "play disables inherited escalation", cliSudo: "alice",
 			playSudo: modules.SudoDisabled(), host: hostWithGearSudo("h", "dana"), want: "",
 		},
