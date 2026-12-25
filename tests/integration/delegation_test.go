@@ -3,14 +3,12 @@
 package integration_test
 
 import (
-	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/events"
-	"github.com/smahm006/gear/internal/tasks"
 )
 
 func TestSharedTargetExclusion(t *testing.T) {
@@ -41,12 +39,7 @@ func TestSharedTargetExclusion(t *testing.T) {
 
 func TestDelegatedResultsBelongToSource(t *testing.T) {
 	forBothOrdersShared(t, func(t *testing.T, c coordination) {
-		got, err := c.try(t, "testdata/delegation/test_delegated_results_belong_to_source.yaml")
-
-		var stopped *tasks.NoLiveHostsError
-		if !errors.As(err, &stopped) || stopped.Task != "stop" {
-			t.Fatalf("Run = %v, want the abort to end the playbook", err)
-		}
+		got := c.failEverywhere(t, "testdata/delegation/test_delegated_results_belong_to_source.yaml", "stop")
 
 		if e := one[events.TaskFailed](t, got, "web01", "remote"); e.Ignored {
 			t.Errorf("web01 remote = %+v, want a failure", e)

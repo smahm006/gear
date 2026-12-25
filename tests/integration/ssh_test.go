@@ -3,13 +3,15 @@
 package integration_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/connection"
@@ -30,9 +32,7 @@ func TestSSHConvergence(t *testing.T) {
 
 	for i, changed := range []int{1, 0, 1} {
 		if i == 2 {
-			if _, err := docker("exec", web01.ID, "chmod", "0600", path); err != nil {
-				t.Fatal(err)
-			}
+			f.exec(t, web01.Role, "chmod", "0600", path)
 		}
 		got := runPlay(t, cfg, hosts, "testdata/ssh/test_ssh_convergence.yaml", "--extra-vars", "marker="+path)
 		want := events.HostCounts{OK: 2 - changed, Changed: changed}
@@ -71,21 +71,18 @@ func TestSSHRejection(t *testing.T) {
 			seen_keys[key] = role
 		}
 		web01, web02 := env.find(t, "web01"), env.find(t, "web02")
-		h2, p2, err := net.SplitHostPort(web02.Addr)
-		if err != nil {
-			t.Fatal(err)
-		}
 		mismatched := filepath.Join(t.TempDir(), "known_hosts")
-		line := fmt.Sprintf("[%s]:%s %s\n", h2, p2, web01.HostKey)
-		if err := os.WriteFile(mismatched, []byte(line), 0600); err != nil {
+		if err := writeKnownHosts(mismatched, []target{{Addr: web02.Addr, HostKey: web01.HostKey}}); err != nil {
 			t.Fatal(err)
 		}
 		cfg := &cli.Config{SSHUser: "gear", SSHKeyPath: env.KeyPath, KnownHostsPath: mismatched}
-		host := hostFor(t, web02)
+		conn := connection.NewSSH(hostFor(t, web02), cfg)
+		defer conn.Close(t.Context())
 
-		err = connection.NewSSH(host, cfg).Connect(t.Context())
+		err := conn.Connect(t.Context())
 
-		if err == nil || !strings.Contains(err.Error(), "mismatch") {
+		var mismatch *knownhosts.KeyError
+		if !errors.As(err, &mismatch) || len(mismatch.Want) == 0 {
 			t.Fatalf("Connect with web01's pinned key against web02 = %v, want a host key mismatch", err)
 		}
 	})
@@ -96,9 +93,10 @@ func TestSSHRejection(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := &cli.Config{SSHUser: "gear", SSHKeyPath: stranger_key, KnownHostsPath: env.KnownHosts}
-		host := hostFor(t, env.find(t, "web01"))
+		conn := connection.NewSSH(hostFor(t, env.find(t, "web01")), cfg)
+		defer conn.Close(t.Context())
 
-		err = connection.NewSSH(host, cfg).Connect(t.Context())
+		err = conn.Connect(t.Context())
 
 		if err == nil || !strings.Contains(err.Error(), "unable to authenticate") {
 			t.Fatalf("Connect with an unauthorized key = %v, want authentication failure", err)
