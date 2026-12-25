@@ -239,3 +239,13 @@ type queryStub struct {
 func (m queryStub) Query(context.Context, connection.Connection, map[string]any) (*exchange.TaskRequest, error) {
 	return &exchange.TaskRequest{Type: m.verdict, Observed: map[string]any{"state": "original"}}, nil
 }
+
+// A slow host waits for a different host to enter the following task.
+type barrierModule struct {
+	matchedModuleStub
+	query func(context.Context, map[string]any) error
+}
+
+func (m barrierModule) Query(ctx context.Context, _ connection.Connection, vars map[string]any) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.IsMatched}, m.query(ctx, vars)
+}

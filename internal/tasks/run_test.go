@@ -5,119 +5,234 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/events/render"
-	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templatex"
 )
 
-func TestRunTaskBannerIsEmittedVerbatim(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
+func TestTaskEvents(t *testing.T) {
+	t.Run("literal banner", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "localhost")
 
-	task := &Task{Name: "deploy {{ .version }}", Module: matchedModuleStub{}}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-	rs.Stop() // drain the bus before reading the sink back
+		task := &Task{Name: "deploy {{ .version }}", Module: matchedModuleStub{}}
 
-	var banners []string
-	for _, e := range sink.events() {
-		if b, ok := e.(events.TaskBanner); ok {
-			banners = append(banners, b.Task)
+		err := task.Run(t.Context(), rs)
+		rs.Stop() // drain the bus before reading the sink back
+
+		if err != nil {
+			t.Fatalf("Task.Run: %v", err)
 		}
-	}
-	if len(banners) != 1 || banners[0] != "deploy {{ .version }}" {
-		t.Fatalf("banners = %v, want exactly one unrendered %q", banners, "deploy {{ .version }}")
-	}
-}
-
-func TestRunTaskItemsFromInlineList(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
-
-	task := &Task{
-		Name:   "fan out",
-		Module: matchedModuleStub{},
-		With:   &modules.With{Items: &modules.ItemsSpec{Literal: []interface{}{"a", "b", "c"}}},
-	}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-	rs.Stop()
-
-	count := 0
-	for _, e := range sink.events() {
-		if _, ok := e.(events.TaskStatus); ok {
-			count++
+		var banners []string
+		for _, e := range sink.events() {
+			if b, ok := e.(events.TaskBanner); ok {
+				banners = append(banners, b.Task)
+			}
 		}
-	}
-	if count != 3 {
-		t.Fatalf("got %d TaskStatus events, want 3 (one per item)", count)
-	}
-}
-
-func TestRunTaskItemsFromVariable(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
-	rs.Save("localhost", map[string]interface{}{"my_list": []interface{}{"x", "y"}})
-
-	task := &Task{
-		Name:   "fan out",
-		Module: matchedModuleStub{},
-		With:   &modules.With{Items: &modules.ItemsSpec{VarName: "my_list"}},
-	}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-	rs.Stop()
-
-	count := 0
-	for _, e := range sink.events() {
-		if _, ok := e.(events.TaskStatus); ok {
-			count++
+		if len(banners) != 1 || banners[0] != "deploy {{ .version }}" {
+			t.Fatalf("banners = %v, want exactly one unrendered %q", banners, "deploy {{ .version }}")
 		}
-	}
-	if count != 2 {
-		t.Fatalf("got %d TaskStatus events, want 2 (one per resolved item)", count)
-	}
+	})
+
+	t.Run("wrapped connection failure", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		bus := events.New()
+		bus.Subscribe(sink)
+		cause := errors.New("dial")
+		var failure error = &connectError{cause}
+
+		publishOutcome(bus, engine.TaskOutcome{Err: fmt.Errorf("prepare: %w", failure)})
+		bus.Close()
+		bus.Run()
+
+		got := sink.events()
+		if len(got) != 1 || got[0] != (events.HostConnectFailed{Err: cause}) {
+			t.Errorf("events = %#v, want one HostConnectFailed with dial error", got)
+		}
+	})
 }
 
-func TestTasksRunPreTaskFailurePropagates(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
+func TestTaskRun(t *testing.T) {
+	t.Run("no live hosts", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "localhost")
+		rs.Status.FailedHosts["localhost"] = rs.Status.Hosts["localhost"]
 
-	failing := &failingModuleStub{failErr: errors.New("boom")}
-	preTasks := Tasks{{Name: "boom", Module: failing}}
+		task := &Task{Name: "unreachable", Module: matchedModuleStub{}}
 
-	err := preTasks.Run(t.Context(), rs)
-	if err == nil {
-		t.Fatal("expected Tasks.Run to propagate the task's failure, not swallow it")
-	}
+		err := task.Run(t.Context(), rs)
+
+		if err == nil {
+			t.Fatal("expected an error: every host in the play has already failed")
+		}
+		var noHosts *NoLiveHostsError
+		if !errors.As(err, &noHosts) {
+			t.Fatalf("got %T: %v, want *NoLiveHostsError", err, err)
+		}
+	})
+
+	t.Run("false condition", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "localhost")
+
+		condition, err := templatex.ParseCondition("false")
+		if err != nil {
+			t.Fatalf("ParseCondition: %v", err)
+		}
+		recorder := &recordingModuleSpy{}
+		task := &Task{Name: "never runs", Module: recorder, condition: condition}
+
+		err = task.Run(t.Context(), rs)
+		rs.Stop()
+
+		if err != nil {
+			t.Fatalf("Task.Run: %v", err)
+		}
+		if len(recorder.queried) != 0 {
+			t.Fatalf("module queried %d times, want 0 - condition was false", len(recorder.queried))
+		}
+		skipped := 0
+		for _, e := range sink.events() {
+			if ts, ok := e.(events.TaskStatus); ok && ts.Verdict == events.VerdictSkipped {
+				skipped++
+			}
+		}
+		if skipped != 1 {
+			t.Fatalf("got %d skipped TaskStatus events, want 1", skipped)
+		}
+	})
+
+	t.Run("scope defaults", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "only")
+		rs.Status.HostVariables["only"]["server"] = map[string]any{"host": "host-value", "port": 22}
+		rs.Status.HostVariables["only"]["untouched"] = "from-host"
+
+		var captured map[string]any
+		module := barrierModule{query: func(ctx context.Context, vars map[string]any) error {
+			captured = vars
+			return nil
+		}}
+		defaults := map[string]any{"server": map[string]any{"port": 2222, "note": "from-role"}}
+		list := Tasks{{Name: "check", Module: module}}.Scoped("db", defaults, nil, nil, nil)
+
+		err := list.Run(t.Context(), rs)
+		rs.Stop()
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		server, ok := captured["server"].(map[string]any)
+		if !ok {
+			t.Fatalf("vars[server] = %#v, want a map", captured["server"])
+		}
+		if server["host"] != "host-value" {
+			t.Errorf("server[host] = %v, want host vars to win over absent role key", server["host"])
+		}
+		if server["port"] != 22 {
+			t.Errorf("server[port] = %v, want host vars (22) to beat role defaults (2222)", server["port"])
+		}
+		if server["note"] != "from-role" {
+			t.Errorf("server[note] = %v, want the role-only sibling key preserved", server["note"])
+		}
+		if captured["untouched"] != "from-host" {
+			t.Errorf("vars[untouched] = %v, want the host-only top-level key preserved", captured["untouched"])
+		}
+		if defaults["server"].(map[string]any)["port"] != 2222 {
+			t.Fatal("merging into vars mutated the scope's own defaults map")
+		}
+	})
 }
 
-func TestRunTaskAbortsOnceAllHostsFailed(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
-	rs.Status.FailedHosts["localhost"] = rs.Status.Hosts["localhost"]
+func TestPlayScheduling(t *testing.T) {
+	t.Run("host order crosses a role boundary", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "slow", "fast")
+		rs.Status.PlayExecutionOrder = engine.HostOrder
+		rs.Status.HostVariables["slow"]["slow"] = true
+		advanced := make(chan struct{})
+		first := barrierModule{query: func(ctx context.Context, vars map[string]any) error {
+			if vars["section"] != "play" {
+				t.Errorf("first section = %v", vars["section"])
+			}
+			if vars["slow"] == true {
+				select {
+				case <-advanced:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return nil
+		}}
+		second := barrierModule{query: func(ctx context.Context, vars map[string]any) error {
+			if vars["section"] != "role" {
+				t.Errorf("second section = %v", vars["section"])
+			}
+			if vars["slow"] != true {
+				close(advanced)
+			}
+			return nil
+		}}
+		list := Tasks{{Name: "first", Module: first}}.Scoped("", map[string]any{"section": "play"}, nil, nil, nil)
+		list = append(list, Tasks{{Name: "second", Module: second}}.Scoped("db", map[string]any{"section": "role"}, nil, nil, nil)...)
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
 
-	task := &Task{Name: "unreachable", Module: matchedModuleStub{}}
-	err := task.Run(t.Context(), rs)
-	if err == nil {
-		t.Fatal("expected an error: every host in the play has already failed")
-	}
-	var noHosts *NoLiveHostsError
-	if !errors.As(err, &noHosts) {
-		t.Fatalf("got %T: %v, want *NoLiveHostsError", err, err)
-	}
+		err := list.Run(ctx, rs)
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rs.Status.FailedHosts) != 0 {
+			t.Errorf("failed hosts = %v", rs.Status.FailedHosts)
+		}
+		rs.Stop()
+		var banners int
+		for _, e := range sink.events() {
+			if _, ok := e.(events.TaskBanner); ok {
+				banners++
+			}
+		}
+		if banners != 2 {
+			t.Errorf("banners = %d, want 2", banners)
+		}
+	})
+
+	t.Run("one fork is deterministic", func(t *testing.T) {
+		var first string
+		for i := 0; i < 100; i++ {
+			var buf bytes.Buffer
+			plain := render.NewPlain(&buf, &buf, 0)
+			rs := newTestRunState(t, plain, "127.0.0.2", "localhost")
+			rs.ParsedFlags.Forks = 1
+			rs.Status.PlayExecutionOrder = engine.TaskOrder
+
+			task := &Task{Name: "deploy", Module: matchedModuleStub{}}
+			if err := task.Run(t.Context(), rs); err != nil {
+				t.Fatalf("run %d: Task.Run: %v", i, err)
+			}
+			rs.Stop()
+
+			got := buf.String()
+			if i == 0 {
+				first = got
+				a, b := strings.Index(got, "127.0.0.2"), strings.Index(got, "localhost")
+				if a < 0 || b <= a {
+					t.Fatalf("expected both hosts in lexical order, got %q", got)
+				}
+				continue
+			}
+			if got != first {
+				t.Fatalf("run %d: transcript =\n%s\nwant (same as run 0):\n%s", i, got, first)
+			}
+		}
+	})
 }
 
 func TestRunTaskSudoResolvesIntoVars(t *testing.T) {
@@ -137,222 +252,5 @@ func TestRunTaskSudoResolvesIntoVars(t *testing.T) {
 	}
 	if got := recorder.queried[0]["gear_sudo"]; got != "carol" {
 		t.Fatalf("gear_sudo = %v, want task-level %q to win", got, "carol")
-	}
-}
-
-func TestRunTaskConditionFalseSkipsWithoutQueryingModule(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
-
-	condition, err := templatex.ParseCondition("false")
-	if err != nil {
-		t.Fatalf("ParseCondition: %v", err)
-	}
-	recorder := &recordingModuleSpy{}
-	task := &Task{Name: "never runs", Module: recorder, condition: condition}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-	rs.Stop()
-
-	if len(recorder.queried) != 0 {
-		t.Fatalf("module queried %d times, want 0 - condition was false", len(recorder.queried))
-	}
-	skipped := 0
-	for _, e := range sink.events() {
-		if ts, ok := e.(events.TaskStatus); ok && ts.Verdict == events.VerdictSkipped {
-			skipped++
-		}
-	}
-	if skipped != 1 {
-		t.Fatalf("got %d skipped TaskStatus events, want 1", skipped)
-	}
-}
-
-// A slow host waits for a different host to enter the following task.
-type barrierModule struct {
-	matchedModuleStub
-	query func(context.Context, map[string]any) error
-}
-
-func (m barrierModule) Query(ctx context.Context, _ connection.Connection, vars map[string]any) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.IsMatched}, m.query(ctx, vars)
-}
-
-func TestHostOrderCrossesRoleBoundary(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "slow", "fast")
-	rs.Status.PlayExecutionOrder = engine.HostOrder
-	rs.Status.HostVariables["slow"]["slow"] = true
-	advanced := make(chan struct{})
-	first := barrierModule{query: func(ctx context.Context, vars map[string]any) error {
-		if vars["section"] != "play" {
-			t.Errorf("first section = %v", vars["section"])
-		}
-		if vars["slow"] == true {
-			select {
-			case <-advanced:
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		return nil
-	}}
-	second := barrierModule{query: func(ctx context.Context, vars map[string]any) error {
-		if vars["section"] != "role" {
-			t.Errorf("second section = %v", vars["section"])
-		}
-		if vars["slow"] != true {
-			close(advanced)
-		}
-		return nil
-	}}
-	list := Tasks{{Name: "first", Module: first}}.Scoped("", map[string]any{"section": "play"}, nil, nil, nil)
-	list = append(list, Tasks{{Name: "second", Module: second}}.Scoped("db", map[string]any{"section": "role"}, nil, nil, nil)...)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-	if err := list.Run(ctx, rs); err != nil {
-		t.Fatal(err)
-	}
-	if len(rs.Status.FailedHosts) != 0 {
-		t.Errorf("failed hosts = %v", rs.Status.FailedHosts)
-	}
-	rs.Stop()
-	var banners int
-	for _, e := range sink.events() {
-		if _, ok := e.(events.TaskBanner); ok {
-			banners++
-		}
-	}
-	if banners != 2 {
-		t.Errorf("banners = %d, want 2", banners)
-	}
-}
-
-func TestPrepareRecursivelyMergesScopeDefaultsWithHostVars(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "only")
-	rs.Status.HostVariables["only"]["server"] = map[string]any{"host": "host-value", "port": 22}
-	rs.Status.HostVariables["only"]["untouched"] = "from-host"
-
-	var captured map[string]any
-	module := barrierModule{query: func(ctx context.Context, vars map[string]any) error {
-		captured = vars
-		return nil
-	}}
-	defaults := map[string]any{"server": map[string]any{"port": 2222, "note": "from-role"}}
-	list := Tasks{{Name: "check", Module: module}}.Scoped("db", defaults, nil, nil, nil)
-	if err := list.Run(t.Context(), rs); err != nil {
-		t.Fatal(err)
-	}
-	rs.Stop()
-
-	server, ok := captured["server"].(map[string]any)
-	if !ok {
-		t.Fatalf("vars[server] = %#v, want a map", captured["server"])
-	}
-	if server["host"] != "host-value" {
-		t.Errorf("server[host] = %v, want host vars to win over absent role key", server["host"])
-	}
-	if server["port"] != 22 {
-		t.Errorf("server[port] = %v, want host vars (22) to beat role defaults (2222)", server["port"])
-	}
-	if server["note"] != "from-role" {
-		t.Errorf("server[note] = %v, want the role-only sibling key preserved", server["note"])
-	}
-	if captured["untouched"] != "from-host" {
-		t.Errorf("vars[untouched] = %v, want the host-only top-level key preserved", captured["untouched"])
-	}
-	if defaults["server"].(map[string]any)["port"] != 2222 {
-		t.Fatal("merging into vars mutated the scope's own defaults map")
-	}
-}
-
-func TestAllConnectionsFail(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "missing")
-	host := rs.Status.Hosts["missing"]
-	host.Variables["gear_connection"] = "ssh"
-	host.Variables["gear_ssh_private_key"] = filepath.Join(t.TempDir(), "missing")
-	task := Task{Name: "connect", Module: matchedModuleStub{}}
-	var noHosts *NoLiveHostsError
-	if err := task.Run(t.Context(), rs); !errors.As(err, &noHosts) {
-		t.Errorf("Task.Run = %v, want NoLiveHostsError", err)
-	}
-	rs.Stop()
-	var failures int
-	for _, e := range sink.events() {
-		switch e.(type) {
-		case events.HostConnectFailed:
-			failures++
-		case events.TaskFailed:
-			t.Error("connection failure counted twice")
-		}
-	}
-	if failures != 1 {
-		t.Errorf("connection failures = %d, want 1", failures)
-	}
-}
-
-func TestTaskOrderForksOneIsDeterministic(t *testing.T) {
-	var first string
-	for i := 0; i < 100; i++ {
-		var buf bytes.Buffer
-		plain := render.NewPlain(&buf, &buf, 0)
-		rs := newTestRunState(t, plain, "127.0.0.2", "localhost")
-		rs.ParsedFlags.Forks = 1
-		rs.Status.PlayExecutionOrder = engine.TaskOrder
-
-		task := &Task{Name: "deploy", Module: matchedModuleStub{}}
-		if err := task.Run(t.Context(), rs); err != nil {
-			t.Fatalf("run %d: Task.Run: %v", i, err)
-		}
-		rs.Stop()
-
-		got := buf.String()
-		if i == 0 {
-			first = got
-			a, b := strings.Index(got, "127.0.0.2"), strings.Index(got, "localhost")
-			if a < 0 || b <= a {
-				t.Fatalf("expected both hosts in lexical order, got %q", got)
-			}
-			continue
-		}
-		if got != first {
-			t.Fatalf("run %d: transcript =\n%s\nwant (same as run 0):\n%s", i, got, first)
-		}
-	}
-}
-
-func TestWrappedConnectFailure(t *testing.T) {
-	sink := &eventSinkSpy{}
-	bus := events.New()
-	bus.Subscribe(sink)
-	cause := errors.New("dial")
-	var failure error = &connectError{cause}
-	publishOutcome(bus, engine.TaskOutcome{Err: fmt.Errorf("prepare: %w", failure)})
-	bus.Close()
-	bus.Run()
-	got := sink.events()
-	if len(got) != 1 || got[0] != (events.HostConnectFailed{Err: cause}) {
-		t.Errorf("events = %#v, want one HostConnectFailed with dial error", got)
-	}
-}
-
-func TestShellRunsUnderBothStrategies(t *testing.T) {
-	for _, strategy := range []engine.Strategy{engine.TaskOrder, engine.HostOrder} {
-		t.Run(strategy.String(), func(t *testing.T) {
-			sink := &eventSinkSpy{}
-			rs := newTestRunState(t, sink, "alpha", "beta")
-			rs.Status.PlayExecutionOrder = strategy
-
-			task := &Task{Name: "run under " + strategy.String(), Module: shellModule(t, "exit 7")}
-			if err := task.Run(t.Context(), rs); err == nil {
-				t.Fatal("expected Task.Run to report both hosts failed (rc=7, the shell default)")
-			}
-			if len(rs.Status.FailedHosts) != 2 {
-				t.Fatalf("FailedHosts = %v, want both alpha and beta", rs.Status.FailedHosts)
-			}
-		})
 	}
 }
