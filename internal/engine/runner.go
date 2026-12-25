@@ -57,13 +57,6 @@ type Task struct {
 	Handlers func(ctx context.Context, h *Host, trigger TaskOutcome) ([]Task, error)
 }
 
-// LoopItem binds Value to item across retries. Key identifies the saved result in
-// keyed loops.
-type LoopItem struct {
-	Value any
-	Key   string
-}
-
 // Host is one target of a play: its connection and the per-host variable
 // map passed to every module call.
 type Host struct {
@@ -314,145 +307,16 @@ func (o TaskOutcome) Failed() bool {
 // run publishes one completed task and returns its scheduling outcome,
 // including any subsequent handler failure.
 func (t Task) run(ctx context.Context, h Host, check bool, sem capacity, publish func(TaskOutcome)) TaskOutcome {
-	out := t.runCore(ctx, h, check, sem, publish)
+	var out TaskOutcome
+	switch {
+	case t.Items != nil:
+		out = t.runLoop(ctx, h, check, sem, publish)
+	case t.Children != nil:
+		out = t.runBlockOnce(ctx, h, check, sem, nil, publish)
+	default:
+		out = t.runAttempts(ctx, h, check, sem, nil)
+	}
 	return t.deliver(ctx, h, check, sem, publish, out)
-}
-
-// runCore is t.run before immediate handler delivery - split out purely
-// so deliver has one place to wrap every path's return value.
-func (t Task) runCore(ctx context.Context, h Host, check bool, sem capacity, publish func(TaskOutcome)) TaskOutcome {
-	if t.Children != nil && t.Items == nil {
-		return t.runBlockOnce(ctx, h, check, sem, nil, publish)
-	}
-	if t.Items == nil {
-		return t.runAttempts(ctx, h, check, sem, nil)
-	}
-	items, keyed, err := t.Items(ctx, &h)
-	if err != nil {
-		return TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module, Aggregate: true, Diagnostic: true, Err: err}
-	}
-	return t.runLoop(ctx, h, check, sem, items, keyed, publish)
-}
-
-// deliver runs matching handlers in order after the trigger releases its permits.
-// Check mode also simulates potential changes.
-func (t Task) deliver(ctx context.Context, h Host, check bool, sem capacity, publish func(TaskOutcome), out TaskOutcome) TaskOutcome {
-	// Publication commits the save and runtime updates before a dynamic
-	// notification or a subscriber can read them.
-	if publish != nil {
-		publish(out)
-	}
-	if t.Handlers == nil || ctx.Err() != nil || out.Err != nil || out.Response == nil {
-		return out
-	}
-	changed, _ := out.Result["changed"].(bool)
-	failed, _ := out.Result["failed"].(bool)
-	if failed || (!changed && !out.Response.Potential) {
-		return out
-	}
-	steps, err := t.Handlers(ctx, &h, out)
-	if err != nil {
-		if publish != nil {
-			publish(TaskOutcome{Task: t.Name, Role: t.Role, Host: h.Name, Diagnostic: true, Err: err})
-		}
-		out.Err = err
-		return out
-	}
-	for _, step := range steps {
-		step.abort = t.abort
-		step.onDelay = t.onDelay
-		one := step.run(ctx, h, check, sem, publish)
-		if one.Err != nil {
-			out.Err = fmt.Errorf("task %q: handler %q on host %q: %w", t.Name, one.Task, h.Name, one.Err)
-			break
-		}
-		if one.Failed() {
-			// The trigger's published result remains intact. Propagate
-			// the handler's disposition to any enclosing block.
-			out.Response = one.Response
-			break
-		}
-	}
-	return out
-}
-
-// runLoop runs the host's items as one scheduling unit and retains completed
-// results on early failure.
-func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, items []LoopItem, keyed bool, publish func(TaskOutcome)) TaskOutcome {
-	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module, Aggregate: true}
-	if len(items) == 0 {
-		out.Response = &exchange.TaskResponse{Type: exchange.Skipped, SkipReason: exchange.SkipEmptyItems, CheckMode: check}
-		out.Result = exchange.EmptyAggregate(keyed)
-		markPreview(out.Result, check)
-		return out
-	}
-
-	save := t.Save != ""
-	var entries []exchange.AggregateEntry
-	changed, failed, allSkipped := false, false, true
-	potential, previewed := false, false
-	disposition := exchange.Drop
-	stopped := false
-
-	for i, item := range items {
-		var one TaskOutcome
-		if t.Children != nil {
-			one = t.runBlockOnce(ctx, h, check, sem, item.Value, publish)
-		} else {
-			one = t.runAttempts(ctx, h, check, sem, item.Value)
-		}
-		one.Iteration = i + 1
-		one.Save = ""
-		// An item's block already published its leaves. Only a failure the
-		// block itself reported still needs announcing.
-		if publish != nil && (!one.Aggregate || (one.Diagnostic && one.Err == nil)) {
-			publish(one)
-		}
-		if one.Err != nil {
-			out.Err = one.Err
-			out.Diagnostic = one.Diagnostic
-			return out
-		}
-		if one.Response == nil {
-			out.Err = fmt.Errorf("task %q: item %d: module returned no response", t.Name, i+1)
-			return out
-		}
-		if one.Response.Type != exchange.Skipped {
-			allSkipped = false
-		}
-		if c, _ := one.Result["changed"].(bool); c {
-			changed = true
-		}
-		if f, _ := one.Result["failed"].(bool); f {
-			failed = true
-		}
-		if one.Response.Potential {
-			potential = true
-		}
-		previewed = previewed || one.Result["check_mode"] == true
-		if save {
-			entries = append(entries, exchange.AggregateEntry{Key: item.Key, Item: item.Value, Result: one.Result})
-		}
-		if one.Failed() {
-			// Never reached with Disposition == Ignore: outcome.Failed()
-			// is false for an ignored failure, so only an unhandled one
-			// stops the loop here.
-			disposition = one.Response.Disposition
-			stopped = true
-			break
-		}
-	}
-	if failed && !stopped {
-		// The loop ran to completion despite a failure, so every one it
-		// saw must have been ignored - an unhandled failure would have
-		// broken out above instead, stamping its own disposition.
-		disposition = exchange.Ignore
-	}
-
-	out.Response = &exchange.TaskResponse{Type: aggregateVerdict(changed, failed, allSkipped), Disposition: disposition, CheckMode: check, Potential: potential}
-	out.Result = exchange.BuildAggregate(keyed, entries, changed, failed, allSkipped)
-	markPreview(out.Result, previewed)
-	return out
 }
 
 // aggregateVerdict preserves ignored failures in the result even when the host can
@@ -467,100 +331,5 @@ func aggregateVerdict(changed, failed, allSkipped bool) exchange.Response {
 		return exchange.Skipped
 	default:
 		return exchange.Validated
-	}
-}
-
-// runAttempts repeats preparation, query and action after a failed response.
-// Release capacity before sleeping. Go errors are terminal.
-func (t Task) runAttempts(ctx context.Context, h Host, check bool, sem capacity, item any) TaskOutcome {
-	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module}
-	for attempt := 1; ; attempt++ {
-		out.Request, out.Response, out.Result = nil, nil, nil
-		if err := ctx.Err(); err != nil {
-			out.Err = err
-			return out
-		}
-		host := h
-		release, err := t.admit(ctx, &host, item)
-		if err != nil {
-			out.Err = err
-			return out
-		}
-		if err := sem.acquire(ctx); err != nil {
-			release()
-			out.Err = err
-			return out
-		}
-		out.Err = t.attempt(ctx, &host, check, &out)
-		release()
-		if out.Err == nil {
-			// A command suppressed by check mode was never attempted.
-			previewed := out.Response.Type == exchange.Skipped && out.Request != nil && out.Request.Type == exchange.Execute
-			if t.Retries > 0 && out.Request != nil && !previewed {
-				out.Response.Attempts = attempt
-			}
-			out.Result, out.Err = exchange.BuildResult(out.Request, out.Response)
-			if out.Err == nil && t.Report != nil {
-				out.Err = t.Report(&out, host.Vars)
-			}
-		}
-		retry := out.Err == nil && out.Response.Type == exchange.Failed && attempt <= t.Retries
-		if out.Err != nil {
-			out.Result = nil
-		} else if !retry && out.Response.Type == exchange.Failed {
-			if out.Response.Disposition == exchange.Drop {
-				out.Response.Disposition = t.OnFailure
-			}
-			// Cancel queued work before releasing the fork or publishing events.
-			if out.Response.Disposition == exchange.Abort && t.abort != nil {
-				t.abort()
-			}
-		}
-		sem.release()
-		if !retry {
-			return out
-		}
-		if t.onDelay != nil {
-			t.onDelay()
-		}
-		sleep(ctx, t.Delay)
-	}
-}
-
-// admit locks the target before requesting a fork.
-func (t Task) admit(ctx context.Context, h *Host, item any) (func(), error) {
-	if t.Admit == nil {
-		return func() {}, nil
-	}
-	return t.Admit(ctx, h, item)
-}
-
-// attempt executes one admitted operation. A false condition never queries.
-func (t Task) attempt(ctx context.Context, h *Host, check bool, out *TaskOutcome) error {
-	if t.Prepare != nil {
-		ready, err := t.Prepare(ctx, h)
-		if err != nil {
-			return err
-		}
-		if !ready {
-			out.Response = &exchange.TaskResponse{Type: exchange.Skipped, SkipReason: exchange.SkipCondition, CheckMode: check}
-			return nil
-		}
-	}
-	var err error
-	out.Request, out.Response, err = RunTask(ctx, h.Conn, t.Module, h.Vars, check)
-	return err
-}
-
-// sleep waits for d, or until ctx is cancelled, whichever comes first.
-func sleep(ctx context.Context, d time.Duration) {
-	if d <= 0 {
-		return
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-	case <-ctx.Done():
 	}
 }
