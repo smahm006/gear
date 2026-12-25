@@ -22,7 +22,7 @@ func addDelegateHost(rs *state.RunState, name string) {
 }
 
 func TestResolveTargetNoDelegateReturnsOwn(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "origin")
+	rs := newTestRunState(t, &eventSinkSpy{}, "origin")
 	own := rs.ConnectionCache.For(rs.Inventory.Hosts["origin"])
 
 	task := &Task{}
@@ -36,7 +36,7 @@ func TestResolveTargetNoDelegateReturnsOwn(t *testing.T) {
 }
 
 func TestResolveTargetLiteralDelegate(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "origin")
+	rs := newTestRunState(t, &eventSinkSpy{}, "origin")
 	addDelegateHost(rs, "worker")
 	own := rs.ConnectionCache.For(rs.Inventory.Hosts["origin"])
 
@@ -57,7 +57,7 @@ func TestResolveTargetLiteralDelegate(t *testing.T) {
 }
 
 func TestResolveTargetTemplatedDelegate(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "origin")
+	rs := newTestRunState(t, &eventSinkSpy{}, "origin")
 	addDelegateHost(rs, "worker-2")
 
 	task := &Task{With: &modules.With{DelegateTo: "{{ .target }}"}}
@@ -74,7 +74,7 @@ func TestResolveTargetTemplatedDelegate(t *testing.T) {
 }
 
 func TestResolveTargetLocalAliasNeedsNoExtraFlag(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "origin")
+	rs := newTestRunState(t, &eventSinkSpy{}, "origin")
 	addDelegateHost(rs, "local-worker") // gear_connection: local, like any other host
 
 	task := &Task{With: &modules.With{DelegateTo: "local-worker"}}
@@ -88,7 +88,7 @@ func TestResolveTargetLocalAliasNeedsNoExtraFlag(t *testing.T) {
 }
 
 func TestResolveTargetUnknownHostFails(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "origin")
+	rs := newTestRunState(t, &eventSinkSpy{}, "origin")
 
 	task := &Task{With: &modules.With{DelegateTo: "ghost"}}
 	_, _, err := task.resolveTarget(rs, nil, map[string]any{})
@@ -99,7 +99,7 @@ func TestResolveTargetUnknownHostFails(t *testing.T) {
 }
 
 func TestPrepareScopesGearDelegateHostToOneOperation(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "origin")
+	rs := newTestRunState(t, &eventSinkSpy{}, "origin")
 	addDelegateHost(rs, "worker")
 	m := &recordingModule{}
 	ts := Tasks{{Module: m, With: &modules.With{DelegateTo: "worker"}}, {Module: m}}
@@ -118,7 +118,7 @@ func TestPrepareScopesGearDelegateHostToOneOperation(t *testing.T) {
 }
 
 func TestDelegateUnknownTargetFailsOnlyThatHost(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "origin", "plain")
 	// delegate_to is templated per host: "origin" names an inventory host
 	// that does not exist; "plain" delegates to itself, which must
@@ -140,11 +140,11 @@ func TestDelegateUnknownTargetFailsOnlyThatHost(t *testing.T) {
 }
 
 func TestDelegateFailureAndSaveAreOwnedByTheOriginatingHost(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "origin")
 	addDelegateHost(rs, "worker")
 
-	task := &Task{Name: "deploy", Module: &alwaysFailModule{failErr: errors.New("boom")}, With: &modules.With{DelegateTo: "worker"}, Save: "result"}
+	task := &Task{Name: "deploy", Module: &failingModuleStub{failErr: errors.New("boom")}, With: &modules.With{DelegateTo: "worker"}, Save: "result"}
 	err := task.Run(t.Context(), rs)
 	var noHosts *NoLiveHostsError
 	if !errors.As(err, &noHosts) {
@@ -195,7 +195,7 @@ func (m *trackingModule) Execute(ctx context.Context, conn connection.Connection
 }
 
 func TestDelegateSerializesOverlappingOperationsAgainstOneTarget(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "origin-a", "origin-b")
 	addDelegateHost(rs, "shared-worker")
 	rs.ParsedFlags.Forks = 4 // wide enough that only target admission, not the forks cap, could serialize the two hosts
@@ -211,7 +211,7 @@ func TestDelegateSerializesOverlappingOperationsAgainstOneTarget(t *testing.T) {
 }
 
 func TestImplicitLocalhostDelegate(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "origin")
+	rs := newTestRunState(t, &eventSinkSpy{}, "origin")
 	task := shellReportTask(t, "echo {{ .gear_delegate_host }}", nil)
 	task.With = &modules.With{DelegateTo: "localhost"}
 	if err := task.Run(t.Context(), rs); err != nil {
@@ -233,7 +233,7 @@ func TestPassiveTaskResolvesItsDelegate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rs := newTestRunState(t, &collectSink{}, "origin", "worker")
+			rs := newTestRunState(t, &eventSinkSpy{}, "origin", "worker")
 			delete(rs.Status.Hosts, "worker")
 			ts := mustDecodeTasks(t, "- !echo {msg: \"{{ .gear_delegate_host }}\", save: said, with: {delegate_to: "+tt.delegate+"}}\n")
 			err := ts.Run(t.Context(), rs)

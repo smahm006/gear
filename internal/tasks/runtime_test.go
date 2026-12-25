@@ -11,7 +11,7 @@ import (
 )
 
 func TestSetCommitsSimultaneousAssignmentsIntoHostVariables(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 
 	ts := mustDecodeTasks(t, "- !set\n  vars:\n    cpu_count: '{{ int .cpu.out }}'\n    enabled: true\n")
 	rs.Status.HostVariables["localhost"]["cpu"] = map[string]interface{}{"out": "4"}
@@ -29,7 +29,7 @@ func TestSetCommitsSimultaneousAssignmentsIntoHostVariables(t *testing.T) {
 }
 
 func TestSetBadAssignmentLeavesHostVariablesUntouched(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 
 	ts := mustDecodeTasks(t, "- !set\n  vars:\n    good: ok\n    bad: '{{ .missing }}'\n")
 
@@ -45,7 +45,7 @@ func TestSetBadAssignmentLeavesHostVariablesUntouched(t *testing.T) {
 }
 
 func TestSetCrossPlayPersistence(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 
 	first := mustDecodeTasks(t, "- !set\n  vars:\n    greeting: hi\n")
 	if err := first.Run(t.Context(), rs); err != nil {
@@ -63,7 +63,7 @@ func TestSetCrossPlayPersistence(t *testing.T) {
 }
 
 func TestSetCLIExtraVarsPrecedenceOverridesTheAssignment(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	hosts := map[string]*inventory.Host{"localhost": rs.Status.Hosts["localhost"]}
 	extra := variables.Sources{Extra: map[string]interface{}{"greeting": "cli-wins"}}
 	rs.Status = state.NewRunStatus(hosts, extra, rs.Runtime)
@@ -82,7 +82,7 @@ func TestSetCLIExtraVarsPrecedenceOverridesTheAssignment(t *testing.T) {
 }
 
 func TestSetConditionFalseSkipsAssignment(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 
 	ts := mustDecodeTasks(t, "- !set\n  with:\n    condition: \"false\"\n  vars:\n    greeting: hi\n")
 	if err := ts.Run(t.Context(), rs); err != nil {
@@ -95,7 +95,7 @@ func TestSetConditionFalseSkipsAssignment(t *testing.T) {
 }
 
 func TestSetFinalAssignmentAndSave(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	ts := mustDecodeTasks(t, `
 - !set
   vars: {a: 1, b: 2, config: {old: true}}
@@ -134,7 +134,7 @@ func TestSetFinalAssignmentAndSave(t *testing.T) {
 }
 
 func TestFactsPartialRefreshAcrossTasksRetainsEarlierFields(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	stubDiscovery(t)
 
 	ts := mustDecodeTasks(t, "- !facts\n  gather: hostname\n- !facts\n  gather: arch\n")
@@ -165,7 +165,7 @@ func stubDiscovery(t *testing.T) {
 
 func TestFactsOnlyCommitSuccessfulReads(t *testing.T) {
 	stubDiscovery(t)
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	ts := mustDecodeTasks(t, `
 - !facts {gather: hostname, save: first}
 - !facts {gather: arch, with: {condition: "false"}, save: skipped}

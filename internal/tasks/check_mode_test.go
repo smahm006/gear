@@ -8,7 +8,7 @@ import (
 )
 
 func TestPassiveModuleDispatchesUnderCheckMode(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	rs.ParsedFlags.CheckMode = true
 
@@ -38,7 +38,7 @@ func TestPassiveModuleDispatchesUnderCheckMode(t *testing.T) {
 
 func TestGearCheckModeVarBoundInBothModes(t *testing.T) {
 	for _, checkMode := range []bool{false, true} {
-		sink := &collectSink{}
+		sink := &eventSinkSpy{}
 		rs := newTestRunState(t, sink, "localhost")
 		rs.ParsedFlags.CheckMode = checkMode
 
@@ -65,7 +65,7 @@ func TestDiscoveryInBothModes(t *testing.T) {
 		{name: "apply"}, {name: "check", check: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rs := newTestRunState(t, &collectSink{}, "localhost")
+			rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 			rs.ParsedFlags.CheckMode = tc.check
 			ts := mustDecodeTasks(t, "- !facts {gather: hostname, save: result}")
 			if err := ts.Run(t.Context(), rs); err != nil {

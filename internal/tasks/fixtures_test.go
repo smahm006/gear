@@ -1,0 +1,35 @@
+package tasks
+
+import (
+	"testing"
+
+	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/inventory"
+	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/variables"
+)
+
+// newTestRunState builds a run-scoped state with the given hosts, all
+// local - IsLocal() is forced via gear_connection, not the name, so a test
+// can use more than one "localhost".
+func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state.RunState {
+	t.Helper()
+	inv := inventory.NewInventory()
+	hosts := make(map[string]*inventory.Host, len(hostNames))
+	for _, name := range hostNames {
+		h := inventory.NewHost(name)
+		h.Variables["gear_connection"] = "local"
+		hosts[name] = h
+		inv.Hosts[name] = h
+	}
+	// Delegates may be outside the current play.
+	rs := state.NewRunState(&cli.Flags{Forks: 10}, &cli.Config{}, inv, sink)
+	t.Cleanup(rs.Stop)
+
+	for _, name := range hostNames {
+		rs.Runtime[name] = make(variables.Runtime)
+	}
+	rs.Status = state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
+	return rs
+}

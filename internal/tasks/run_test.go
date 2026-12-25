@@ -11,64 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/events/render"
 	"github.com/smahm006/gear/internal/exchange"
-	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templatex"
-	"github.com/smahm006/gear/internal/variables"
 )
-
-// collectSink records every event published to it, safe for the
-// concurrent delivery the bus itself already serializes through Run - a
-// mutex guards only the slice a test reads back afterward.
-type collectSink struct {
-	mu   sync.Mutex
-	logs []events.Event
-}
-
-func (s *collectSink) Handle(env events.Envelope) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.logs = append(s.logs, env.Event)
-}
-
-func (s *collectSink) events() []events.Event {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]events.Event, len(s.logs))
-	copy(out, s.logs)
-	return out
-}
-
-// newTestRunState builds a run-scoped state with the given hosts, all
-// local - IsLocal() is forced via gear_connection, not the name, so a test
-// can use more than one "localhost".
-func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state.RunState {
-	t.Helper()
-	inv := inventory.NewInventory()
-	hosts := make(map[string]*inventory.Host, len(hostNames))
-	for _, name := range hostNames {
-		h := inventory.NewHost(name)
-		h.Variables["gear_connection"] = "local"
-		hosts[name] = h
-		inv.Hosts[name] = h
-	}
-	// Delegates may be outside the current play.
-	rs := state.NewRunState(&cli.Flags{Forks: 10}, &cli.Config{}, inv, sink)
-	t.Cleanup(rs.Stop)
-
-	for _, name := range hostNames {
-		rs.Runtime[name] = make(variables.Runtime)
-	}
-	rs.Status = state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
-	return rs
-}
 
 func unreachableRunState(t *testing.T, sink events.Sink) *state.RunState {
 	t.Helper()
@@ -109,7 +60,7 @@ func (matchedModule) Execute(ctx context.Context, conn connection.Connection, re
 }
 
 func TestRunTaskBannerIsEmittedVerbatim(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	task := &Task{Name: "deploy {{ .version }}", Module: matchedModule{}}
@@ -130,7 +81,7 @@ func TestRunTaskBannerIsEmittedVerbatim(t *testing.T) {
 }
 
 func TestRunTaskItemsFromInlineList(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	task := &Task{
@@ -155,7 +106,7 @@ func TestRunTaskItemsFromInlineList(t *testing.T) {
 }
 
 func TestRunTaskItemsFromVariable(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	rs.Save("localhost", map[string]interface{}{"my_list": []interface{}{"x", "y"}})
 
@@ -181,10 +132,10 @@ func TestRunTaskItemsFromVariable(t *testing.T) {
 }
 
 func TestTasksRunPreTaskFailurePropagates(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
-	failing := &alwaysFailModule{failErr: errors.New("boom")}
+	failing := &failingModuleStub{failErr: errors.New("boom")}
 	preTasks := Tasks{{Name: "boom", Module: failing}}
 
 	err := preTasks.Run(t.Context(), rs)
@@ -194,7 +145,7 @@ func TestTasksRunPreTaskFailurePropagates(t *testing.T) {
 }
 
 func TestRunTaskAbortsOnceAllHostsFailed(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	rs.Status.FailedHosts["localhost"] = rs.Status.Hosts["localhost"]
 
@@ -237,7 +188,7 @@ func (m *recordingModule) Execute(ctx context.Context, conn connection.Connectio
 }
 
 func TestRunTaskSudoResolvesIntoVars(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	rs.ParsedFlags.Sudo = "alice"
 	rs.Status.PlaySudo = modules.SudoUser("bob")
@@ -257,7 +208,7 @@ func TestRunTaskSudoResolvesIntoVars(t *testing.T) {
 }
 
 func TestRunTaskConditionFalseSkipsWithoutQueryingModule(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	condition, err := templatex.ParseCondition("false")
@@ -296,7 +247,7 @@ func (m barrierModule) Query(ctx context.Context, _ connection.Connection, vars 
 }
 
 func TestHostOrderCrossesRoleBoundary(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "slow", "fast")
 	rs.Status.PlayExecutionOrder = engine.HostOrder
 	rs.Status.HostVariables["slow"]["slow"] = true
@@ -346,7 +297,7 @@ func TestHostOrderCrossesRoleBoundary(t *testing.T) {
 }
 
 func TestPrepareRecursivelyMergesScopeDefaultsWithHostVars(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "only")
 	rs.Status.HostVariables["only"]["server"] = map[string]any{"host": "host-value", "port": 22}
 	rs.Status.HostVariables["only"]["untouched"] = "from-host"
@@ -385,7 +336,7 @@ func TestPrepareRecursivelyMergesScopeDefaultsWithHostVars(t *testing.T) {
 }
 
 func TestAllConnectionsFail(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "missing")
 	host := rs.Status.Hosts["missing"]
 	host.Variables["gear_connection"] = "ssh"
@@ -441,7 +392,7 @@ func TestTaskOrderForksOneIsDeterministic(t *testing.T) {
 }
 
 func TestWrappedConnectFailure(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	bus := events.New()
 	bus.Subscribe(sink)
 	cause := errors.New("dial")
@@ -458,7 +409,7 @@ func TestWrappedConnectFailure(t *testing.T) {
 func TestShellRunsUnderBothStrategies(t *testing.T) {
 	for _, strategy := range []engine.Strategy{engine.TaskOrder, engine.HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
-			sink := &collectSink{}
+			sink := &eventSinkSpy{}
 			rs := newTestRunState(t, sink, "alpha", "beta")
 			rs.Status.PlayExecutionOrder = strategy
 

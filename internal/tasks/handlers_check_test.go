@@ -34,7 +34,7 @@ func (m *previewModule) Execute(ctx context.Context, conn connection.Connection,
 }
 
 func TestNotifyDefiniteDeliveryForPredictedChange(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.ParsedFlags.CheckMode = true
 
@@ -55,7 +55,7 @@ func TestNotifyDefiniteDeliveryForPredictedChange(t *testing.T) {
 }
 
 func TestNotifySkipsOnMatchedTaskUnderCheck(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.ParsedFlags.CheckMode = true
 
@@ -76,7 +76,7 @@ func TestNotifySkipsOnMatchedTaskUnderCheck(t *testing.T) {
 }
 
 func TestNotifyPotentialForOmittedShellReportUnderCheck(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.ParsedFlags.CheckMode = true
 
@@ -97,7 +97,7 @@ func TestNotifyPotentialForOmittedShellReportUnderCheck(t *testing.T) {
 }
 
 func TestNotifySuppressedByKnownFalseReportUnderCheck(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.ParsedFlags.CheckMode = true
 
@@ -119,7 +119,7 @@ func TestNotifySuppressedByKnownFalseReportUnderCheck(t *testing.T) {
 }
 
 func TestNotifyUnresolvableShellReportUnderCheckStaysPotential(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.ParsedFlags.CheckMode = true
 
@@ -141,7 +141,7 @@ func TestNotifyUnresolvableShellReportUnderCheckStaysPotential(t *testing.T) {
 }
 
 func TestNotifySkipsOnFalseConditionUnderCheck(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.ParsedFlags.CheckMode = true
 
@@ -163,7 +163,7 @@ func TestNotifySkipsOnFalseConditionUnderCheck(t *testing.T) {
 }
 
 func TestNotifyPotentialNeverRetriesOrFabricatesShellOutput(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.ParsedFlags.CheckMode = true
 
@@ -197,7 +197,7 @@ func TestNotifyPotentialNeverRetriesOrFabricatesShellOutput(t *testing.T) {
 }
 
 func TestNotifyPotentialPropagatesThroughBlockAggregate(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.ParsedFlags.CheckMode = true
 
@@ -221,7 +221,7 @@ func TestNotifyPotentialPropagatesThroughBlockAggregate(t *testing.T) {
 }
 
 func TestNotifyPotentialPropagatesThroughLoopAggregate(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.ParsedFlags.CheckMode = true
 
@@ -244,7 +244,7 @@ func TestNotifyPotentialPropagatesThroughLoopAggregate(t *testing.T) {
 }
 
 func TestNotifyPotentialDispatchDoesNotDuplicateLeafCounts(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.ParsedFlags.CheckMode = true
 
@@ -294,7 +294,7 @@ func TestNotifyPreviewUsesOnlyAvailableEvidence(t *testing.T) {
 `},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sink := &collectSink{}
+			sink := &eventSinkSpy{}
 			rs := newTestRunState(t, sink, "solo")
 			rs.ParsedFlags.CheckMode = true
 			rs.Save("solo", map[string]any{"rc": 1})
@@ -312,7 +312,7 @@ func TestNotifyPreviewUsesOnlyAvailableEvidence(t *testing.T) {
 }
 
 func TestNotifyPreviewNestedHandlerLeavesFileIntact(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.ParsedFlags.CheckMode = true
 	path := filepath.Join(t.TempDir(), "marker")

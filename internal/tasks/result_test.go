@@ -43,7 +43,7 @@ func (m fieldsModule) Execute(ctx context.Context, conn connection.Connection, r
 }
 
 func TestConditionSkipSavesSkipReasonAndUnavailableOutput(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	condition, err := templatex.ParseCondition("false")
@@ -77,7 +77,7 @@ func TestConditionSkipSavesSkipReasonAndUnavailableOutput(t *testing.T) {
 }
 
 func TestCheckModeSaveReportsSkipReasonAndPredictedChange(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	rs.ParsedFlags.CheckMode = true
 
@@ -106,7 +106,7 @@ func TestCheckModeSaveReportsSkipReasonAndPredictedChange(t *testing.T) {
 }
 
 func TestSaveReplacesStalePriorValueWholesale(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	first := &Task{
@@ -144,7 +144,7 @@ func TestSaveReplacesStalePriorValueWholesale(t *testing.T) {
 
 func TestSkippedShellOutputInCommand(t *testing.T) {
 	for _, check := range []bool{false, true} {
-		sink := &collectSink{}
+		sink := &eventSinkSpy{}
 		rs := newTestRunState(t, sink, "localhost")
 		rs.ParsedFlags.CheckMode = check
 		ts, err := decodeTasks(t, `- !shell
@@ -187,7 +187,7 @@ func TestSkippedShellOutputInCommand(t *testing.T) {
 }
 
 func TestShellSaveIsPerHostAndDoesNotLeak(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "alpha", "beta")
 	rs.Status.HostVariables["alpha"]["label"] = "alpha-value"
 	rs.Status.HostVariables["beta"]["label"] = "beta-value"

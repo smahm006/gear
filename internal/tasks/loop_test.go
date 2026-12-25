@@ -12,7 +12,7 @@ import (
 )
 
 func TestTaskRunLoopKeyedLookupByName(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	task := &Task{
@@ -36,7 +36,7 @@ func TestTaskRunLoopKeyedLookupByName(t *testing.T) {
 }
 
 func TestTaskRunLoopUnkeyedLookupByIndex(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	task := &Task{
@@ -60,7 +60,7 @@ func TestTaskRunLoopUnkeyedLookupByIndex(t *testing.T) {
 }
 
 func TestTaskRunLoopDirectDictionarySortedAndNestedAccess(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	task := &Task{
@@ -84,7 +84,7 @@ func TestTaskRunLoopDirectDictionarySortedAndNestedAccess(t *testing.T) {
 }
 
 func TestTaskRunLoopPerHostDifferingLengths(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "short", "long")
 	rs.Save("short", map[string]interface{}{"my_list": []interface{}{"a", "b"}})
 	rs.Save("long", map[string]interface{}{"my_list": []interface{}{"a", "b", "c", "d"}})
@@ -107,7 +107,7 @@ func TestTaskRunLoopPerHostDifferingLengths(t *testing.T) {
 }
 
 func TestTaskRunLoopExplicitEmptyNeverOpensConnection(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := unreachableRunState(t, sink)
 
 	task := &Task{
@@ -134,7 +134,7 @@ func TestTaskRunLoopExplicitEmptyNeverOpensConnection(t *testing.T) {
 }
 
 func TestTaskRunLoopPerItemConditionSkipsUnavailableOutputDiagnostic(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	condition, err := templatex.ParseCondition(`ne .item "b"`)
@@ -168,7 +168,7 @@ func TestTaskRunLoopPerItemConditionSkipsUnavailableOutputDiagnostic(t *testing.
 }
 
 func TestTaskRunLoopDoesNotLeakItemIntoNextTask(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	loop := &Task{
@@ -188,7 +188,7 @@ func TestTaskRunLoopDoesNotLeakItemIntoNextTask(t *testing.T) {
 }
 
 func TestLoopSourceFailureIsVisible(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	ts := mustDecodeTasks(t, `- !echo {name: list, msg: ok, with: {items: missing}}`)
 	if err := ts.Run(t.Context(), rs); err == nil {
@@ -204,7 +204,7 @@ func TestLoopSourceFailureIsVisible(t *testing.T) {
 }
 
 func TestLoopOverSavedChanges(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	rs.ParsedFlags.CheckMode = true
 	ts := mustDecodeTasks(t, "- !echo {msg: '{{ .item }}', with: {items: made.changes, key: item}, save: said}\n")
 	ts = append(Tasks{&Task{Module: &previewModule{verdict: exchange.NeedsModification}, Save: "made"}}, ts...)
@@ -218,7 +218,7 @@ func TestLoopOverSavedChanges(t *testing.T) {
 }
 
 func TestEmptyLoopStillAnnouncesItsTask(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	ts := mustDecodeTasks(t, "- !echo {name: nothing, msg: hi, with: {items: []}}\n")
 	if err := ts.Run(t.Context(), rs); err != nil {

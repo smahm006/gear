@@ -13,7 +13,7 @@ import (
 	"github.com/smahm006/gear/internal/templatex"
 )
 
-func taskFailedEventsFor(sink *collectSink, host string) []events.TaskFailed {
+func taskFailedEventsFor(sink *eventSinkSpy, host string) []events.TaskFailed {
 	var out []events.TaskFailed
 	for _, e := range sink.events() {
 		if f, ok := e.(events.TaskFailed); ok && f.Host == host {
@@ -35,7 +35,7 @@ func TestFailurePolicy(t *testing.T) {
 	} {
 		for _, policy := range []string{"default", "ignore", "abort"} {
 			t.Run(tc.name+"/"+policy, func(t *testing.T) {
-				sink := &collectSink{}
+				sink := &eventSinkSpy{}
 				rs := newTestRunState(t, sink, "good", "bad")
 				for host, vars := range rs.Status.HostVariables {
 					vars["label"] = host
@@ -77,7 +77,7 @@ func TestFailurePolicy(t *testing.T) {
 }
 
 func TestAssertAbortInCheckMode(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "one", "two")
 	rs.ParsedFlags.CheckMode = true
 	ts := mustDecodeTasks(t, `
@@ -110,7 +110,7 @@ func TestAssertAbortInCheckMode(t *testing.T) {
 }
 
 func TestAndErrorsIgnoreNeverMasksAConnectionFailure(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := unreachableRunState(t, sink)
 
 	task := &Task{Name: "t", Module: matchedModule{}, And: &modules.And{Errors: modules.ErrorsIgnore}}
@@ -125,7 +125,7 @@ func TestReportFailedFalseContrastsWithAndErrorsIgnore(t *testing.T) {
 	alwaysFails := "exit 1"
 
 	t.Run("report.failed: false hides the failure entirely", func(t *testing.T) {
-		sink := &collectSink{}
+		sink := &eventSinkSpy{}
 		rs := newTestRunState(t, sink, "solo")
 		falseCond, err := templatex.ParseCondition("false")
 		if err != nil {
@@ -150,7 +150,7 @@ func TestReportFailedFalseContrastsWithAndErrorsIgnore(t *testing.T) {
 	})
 
 	t.Run("and.errors: ignore keeps the failure visible", func(t *testing.T) {
-		sink := &collectSink{}
+		sink := &eventSinkSpy{}
 		rs := newTestRunState(t, sink, "solo")
 		task := &Task{Name: "t", Module: shellModule(t, alwaysFails), And: &modules.And{Errors: modules.ErrorsIgnore}, Save: "result"}
 		if err := task.Run(t.Context(), rs); err != nil {
@@ -175,7 +175,7 @@ func TestReportFailedFalseContrastsWithAndErrorsIgnore(t *testing.T) {
 // too. The final error must still name the task that aborted the run.
 func TestAbortErrorNamesAbortingTask(t *testing.T) {
 	started := filepath.Join(t.TempDir(), "started")
-	rs := newTestRunState(t, &collectSink{}, "bad", "peer")
+	rs := newTestRunState(t, &eventSinkSpy{}, "bad", "peer")
 	rs.Status.PlayExecutionOrder = engine.HostOrder
 	rs.ParsedFlags.Forks = 2
 	for host, vars := range rs.Status.HostVariables {

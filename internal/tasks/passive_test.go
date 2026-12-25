@@ -47,7 +47,7 @@ func (m *passiveModule) Execute(ctx context.Context, conn connection.Connection,
 }
 
 func TestPassiveModuleNeverDialsEvenWhenTargetWouldFail(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := unreachableRunState(t, sink)
 
 	m := &passiveModule{verdict: exchange.NeedsModification, resp: exchange.Modified}
@@ -83,7 +83,7 @@ func TestPassiveControlsNeverDial(t *testing.T) {
 	} {
 		for _, mode := range []string{"apply", "check"} {
 			t.Run(tc.name+"/"+mode, func(t *testing.T) {
-				sink := &collectSink{}
+				sink := &eventSinkSpy{}
 				rs := unreachableRunState(t, sink)
 				rs.ParsedFlags.CheckMode = mode == "check"
 				ts := mustDecodeTasks(t, tc.doc)

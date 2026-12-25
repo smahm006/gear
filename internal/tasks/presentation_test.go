@@ -8,7 +8,7 @@ import (
 )
 
 func TestEchoPublishesDistinctEventInsteadOfTaskStatus(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	rs.Status.HostVariables["localhost"]["env"] = "prod"
 
@@ -41,7 +41,7 @@ func TestEchoPublishesDistinctEventInsteadOfTaskStatus(t *testing.T) {
 }
 
 func TestDebugPublishesDistinctEventWithSelectedVars(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	rs.Status.HostVariables["localhost"]["gear_facts"] = map[string]interface{}{"hostname": "web-01"}
 
@@ -66,7 +66,7 @@ func TestDebugPublishesDistinctEventWithSelectedVars(t *testing.T) {
 }
 
 func TestDebugRejectsUndefinedPathAsTaskFailure(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	ts := mustDecodeTasks(t, "- !debug\n  vars: missing.path\n")
@@ -83,7 +83,7 @@ func TestDebugRejectsUndefinedPathAsTaskFailure(t *testing.T) {
 }
 
 func TestPresentationFinalOutcomes(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "one", "two")
 	rs.Status.PlayExecutionOrder = engine.HostOrder
 	ts := mustDecodeTasks(t, `

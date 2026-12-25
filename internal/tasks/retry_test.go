@@ -1,84 +1,65 @@
 package tasks
 
 import (
-	"context"
 	"testing"
 	"time"
 
-	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
-// eventuallySucceedsModule fails its Execute call the first n times, then
-// succeeds - used to prove and.retry is wired from the task's own And
-// field all the way through to the engine's attempt loop.
-type eventuallySucceedsModule struct {
-	fails int
-	calls int
-}
+func TestTaskRetry(t *testing.T) {
+	t.Run("saves attempts", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "solo")
+		task := &Task{
+			Name:   "t",
+			Module: &flakyModuleStub{fails: 1},
+			And:    &modules.And{Retry: 5},
+			Save:   "result",
+		}
 
-func (m *eventuallySucceedsModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
-}
-func (m *eventuallySucceedsModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.Execute(ctx, conn, req, vars)
-}
-func (m *eventuallySucceedsModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.Execute(ctx, conn, req, vars)
-}
-func (m *eventuallySucceedsModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.Execute(ctx, conn, req, vars)
-}
-func (m *eventuallySucceedsModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	m.calls++
-	resp := exchange.NewTaskResponse()
-	if m.calls <= m.fails {
-		resp.Type = exchange.Failed
-		resp.Message = "not yet"
-		return resp, nil
-	}
-	resp.Type = exchange.Executed
-	return resp, nil
-}
+		err := task.Run(t.Context(), rs)
+		rs.Stop()
 
-func TestAndRetrySucceedsAfterFailuresAndSavesAttempts(t *testing.T) {
-	sink := &collectSink{}
-	rs := newTestRunState(t, sink, "solo")
+		if err != nil {
+			t.Fatalf("Task.Run: %v", err)
+		}
+		if _, ok := rs.Status.FailedHosts["solo"]; ok {
+			t.Error("solo should not be dropped - the task eventually succeeded")
+		}
+		result, ok := rs.Status.HostVariables["solo"]["result"].(map[string]interface{})
+		if !ok {
+			t.Fatalf("saved result = %#v, want a map", rs.Status.HostVariables["solo"]["result"])
+		}
+		if result["failed"] != false {
+			t.Errorf("result[failed] = %v, want false", result["failed"])
+		}
+		if result["attempts"] != 2 {
+			t.Errorf("result[attempts] = %v, want 2 (1 failure then success)", result["attempts"])
+		}
+	})
 
-	task := &Task{
-		Name:   "t",
-		Module: &eventuallySucceedsModule{fails: 1},
-		And:    &modules.And{Retry: 5},
-		Save:   "result",
-	}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-	rs.Stop()
+	t.Run("passes retry and delay", func(t *testing.T) {
+		and := &modules.And{Retry: 5, Delay: 10}
 
-	if _, ok := rs.Status.FailedHosts["solo"]; ok {
-		t.Fatal("solo should not be dropped - the task eventually succeeded")
-	}
-	result, ok := rs.Status.HostVariables["solo"]["result"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("saved result = %#v, want a map", rs.Status.HostVariables["solo"]["result"])
-	}
-	if result["failed"] != false {
-		t.Fatalf("result[failed] = %v, want false", result["failed"])
-	}
-	if result["attempts"] != 2 {
-		t.Fatalf("result[attempts] = %v, want 2 (1 failure then success)", result["attempts"])
-	}
+		retries, delay, _ := retryPolicy(and)
+
+		if retries != 5 {
+			t.Errorf("retries = %d, want 5", retries)
+		}
+		if delay != 10*time.Second {
+			t.Errorf("delay = %v, want 10s", delay)
+		}
+	})
 }
 
 func TestAndRetryExhaustionDropsHostLikeAnyOtherFailure(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
 	task := &Task{
 		Name:   "t",
-		Module: &eventuallySucceedsModule{fails: 99},
+		Module: &flakyModuleStub{fails: 99},
 		And:    &modules.And{Retry: 1},
 		Save:   "result",
 	}
@@ -93,10 +74,10 @@ func TestAndRetryExhaustionDropsHostLikeAnyOtherFailure(t *testing.T) {
 }
 
 func TestAndRetryWithoutConfigurationNeverSetsAttempts(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
-	task := &Task{Name: "t", Module: &eventuallySucceedsModule{}, Save: "result"}
+	task := &Task{Name: "t", Module: &flakyModuleStub{}, Save: "result"}
 	if err := task.Run(t.Context(), rs); err != nil {
 		t.Fatalf("Task.Run: %v", err)
 	}
@@ -128,41 +109,9 @@ func TestRetryPolicyResolvesErrorsToDisposition(t *testing.T) {
 	}
 }
 
-func TestRetryPolicyResolvesRetryAndDelay(t *testing.T) {
-	retries, delay, _ := retryPolicy(&modules.And{Retry: 5, Delay: 10})
-	if retries != 5 {
-		t.Fatalf("retries = %d, want 5", retries)
-	}
-	if delay != 10*time.Second {
-		t.Fatalf("delay = %v, want 10s", delay)
-	}
-}
-
 func TestRetryPolicyNilAndHasNoRetries(t *testing.T) {
 	retries, delay, _ := retryPolicy(nil)
 	if retries != 0 || delay != 0 {
 		t.Fatalf("retries/delay = %d/%v, want 0/0", retries, delay)
 	}
-}
-
-// alwaysFailModule mirrors the engine package's test double: it fails
-// every write call with a fixed error.
-type alwaysFailModule struct {
-	failErr error
-}
-
-func (m *alwaysFailModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
-}
-func (m *alwaysFailModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, m.failErr
-}
-func (m *alwaysFailModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, m.failErr
-}
-func (m *alwaysFailModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, m.failErr
-}
-func (m *alwaysFailModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, m.failErr
 }

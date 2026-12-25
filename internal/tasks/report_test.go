@@ -148,7 +148,7 @@ func shellReportTask(t *testing.T, cmd string, report *Report) *Task {
 }
 
 func TestReportAcceptsANonzeroExit(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	task := shellReportTask(t, "exit 7", &Report{Failed: mustCondition(t, "false")})
 	if err := task.Run(t.Context(), rs); err != nil {
@@ -164,7 +164,7 @@ func TestReportAcceptsANonzeroExit(t *testing.T) {
 }
 
 func TestReportFailsAZeroExit(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	task := shellReportTask(t, "true", &Report{Failed: mustCondition(t, "eq .rc 0")})
 	if err := task.Run(t.Context(), rs); err == nil {
@@ -176,7 +176,7 @@ func TestReportFailsAZeroExit(t *testing.T) {
 }
 
 func TestReportChangedFalseSuppressesChangedOnSuccess(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	task := shellReportTask(t, "true", &Report{Changed: mustCondition(t, "false")})
 	if err := task.Run(t.Context(), rs); err != nil {
@@ -189,7 +189,7 @@ func TestReportChangedFalseSuppressesChangedOnSuccess(t *testing.T) {
 }
 
 func TestReportMissingFieldIsAnErrorNotASilentMask(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	task := shellReportTask(t, "true", &Report{Failed: mustCondition(t, "eq .nonexistent_field 1")})
 	if err := task.Run(t.Context(), rs); err == nil {
@@ -201,16 +201,16 @@ func TestReportMissingFieldIsAnErrorNotASilentMask(t *testing.T) {
 }
 
 func TestReportInfrastructureFailureCannotBeMasked(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
-	task := &Task{Name: "boom", Module: &alwaysFailModule{failErr: errors.New("boom")}, Report: &Report{Failed: mustCondition(t, "false")}}
+	task := &Task{Name: "boom", Module: &failingModuleStub{failErr: errors.New("boom")}, Report: &Report{Failed: mustCondition(t, "false")}}
 	if err := task.Run(t.Context(), rs); err == nil {
 		t.Fatal("expected a Go-level module error to still fail the host, report.failed notwithstanding")
 	}
 }
 
 func TestReportKeepsASkippedConditionSkipped(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 	skip, err := templatex.ParseCondition("false")
 	if err != nil {
@@ -232,7 +232,7 @@ func TestReportKeepsASkippedConditionSkipped(t *testing.T) {
 func TestReportOverrideRunsTheIdenticalActionButReportsNoChange(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "marker")
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "localhost")
 
 	task := shellReportTask(t, "install -m 0644 /dev/null '"+path+"'", &Report{Changed: mustCondition(t, "false")})
@@ -265,7 +265,7 @@ func TestReportOverrideRunsTheIdenticalActionButReportsNoChange(t *testing.T) {
 }
 
 func TestReportCannotAcceptCommandSetupFailure(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	rs.Status.Hosts["localhost"].Environment["invalid key"] = "x"
 	task := shellReportTask(t, "true", &Report{Failed: mustCondition(t, "false")})
 	task.And = &modules.And{Errors: modules.ErrorsIgnore}
@@ -284,7 +284,7 @@ func (m queryStub) Query(context.Context, connection.Connection, map[string]any)
 }
 
 func TestReportMatchedTaskUsesRawResult(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	rs.Status.HostVariables["localhost"]["changed"] = true
 	task := &Task{Module: queryStub{verdict: exchange.IsMatched}, Report: &Report{Changed: mustCondition(t, "not .changed")}, Save: "result"}
 	if err := task.Run(t.Context(), rs); err != nil {
@@ -296,7 +296,7 @@ func TestReportMatchedTaskUsesRawResult(t *testing.T) {
 }
 
 func TestReportChecksBothExpressions(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	task := shellReportTask(t, "exit 1", &Report{Changed: mustCondition(t, ".missing")})
 	task.And = &modules.And{Errors: modules.ErrorsIgnore}
 	if err := task.Run(t.Context(), rs); err == nil {
@@ -313,7 +313,7 @@ func TestQueryPreviewReporting(t *testing.T) {
 		{expr: ".missing", changed: true, uncertain: true},
 	} {
 		t.Run(tc.expr, func(t *testing.T) {
-			rs := newTestRunState(t, &collectSink{}, "localhost")
+			rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 			rs.ParsedFlags.CheckMode = true
 			task := &Task{Module: queryStub{verdict: exchange.NeedsModification}, Report: &Report{Changed: mustCondition(t, tc.expr)}, Save: "result"}
 			if err := task.Run(t.Context(), rs); err != nil {

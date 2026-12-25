@@ -1,0 +1,85 @@
+package tasks
+
+import (
+	"context"
+	"sync"
+
+	"github.com/smahm006/gear/internal/connection"
+	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/exchange"
+)
+
+// eventSinkSpy records every event published to it, safe for the
+// concurrent delivery the bus itself already serializes through Run - a
+// mutex guards only the slice a test reads back afterward.
+type eventSinkSpy struct {
+	mu   sync.Mutex
+	logs []events.Event
+}
+
+func (s *eventSinkSpy) Handle(env events.Envelope) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.logs = append(s.logs, env.Event)
+}
+
+func (s *eventSinkSpy) events() []events.Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]events.Event, len(s.logs))
+	copy(out, s.logs)
+	return out
+}
+
+// failingModuleStub fails every write call with a fixed error, standing in
+// for a command that cannot succeed.
+type failingModuleStub struct {
+	failErr error
+}
+
+func (m *failingModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+}
+func (m *failingModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return nil, m.failErr
+}
+func (m *failingModuleStub) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return nil, m.failErr
+}
+func (m *failingModuleStub) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return nil, m.failErr
+}
+func (m *failingModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return nil, m.failErr
+}
+
+// flakyModuleStub fails its first fails Execute calls, then succeeds. A real
+// module cannot fail a chosen number of times without external state.
+type flakyModuleStub struct {
+	fails int
+	calls int
+}
+
+func (m *flakyModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+}
+func (m *flakyModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Execute(ctx, conn, req, vars)
+}
+func (m *flakyModuleStub) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Execute(ctx, conn, req, vars)
+}
+func (m *flakyModuleStub) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Execute(ctx, conn, req, vars)
+}
+func (m *flakyModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	m.calls++
+	resp := exchange.NewTaskResponse()
+	if m.calls <= m.fails {
+		resp.Type = exchange.Failed
+		resp.Message = "not yet"
+		return resp, nil
+	}
+	resp.Type = exchange.Executed
+	return resp, nil
+}

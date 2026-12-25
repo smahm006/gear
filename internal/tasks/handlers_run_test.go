@@ -26,7 +26,7 @@ func echoTask(name, subscribe string) *Task {
 }
 
 func TestNotifyDispatchesMatchingSubscriberAfterChange(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
 	handlers := Tasks{echoTask("restart nginx", "web changed")}.Scoped("", nil, nil, nil, nil)
@@ -43,7 +43,7 @@ func TestNotifyDispatchesMatchingSubscriberAfterChange(t *testing.T) {
 }
 
 func TestNotifySkipsOnUnchangedResult(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
 	handlers := Tasks{echoTask("restart nginx", "web changed")}.Scoped("", nil, nil, nil, nil)
@@ -60,7 +60,7 @@ func TestNotifySkipsOnUnchangedResult(t *testing.T) {
 }
 
 func TestNotifySkipsOnIgnoredFailure(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
 	handlers := Tasks{echoTask("restart nginx", "web changed")}.Scoped("", nil, nil, nil, nil)
@@ -81,13 +81,13 @@ func TestNotifySkipsOnIgnoredFailure(t *testing.T) {
 }
 
 func TestNotifyFiresOnceAfterEventualRetrySuccess(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
 	handlers := Tasks{echoTask("restart nginx", "web changed")}.Scoped("", nil, nil, nil, nil)
 	trigger := Tasks{{
 		Name:   "configure",
-		Module: &eventuallySucceedsModule{fails: 2},
+		Module: &flakyModuleStub{fails: 2},
 		And:    &modules.And{Retry: 5, Notify: "web changed"},
 	}}.Scoped("", nil, nil, nil, handlers)
 
@@ -101,7 +101,7 @@ func TestNotifyFiresOnceAfterEventualRetrySuccess(t *testing.T) {
 }
 
 func TestNotifyFiresIndependentlyForEachRepeatedTrigger(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
 	handlers := Tasks{echoTask("restart nginx", "web changed")}.Scoped("", nil, nil, nil, nil)
@@ -120,7 +120,7 @@ func TestNotifyFiresIndependentlyForEachRepeatedTrigger(t *testing.T) {
 }
 
 func TestNotifyDeliversRoleThenPlaySubscribersInOrder(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
 	roleHandlers := Tasks{echoTask("role handler", "web changed")}.Scoped("web", nil, nil, nil, nil)
@@ -145,7 +145,7 @@ func TestNotifyDeliversRoleThenPlaySubscribersInOrder(t *testing.T) {
 }
 
 func TestNotifyBlockAggregateFiresExactlyOnce(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
 	handlers := Tasks{echoTask("restart nginx", "configuration changed")}.Scoped("", nil, nil, nil, nil)
@@ -169,7 +169,7 @@ func TestNotifyBlockAggregateFiresExactlyOnce(t *testing.T) {
 }
 
 func TestNotifyLoopAggregateFiresExactlyOnce(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
 	handlers := Tasks{echoTask("restart nginx", "services changed")}.Scoped("", nil, nil, nil, nil)
@@ -191,7 +191,7 @@ func TestNotifyLoopAggregateFiresExactlyOnce(t *testing.T) {
 }
 
 func TestNotifyChildInsideBlockDeliversImmediatelyOnItsOwn(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
 	handlers := Tasks{echoTask("child handler", "child changed")}.Scoped("", nil, nil, nil, nil)
@@ -213,7 +213,7 @@ func TestNotifyChildInsideBlockDeliversImmediatelyOnItsOwn(t *testing.T) {
 }
 
 func TestNotifyDynamicNameResolvesPerHost(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.Save("solo", map[string]interface{}{"signal": "web changed"})
 
@@ -231,7 +231,7 @@ func TestNotifyDynamicNameResolvesPerHost(t *testing.T) {
 }
 
 func TestNotifyDynamicNameFailsThatHostOnMiss(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 	rs.Save("solo", map[string]interface{}{"signal": "no such handler"})
 
@@ -261,7 +261,7 @@ func TestNotifyDynamicNameFailsThatHostOnMiss(t *testing.T) {
 }
 
 func TestNotifyHandlerFailureStopsSubsequentWork(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "solo")
 
 	failingHandler := &Task{Name: "broken handler", Module: &modules.Fail{}, With: &modules.With{Subscribe: "web changed"}}
@@ -282,7 +282,7 @@ func TestNotifyHandlerFailureStopsSubsequentWork(t *testing.T) {
 }
 
 func TestRoleIsAnnouncedOnceAcrossBlocksAndHandlers(t *testing.T) {
-	sink := &collectSink{}
+	sink := &eventSinkSpy{}
 	rs := newTestRunState(t, sink, "a", "b")
 	handlers := Tasks{echoTask("restart", "changed")}.Scoped("web", nil, nil, nil, nil)
 	ts := mustDecodeTasks(t, `
@@ -317,7 +317,7 @@ func TestRoleIsAnnouncedOnceAcrossBlocksAndHandlers(t *testing.T) {
 
 func TestNotifyTemplateCanReadCheckMode(t *testing.T) {
 	for _, check := range []bool{false, true} {
-		sink := &collectSink{}
+		sink := &eventSinkSpy{}
 		rs := newTestRunState(t, sink, "solo")
 		rs.ParsedFlags.CheckMode = check
 		handlers := Tasks{echoTask("restart", "check-true"), echoTask("restart", "check-false")}.Scoped("", nil, nil, nil, nil)

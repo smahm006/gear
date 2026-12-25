@@ -106,7 +106,7 @@ func TestShellSudoOnCachedTransport(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	m, err := modules.NewShell("printf plain")
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestDelegatedSudoUsesTargetInventoryFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
-	rs := newTestRunState(t, &collectSink{}, "origin")
+	rs := newTestRunState(t, &eventSinkSpy{}, "origin")
 	rs.Status.Hosts["origin"].Variables["gear_sudo"] = "origin-user"
 	addDelegateHost(rs, "worker")
 	rs.Inventory.Hosts["worker"].Variables["gear_sudo"] = "worker-user"

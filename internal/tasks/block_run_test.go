@@ -10,7 +10,7 @@ import (
 )
 
 func TestBlockSavesAggregateResultsKeyedByChildSaveName(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	ts := mustDecodeTasks(t, `
 - !block
   name: outer
@@ -50,7 +50,7 @@ func TestBlockSavesAggregateResultsKeyedByChildSaveName(t *testing.T) {
 }
 
 func TestBlockConditionFalseSkipsEveryChild(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	ts := mustDecodeTasks(t, `
 - !block
   name: outer
@@ -80,7 +80,7 @@ func TestBlockSudoInheritsToChildrenWithNoSudoOfTheirOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	ts := mustDecodeTasks(t, `
 - !block
   name: outer
@@ -108,7 +108,7 @@ func TestBlockChildSudoOverridesTheBlocksOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	ts := mustDecodeTasks(t, `
 - !block
   name: outer
@@ -133,7 +133,7 @@ func TestBlockChildSudoOverridesTheBlocksOwn(t *testing.T) {
 }
 
 func TestBlockUnhandledFailureDropsHostAndStopsSiblings(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	ts := mustDecodeTasks(t, `
 - !block
   name: outer
@@ -160,7 +160,7 @@ func TestBlockUnhandledFailureDropsHostAndStopsSiblings(t *testing.T) {
 }
 
 func TestBlockOwnIgnoreResumesOutsideTheBlock(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	ts := mustDecodeTasks(t, `
 - !block
   name: outer
@@ -188,7 +188,7 @@ func TestBlockOwnIgnoreResumesOutsideTheBlock(t *testing.T) {
 }
 
 func TestBlockChildOwnIgnoreContinuesWithinTheBlock(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	ts := mustDecodeTasks(t, `
 - !block
   name: outer
@@ -216,7 +216,7 @@ func TestBlockChildOwnIgnoreContinuesWithinTheBlock(t *testing.T) {
 }
 
 func TestBlockRespectsCheckMode(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	rs.ParsedFlags.CheckMode = true
 	ts := mustDecodeTasks(t, `
 - !block
@@ -327,7 +327,7 @@ func TestBlockExecutionBoundaries(t *testing.T) {
 `},
 		} {
 			t.Run(order.String()+"/"+tc.name, func(t *testing.T) {
-				sink := &collectSink{}
+				sink := &eventSinkSpy{}
 				rs := newTestRunState(t, sink, "solo")
 				rs.Status.PlayExecutionOrder = order
 				rs.ParsedFlags.Forks = 1
@@ -370,7 +370,7 @@ func TestBlockReportFailureIsVisibleAndObeysItsOwnPolicy(t *testing.T) {
 	for _, tt := range tests {
 		for _, order := range []engine.Strategy{engine.TaskOrder, engine.HostOrder} {
 			t.Run(tt.name+"/"+order.String(), func(t *testing.T) {
-				sink := &collectSink{}
+				sink := &eventSinkSpy{}
 				rs := newTestRunState(t, sink, "localhost")
 				rs.Status.PlayExecutionOrder = order
 				ts := mustDecodeTasks(t, "- !block\n  name: outer\n  save: b\n  report: {failed: \"true\"}\n"+tt.modifiers+"  tasks: ["+tt.child+"]\n")
@@ -396,7 +396,7 @@ func TestBlockReportFailureIsVisibleAndObeysItsOwnPolicy(t *testing.T) {
 }
 
 func TestAggregatesCarryCheckModeOnlyForPreviews(t *testing.T) {
-	rs := newTestRunState(t, &collectSink{}, "localhost")
+	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 	rs.ParsedFlags.CheckMode = true
 	ts := mustDecodeTasks(t, `
 - !shell {cmd: "true", with: {items: [1]}, save: loop}
