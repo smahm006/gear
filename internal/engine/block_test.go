@@ -72,7 +72,7 @@ func TestBlockRunsEveryChildOnEveryEnteringHost(t *testing.T) {
 	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			hosts := newHosts("a", "b")
-			child1, child2 := &countingModule{}, &countingModule{}
+			child1, child2 := &countingModuleSpy{}, &countingModuleSpy{}
 			block := Task{
 				Name:  "outer",
 				Enter: alwaysEnter,
@@ -110,7 +110,7 @@ func TestBlockEntryConditionGatesWholeSubtree(t *testing.T) {
 	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			hosts := newHosts("yes", "no")
-			child := &countingModule{}
+			child := &countingModuleSpy{}
 			block := Task{
 				Name:     "outer",
 				Enter:    conditionEnter(map[string]bool{"yes": true}),
@@ -194,8 +194,8 @@ func TestBlockUnhandledChildFailureStopsSiblingsAndDropsHost(t *testing.T) {
 	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			hosts := newHosts("good", "bad")
-			failing := &dispositionModule{failHost: "bad", disposition: exchange.Drop}
-			sibling := &countingModule{}
+			failing := &dispositionModuleStub{failHost: "bad", disposition: exchange.Drop}
+			sibling := &countingModuleSpy{}
 			block := Task{
 				Name:  "outer",
 				Enter: alwaysEnter,
@@ -204,7 +204,7 @@ func TestBlockUnhandledChildFailureStopsSiblingsAndDropsHost(t *testing.T) {
 					{Name: "c2", Module: sibling},
 				},
 			}
-			after := &countingModule{}
+			after := &countingModuleSpy{}
 			var mu sync.Mutex
 			var results []TaskOutcome
 			failed := Run(context.Background(), hosts, []Task{block, {Name: "after", Module: after}}, Options{Forks: 2, Strategy: strategy}, collectResults(&results, &mu))
@@ -235,14 +235,14 @@ func TestBlockOwnIgnoreResumesOutsideAfterPropagatedFailure(t *testing.T) {
 	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			hosts := newHosts("good", "bad")
-			failing := &dispositionModule{failHost: "bad", disposition: exchange.Drop}
+			failing := &dispositionModuleStub{failHost: "bad", disposition: exchange.Drop}
 			block := Task{
 				Name:      "outer",
 				Enter:     alwaysEnter,
 				OnFailure: exchange.Ignore,
 				Children:  []Task{{Name: "c1", Module: failing}},
 			}
-			after := &countingModule{}
+			after := &countingModuleSpy{}
 			var mu sync.Mutex
 			var results []TaskOutcome
 			failed := Run(context.Background(), hosts, []Task{block, {Name: "after", Module: after}}, Options{Forks: 2, Strategy: strategy}, collectResults(&results, &mu))
@@ -265,7 +265,7 @@ func TestBlockOwnAbortCancelsEveryHost(t *testing.T) {
 	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			hosts := newHosts("good", "bad")
-			failing := &dispositionModule{failHost: "bad", disposition: exchange.Drop}
+			failing := &dispositionModuleStub{failHost: "bad", disposition: exchange.Drop}
 			block := Task{
 				Name:      "outer",
 				Enter:     alwaysEnter,
@@ -290,7 +290,7 @@ func TestBlockSavedAggregateKeysOnlyNamedChildrenAndPreservesNesting(t *testing.
 				Enter: alwaysEnter,
 				Save:  "nested",
 				Children: []Task{
-					{Name: "leaf", Module: &countingModule{}, Save: "leaf_result"},
+					{Name: "leaf", Module: &countingModuleSpy{}, Save: "leaf_result"},
 				},
 			}
 			outer := Task{
@@ -298,7 +298,7 @@ func TestBlockSavedAggregateKeysOnlyNamedChildrenAndPreservesNesting(t *testing.
 				Enter: alwaysEnter,
 				Save:  "configuration",
 				Children: []Task{
-					{Name: "unnamed", Module: &countingModule{}},
+					{Name: "unnamed", Module: &countingModuleSpy{}},
 					inner,
 				},
 			}
@@ -328,7 +328,7 @@ func TestBlockSavedAggregateKeysOnlyNamedChildrenAndPreservesNesting(t *testing.
 
 func TestLoopedBlockRunsIndependentSubtreesPerItem(t *testing.T) {
 	hosts := newHosts("a")
-	child := &countingModule{}
+	child := &countingModuleSpy{}
 	items := func(ctx context.Context, h *Host) ([]LoopItem, bool, error) {
 		return []LoopItem{{Value: "x", Key: "x"}, {Value: "y", Key: "y"}}, true, nil
 	}
@@ -368,7 +368,7 @@ func TestLoopedBlockRunsIndependentSubtreesPerItem(t *testing.T) {
 func TestLoopedBlockWithUnequalItemCountsPerHost(t *testing.T) {
 	hosts := newHosts("a", "b")
 	byHost := map[string]int{"a": 1, "b": 3}
-	child := &countingModule{}
+	child := &countingModuleSpy{}
 	items := func(ctx context.Context, h *Host) ([]LoopItem, bool, error) {
 		n := byHost[h.Name]
 		out := make([]LoopItem, n)
@@ -383,7 +383,7 @@ func TestLoopedBlockWithUnequalItemCountsPerHost(t *testing.T) {
 		Items:    items,
 		Children: []Task{{Name: "leaf", Module: child}},
 	}
-	after := &countingModule{}
+	after := &countingModuleSpy{}
 	Run(context.Background(), hosts, []Task{block, {Name: "after", Module: after}}, Options{Forks: 2, Strategy: TaskOrder}, func(TaskOutcome) {})
 
 	if got := child.Count(); got != 4 {

@@ -11,15 +11,6 @@ import (
 	"github.com/smahm006/gear/internal/exchange"
 )
 
-func newHosts(names ...string) []*Host {
-	conn := connection.NewAbsent()
-	hosts := make([]*Host, len(names))
-	for i, name := range names {
-		hosts[i] = &Host{Name: name, Conn: conn, Vars: map[string]interface{}{"host": name}}
-	}
-	return hosts
-}
-
 func numberedHosts(n int) []*Host {
 	names := make([]string, n)
 	for i := range names {
@@ -41,9 +32,9 @@ func TestRun_BothStrategiesExecuteEveryTaskOnEveryHost(t *testing.T) {
 		t.Run(strategy.String(), func(t *testing.T) {
 			hosts := numberedHosts(3)
 			tasks := []Task{
-				{Name: "one", Module: &countingModule{}},
-				{Name: "two", Module: &countingModule{}},
-				{Name: "three", Module: &countingModule{}},
+				{Name: "one", Module: &countingModuleSpy{}},
+				{Name: "two", Module: &countingModuleSpy{}},
+				{Name: "three", Module: &countingModuleSpy{}},
 			}
 			var mu sync.Mutex
 			var results []TaskOutcome
@@ -223,7 +214,7 @@ func TestRun_ForksCapIsNeverExceeded(t *testing.T) {
 			}
 
 			hosts := numberedHosts(hostCount)
-			tasks := []Task{{Name: "only", Module: &concurrencyModule{enter: enter, leave: leave, delay: 15 * time.Millisecond}}}
+			tasks := []Task{{Name: "only", Module: &concurrencyModuleSpy{enter: enter, leave: leave, delay: 15 * time.Millisecond}}}
 
 			failed := Run(context.Background(), hosts, tasks, Options{Forks: forks, Strategy: strategy}, func(TaskOutcome) {})
 
@@ -248,8 +239,8 @@ func TestRun_FailedHostReceivesNoFurtherTasks(t *testing.T) {
 		t.Run(strategy.String(), func(t *testing.T) {
 			hosts := newHosts("good", "bad")
 			first := &perHostModule{verdict: exchange.NeedsCreation, failHost: "bad", failErr: fmt.Errorf("boom"), succeeded: exchange.Created}
-			second := &countingModule{}
-			third := &countingModule{}
+			second := &countingModuleSpy{}
+			third := &countingModuleSpy{}
 			tasks := []Task{
 				{Name: "first", Module: first},
 				{Name: "second", Module: second},
@@ -279,7 +270,7 @@ func TestRun_FailedHostReceivesNoFurtherTasks(t *testing.T) {
 func TestRun_AllHostsFailingAborts(t *testing.T) {
 	hosts := numberedHosts(3)
 	first := &alwaysFailModule{failErr: fmt.Errorf("boom")}
-	second := &countingModule{}
+	second := &countingModuleSpy{}
 	tasks := []Task{
 		{Name: "first", Module: first},
 		{Name: "second", Module: second},
@@ -299,8 +290,8 @@ func TestRun_IgnoredFailureStaysInThePlayAndIsReportedFailed(t *testing.T) {
 	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			hosts := newHosts("good", "bad")
-			first := &dispositionModule{failHost: "bad", disposition: exchange.Ignore}
-			second := &countingModule{}
+			first := &dispositionModuleStub{failHost: "bad", disposition: exchange.Ignore}
+			second := &countingModuleSpy{}
 			tasks := []Task{
 				{Name: "first", Module: first},
 				{Name: "second", Module: second},
@@ -337,8 +328,8 @@ func TestRun_IgnoredFailureStaysInThePlayAndIsReportedFailed(t *testing.T) {
 // already happened - this assertion is exact, not timing-dependent.
 func TestRun_AbortDropsEveryHostAndStopsFurtherTasks_TaskOrder(t *testing.T) {
 	hosts := newHosts("good", "bad")
-	first := &dispositionModule{failHost: "bad", disposition: exchange.Abort}
-	second := &countingModule{}
+	first := &dispositionModuleStub{failHost: "bad", disposition: exchange.Abort}
+	second := &countingModuleSpy{}
 	tasks := []Task{
 		{Name: "first", Module: first},
 		{Name: "second", Module: second},
@@ -357,8 +348,8 @@ func TestRun_AbortDropsEveryHostAndStopsFurtherTasks_TaskOrder(t *testing.T) {
 // Host order allows peers to advance before cancellation reaches them.
 func TestRun_AbortDropsEveryHostAndStopsFurtherTasks_HostOrder(t *testing.T) {
 	hosts := newHosts("good", "bad")
-	first := &dispositionModule{failHost: "bad", disposition: exchange.Abort, survivorDelay: 50 * time.Millisecond}
-	second := &countingModule{}
+	first := &dispositionModuleStub{failHost: "bad", disposition: exchange.Abort, survivorDelay: 50 * time.Millisecond}
+	second := &countingModuleSpy{}
 	tasks := []Task{
 		{Name: "first", Module: first},
 		{Name: "second", Module: second},

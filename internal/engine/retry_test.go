@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"math"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestRetryRepeatsQueryPerAttempt(t *testing.T) {
-	m := &failNTimesModule{fails: 2}
+	m := &failNTimesModuleSpy{fails: 2}
 	hosts := newHosts("solo")
 	tasks := []Task{{Name: "t", Module: m, Retries: 2}}
 
@@ -55,7 +56,7 @@ func TestRetryFreshQueryObservesAPartialChange(t *testing.T) {
 }
 
 func TestRetryAttemptsFieldCountsEveryAttempt(t *testing.T) {
-	m := &failNTimesModule{fails: 2}
+	m := &failNTimesModuleSpy{fails: 2}
 	hosts := newHosts("solo")
 	tasks := []Task{{Name: "t", Module: m, Retries: 5}}
 
@@ -73,7 +74,7 @@ func TestRetryAttemptsFieldCountsEveryAttempt(t *testing.T) {
 }
 
 func TestRetryWithNoAndRetryNeverSetsAttempts(t *testing.T) {
-	m := &alwaysFailsModule{}
+	m := &failNTimesModuleSpy{fails: math.MaxInt}
 	hosts := newHosts("solo")
 	tasks := []Task{{Name: "t", Module: m}}
 
@@ -102,7 +103,7 @@ func TestRetrySkippedPreviewReportsNoAttempts(t *testing.T) {
 }
 
 func TestRetrySixAttemptsOnFiveRetriesThenAppliesErrorPolicy(t *testing.T) {
-	m := &alwaysFailsModule{}
+	m := &failNTimesModuleSpy{fails: math.MaxInt}
 	hosts := newHosts("solo")
 	tasks := []Task{{Name: "t", Module: m, Retries: 5, OnFailure: exchange.Ignore}}
 
@@ -114,7 +115,7 @@ func TestRetrySixAttemptsOnFiveRetriesThenAppliesErrorPolicy(t *testing.T) {
 	if len(failed) != 0 {
 		t.Fatalf("failed = %v, want none - and.errors: ignore must keep the host in the play", failed)
 	}
-	if got := m.Calls(); got != 6 {
+	if _, got := m.Counts(); got != 6 {
 		t.Fatalf("Execute calls = %d, want 6 (1 original + 5 retries)", got)
 	}
 	if outcome.Response.Type != exchange.Failed {
@@ -129,7 +130,7 @@ func TestRetrySixAttemptsOnFiveRetriesThenAppliesErrorPolicy(t *testing.T) {
 }
 
 func TestRetryExhaustionDropsHostUnderDefaultFailPolicy(t *testing.T) {
-	m := &alwaysFailsModule{}
+	m := &failNTimesModuleSpy{fails: math.MaxInt}
 	hosts := newHosts("solo")
 	tasks := []Task{{Name: "t", Module: m, Retries: 2}}
 
@@ -138,15 +139,15 @@ func TestRetryExhaustionDropsHostUnderDefaultFailPolicy(t *testing.T) {
 	if _, ok := failed["solo"]; !ok {
 		t.Fatalf("failed = %v, want \"solo\" present - the default fail policy drops the host once retries are exhausted", failed)
 	}
-	if got := m.Calls(); got != 3 {
+	if _, got := m.Counts(); got != 3 {
 		t.Fatalf("Execute calls = %d, want 3 (1 original + 2 retries)", got)
 	}
 }
 
 func TestRetryAbortAfterExhaustionCancelsEveryHost(t *testing.T) {
 	hosts := newHosts("good", "bad")
-	m := &alwaysFailsModule{}
-	second := &countingModule{}
+	m := &failNTimesModuleSpy{fails: math.MaxInt}
+	second := &countingModuleSpy{}
 	tasks := []Task{
 		{Name: "first", Module: m, Retries: 1, OnFailure: exchange.Abort},
 		{Name: "second", Module: second},
@@ -163,7 +164,7 @@ func TestRetryAbortAfterExhaustionCancelsEveryHost(t *testing.T) {
 }
 
 func TestRetryNoIntermediateNotifications(t *testing.T) {
-	m := &failNTimesModule{fails: 3}
+	m := &failNTimesModuleSpy{fails: 3}
 	hosts := newHosts("solo")
 	tasks := []Task{{Name: "t", Module: m, Retries: 3}}
 
@@ -181,7 +182,7 @@ func TestRetryNoIntermediateNotifications(t *testing.T) {
 }
 
 func TestRetryDelayIsCancellable(t *testing.T) {
-	m := &alwaysFailsModule{}
+	m := &failNTimesModuleSpy{fails: math.MaxInt}
 	hosts := newHosts("solo")
 	tasks := []Task{{Name: "t", Module: m, Retries: 5, Delay: time.Hour}}
 
@@ -194,7 +195,7 @@ func TestRetryDelayIsCancellable(t *testing.T) {
 	// Give the first attempt time to fail and enter its delay, then
 	// cancel - Run must return promptly rather than after an hour.
 	deadline := time.Now().Add(2 * time.Second)
-	for m.Calls() < 1 && time.Now().Before(deadline) {
+	for _, n := m.Counts(); n < 1 && time.Now().Before(deadline); _, n = m.Counts() {
 		time.Sleep(time.Millisecond)
 	}
 	cancel()
@@ -212,13 +213,14 @@ func TestRetryDelayIsCancellable(t *testing.T) {
 func TestRetryReleasesCapacityForAnotherHostDuringDelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sem := newCapacity(1)
-		m := &alwaysFailsModule{}
+		m := &failNTimesModuleSpy{fails: math.MaxInt}
 		slow := Task{Module: m, Retries: 1, Delay: time.Hour}
 		go slow.run(t.Context(), Host{Name: "slow"}, false, sem, nil)
 		synctest.Wait()
-		fast := Task{Module: &countingModule{}}
-		if out := fast.run(t.Context(), Host{Name: "fast"}, false, sem, nil); out.Failed() || m.Calls() != 1 {
-			t.Errorf("fast outcome = %+v, slow attempts = %d, want success before retry", out, m.Calls())
+		fast := Task{Module: &countingModuleSpy{}}
+		out := fast.run(t.Context(), Host{Name: "fast"}, false, sem, nil)
+		if _, calls := m.Counts(); out.Failed() || calls != 1 {
+			t.Errorf("fast outcome = %+v, slow attempts = %d, want success before retry", out, calls)
 		}
 	})
 }

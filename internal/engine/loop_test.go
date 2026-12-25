@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -289,7 +290,7 @@ func TestLoopEmptyItemsSkipsWithoutAnyAttempt(t *testing.T) {
 }
 
 func TestLoopPerItemRetrySucceedsAfterTransientFailures(t *testing.T) {
-	m := &failNTimesModule{fails: 2}
+	m := &failNTimesModuleSpy{fails: 2}
 	hosts := newHosts("solo")
 	task := Task{
 		Name:    "fan out",
@@ -324,7 +325,7 @@ func TestLoopIndependentHostProgress(t *testing.T) {
 					},
 					Items: loopItems(map[string][]string{"blocked": {"a", "b"}, "free": {"x", "y", "z"}}, false),
 				}
-				next := &countingModule{}
+				next := &countingModuleSpy{}
 				go Run(t.Context(), newHosts("blocked", "free"), []Task{task, {Name: "after", Module: next}}, Options{Forks: 2, Strategy: order}, func(TaskOutcome) {})
 				synctest.Wait()
 				if got := m.Calls(); !slices.Equal(got, []string{"free:x", "free:y", "free:z"}) {
@@ -376,7 +377,7 @@ func (m *hostRoutedModule) Execute(ctx context.Context, conn connection.Connecti
 
 func TestLoopCancellationStopsPromptlyMidItem(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		m := &alwaysFailsModule{}
+		m := &failNTimesModuleSpy{fails: math.MaxInt}
 		hosts := newHosts("solo")
 		task := Task{
 			Name:    "fan out",
@@ -394,7 +395,7 @@ func TestLoopCancellationStopsPromptlyMidItem(t *testing.T) {
 		}()
 
 		synctest.Wait()
-		if got := m.Calls(); got != 1 {
+		if _, got := m.Counts(); got != 1 {
 			t.Errorf("calls before cancellation = %d, want 1", got)
 		}
 		cancel()
@@ -406,7 +407,7 @@ func TestLoopCancellationStopsPromptlyMidItem(t *testing.T) {
 
 func TestLoopUnsavedStreamsItemsWithoutHistory(t *testing.T) {
 	const n = 10000
-	task := Task{Name: "stream", Module: &countingModule{}, Items: loopItems(map[string][]string{"solo": make([]string, n)}, false)}
+	task := Task{Name: "stream", Module: &countingModuleSpy{}, Items: loopItems(map[string][]string{"solo": make([]string, n)}, false)}
 	var items, aggregates int
 	failed := Run(t.Context(), newHosts("solo"), []Task{task}, Options{Forks: 1}, func(out TaskOutcome) {
 		if !out.Aggregate {

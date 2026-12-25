@@ -232,7 +232,7 @@ func TestFiftyHostsWithRetries(t *testing.T) {
 
 // scaleCountingModule records how many times Execute ran, with no other
 // behaviour - this file's own package (engine_test) cannot reach the
-// internal countingModule fake the engine package's own tests use.
+// internal countingModuleSpy fake the engine package's own tests use.
 type scaleCountingModule struct {
 	mu    sync.Mutex
 	calls int
