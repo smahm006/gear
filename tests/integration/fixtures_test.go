@@ -1,21 +1,53 @@
 //go:build integration
 
-// Each scenario runs in a fresh directory on both sources in both execution orders.
-
 package integration_test
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/cli"
-	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks"
 )
+
+// suiteEnv is everything the parent process provisioned and handed down to
+// this child through the environment: the three running containers, the
+// throwaway client key, the known_hosts pinning their host keys, and the
+// image they were built from.
+type suiteEnv struct {
+	Label      string
+	Targets    []target
+	KeyPath    string
+	KnownHosts string
+	Image      string
+}
+
+func loadSuiteEnv(t *testing.T) suiteEnv {
+	t.Helper()
+	raw, _ := os.LookupEnv("GEAR_TEST_TARGETS")
+	var env suiteEnv
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		t.Fatalf("parsing GEAR_TEST_TARGETS: %v", err)
+	}
+	return env
+}
+
+func (e suiteEnv) find(t *testing.T, role string) target {
+	t.Helper()
+	for _, tgt := range e.Targets {
+		if tgt.Role == role {
+			return tgt
+		}
+	}
+	t.Fatalf("no target provisioned for role %q", role)
+	return target{}
+}
 
 var sources = []string{"web01", "web02"}
 
@@ -25,15 +57,6 @@ type fixture struct {
 	order string
 	env   suiteEnv
 	dirs  map[string]string
-}
-
-// forBothOrders runs scenario once per execution order, each with its own
-// empty directory on every source.
-func forBothOrders(t *testing.T, scenario func(t *testing.T, f fixture)) {
-	t.Helper()
-	for _, order := range []string{"task", "host"} {
-		t.Run(order, func(t *testing.T) { scenario(t, newFixture(t, order)) })
-	}
 }
 
 func newFixture(t *testing.T, order string) fixture {
@@ -90,16 +113,16 @@ func (f fixture) snapshot(t *testing.T, role string) string {
 
 func (f fixture) try(t *testing.T, book string, args ...string) (transcript, error) {
 	t.Helper()
-	return tryPlay(t, f.cfg, f.hosts, book, append([]string{"--execution-order", f.order}, args...)...)
+	return tryPlayContext(t.Context(), t, f.cfg, f.hosts, book, f.orderArgs(args)...)
 }
 
 func (f fixture) run(t *testing.T, book string, args ...string) transcript {
 	t.Helper()
-	got, err := f.try(t, book, args...)
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	return got
+	return runPlay(t, f.cfg, f.hosts, book, f.orderArgs(args)...)
+}
+
+func (f fixture) orderArgs(args []string) []string {
+	return append([]string{"--execution-order", f.order}, args...)
 }
 
 // untouched runs observe and fails if it wrote anything on any source.
@@ -128,49 +151,52 @@ func (f fixture) failEverywhere(t *testing.T, book string, args ...string) trans
 	return got
 }
 
-// one returns the only event of type E that host produced for task.
-func one[E events.Event](t *testing.T, got transcript, host, task string) E {
-	t.Helper()
-	var found []E
-	for _, env := range got.all {
-		e, ok := env.Event.(E)
-		if !ok {
-			continue
-		}
-		if h, name := origin(env.Event); h == host && name == task {
-			found = append(found, e)
-		}
-	}
-	if len(found) != 1 {
-		var zero E
-		t.Fatalf("%s/%q produced %d %T events, want 1; events: %+v", host, task, len(found), zero, got.all)
-	}
-	return found[0]
+const shared = "controller"
+
+// coordination extends the module fixture with a shared target, recorded
+// as the host variable "shared" on every host.
+type coordination struct {
+	fixture
 }
 
-func origin(e events.Event) (host, task string) {
-	switch e := e.(type) {
-	case events.TaskStatus:
-		return e.Host, e.Task
-	case events.TaskCheckStatus:
-		return e.Host, e.Task
-	case events.TaskFailed:
-		return e.Host, e.Task
-	case events.TaskEcho:
-		return e.Host, e.Task
-	case events.TaskDebug:
-		return e.Host, e.Task
+// newCoordination separates the play's sources from its shared delegation target.
+func newCoordination(t *testing.T, f fixture) coordination {
+	t.Helper()
+	dir := f.newDir(t, shared)
+	var hosts strings.Builder
+	add := func(name, role, extra string) {
+		host, port, err := net.SplitHostPort(f.env.find(t, role).Addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&hosts, "    %s:\n      vars: {gear_ssh_hostname: %q, gear_ssh_port: %q, me: %s, dir: %q, shared: %q%s}\n",
+			name, host, port, name, f.dirs[role], dir, extra)
 	}
-	return "", ""
+	hosts.WriteString("targets:\n  hosts:\n")
+	add("web01", "web01", ", units: [a, b, c]")
+	add("web02", "web02", ", units: [z]")
+	hosts.WriteString("control:\n  hosts:\n")
+	add(shared, shared, "")
+	hosts.WriteString("aliases:\n  hosts:\n")
+	for _, name := range []string{"board", "slot_web01", "slot_web02"} {
+		add(name, shared, "")
+	}
+	f.hosts = hosts.String()
+	return coordination{fixture: f}
 }
 
-// saved returns what a !debug task selected from the host's variables.
-func saved(t *testing.T, got transcript, host, task, path string) map[string]any {
+// lines returns the lines a scenario appended to name in role's directory.
+func (c coordination) lines(t *testing.T, role, name string) []string {
 	t.Helper()
-	value := one[events.TaskDebug](t, got, host, task).Vars[path]
-	result, ok := value.(map[string]any)
-	if !ok {
-		t.Fatalf("%s: %s = %#v, want a saved result", host, path, value)
+	return strings.Split(c.exec(t, role, "cat", c.dirs[role]+"/"+name), "\n")
+}
+
+// absent fails if any of the named files exists under role's directory.
+func (c coordination) absent(t *testing.T, role string, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		if found := c.exec(t, role, "find", c.dirs[role], "-name", name); found != "" {
+			t.Errorf("%s: %s exists, want absent", role, found)
+		}
 	}
-	return result
 }

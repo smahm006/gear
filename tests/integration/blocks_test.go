@@ -10,7 +10,7 @@ import (
 
 func TestBarriersAndDivergentLoops(t *testing.T) {
 	forBothOrdersShared(t, func(t *testing.T, c coordination) {
-		got := c.run(t, "testdata/barriers.yml")
+		got := c.run(t, "testdata/block/test_barriers_and_divergent_loops.yaml")
 		want := "unseen"
 		if c.order == "host" {
 			want = "seen"

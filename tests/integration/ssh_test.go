@@ -3,8 +3,6 @@
 package integration_test
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net"
@@ -19,42 +17,7 @@ import (
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/inventory"
-	"github.com/smahm006/gear/internal/playbook"
-	"github.com/smahm006/gear/internal/playbook/state"
 )
-
-// suiteEnv is everything the parent process provisioned and handed down to
-// this child through the environment: the three running containers, the
-// throwaway client key, the known_hosts pinning their host keys, and the
-// image they were built from.
-type suiteEnv struct {
-	Label      string
-	Targets    []target
-	KeyPath    string
-	KnownHosts string
-	Image      string
-}
-
-func loadSuiteEnv(t *testing.T) suiteEnv {
-	t.Helper()
-	raw, _ := os.LookupEnv("GEAR_TEST_TARGETS")
-	var env suiteEnv
-	if err := json.Unmarshal([]byte(raw), &env); err != nil {
-		t.Fatalf("parsing GEAR_TEST_TARGETS: %v", err)
-	}
-	return env
-}
-
-func (e suiteEnv) find(t *testing.T, role string) target {
-	t.Helper()
-	for _, tgt := range e.Targets {
-		if tgt.Role == role {
-			return tgt
-		}
-	}
-	t.Fatalf("no target provisioned for role %q", role)
-	return target{}
-}
 
 func hostFor(t *testing.T, tgt target) *inventory.Host {
 	t.Helper()
@@ -66,64 +29,6 @@ func hostFor(t *testing.T, tgt target) *inventory.Host {
 	host.Variables["gear_ssh_hostname"] = h
 	host.Variables["gear_ssh_port"] = port
 	return host
-}
-
-type transcript struct {
-	all     []events.Envelope
-	results []events.TaskStatus
-	summary events.Summary
-}
-
-func (r *transcript) Handle(env events.Envelope) {
-	r.all = append(r.all, env)
-	switch e := env.Event.(type) {
-	case events.TaskStatus:
-		r.results = append(r.results, e)
-	case events.Summary:
-		r.summary = e
-	}
-}
-
-func runPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) transcript {
-	t.Helper()
-	got, err := tryPlay(t, cfg, hosts, book, args...)
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	return got
-}
-
-// tryPlay is runPlay for books expected to end in failure. Loading must
-// still succeed; only the run's own error is returned.
-func tryPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) (transcript, error) {
-	t.Helper()
-	return tryPlayContext(t.Context(), t, cfg, hosts, book, args...)
-}
-
-// tryPlayContext is tryPlay under a context the caller can cancel.
-func tryPlayContext(ctx context.Context, t *testing.T, cfg *cli.Config, hosts, book string, args ...string) (transcript, error) {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "inventory.yml")
-	if err := os.WriteFile(path, []byte(hosts), 0600); err != nil {
-		t.Fatal(err)
-	}
-	inv := inventory.NewInventory()
-	if err := inv.Load(path); err != nil {
-		t.Fatal(err)
-	}
-	flags, err := cli.Parse(append([]string{"-i", path, "-p", book}, args...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := playbook.NewPlaybook()
-	if err := p.Load(flags, cfg, inv); err != nil {
-		t.Fatal(err)
-	}
-	var got transcript
-	rs := state.NewRunState(flags, cfg, inv, &got)
-	err = p.Run(ctx, rs)
-	rs.Stop()
-	return got, err
 }
 
 func TestSSHConvergence(t *testing.T) {
