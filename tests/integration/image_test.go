@@ -15,6 +15,7 @@ import (
 // layers. Index the saved archive on disk so the manifest can come last.
 func TestImageHasNoPrivateKey(t *testing.T) {
 	archive := filepath.Join(t.TempDir(), "image.tar")
+
 	if _, err := docker("save", "-o", archive, loadSuiteEnv(t).Image); err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +40,7 @@ func TestImageHasNoPrivateKey(t *testing.T) {
 		}
 		entries[header.Name] = io.NewSectionReader(file, offset, header.Size)
 	}
+
 	manifest := entries["manifest.json"]
 	if manifest == nil {
 		t.Fatal("missing Docker image manifest")
