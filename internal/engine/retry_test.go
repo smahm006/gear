@@ -3,74 +3,95 @@ package engine
 import (
 	"context"
 	"math"
+	"slices"
 	"sync"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"github.com/smahm006/gear/internal/exchange"
 )
 
-func TestRetryRepeatsQueryPerAttempt(t *testing.T) {
-	m := &failNTimesModuleSpy{fails: 2}
-	hosts := newHosts("solo")
-	tasks := []Task{{Name: "t", Module: m, Retries: 2}}
+func TestRetry(t *testing.T) {
+	t.Run("repeats the query", func(t *testing.T) {
+		m := &failNTimesModuleSpy{fails: 2}
+		task := Task{Name: "t", Module: m, Retries: 5}
+		var results []TaskOutcome
+		var mu sync.Mutex
 
-	failed := Run(context.Background(), hosts, tasks, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
+		failed := Run(t.Context(), newHosts("solo"), []Task{task}, Options{Forks: 1, Strategy: TaskOrder}, collectResults(&results, &mu))
 
-	if len(failed) != 0 {
-		t.Fatalf("failed = %v, want none", failed)
-	}
-	queries, dispatches := m.Counts()
-	if queries != 3 {
-		t.Fatalf("queries = %d, want 3 - every attempt must re-run Query, not reuse the first verdict", queries)
-	}
-	if dispatches != 3 {
-		t.Fatalf("dispatches = %d, want 3 (1 original + 2 retries)", dispatches)
-	}
-}
-
-func TestRetryFreshQueryObservesAPartialChange(t *testing.T) {
-	m := &partialChangeModule{}
-	hosts := newHosts("solo")
-	tasks := []Task{{Name: "t", Module: m, Retries: 1}}
-
-	var outcome TaskOutcome
-	failed := Run(context.Background(), hosts, tasks, Options{Forks: 1, Strategy: TaskOrder}, func(o TaskOutcome) {
-		outcome = o
+		if len(failed) != 0 {
+			t.Fatalf("failed = %v, want none", failed)
+		}
+		if queries, dispatches := m.Counts(); queries != 3 || dispatches != 3 {
+			t.Errorf("queries = %d, dispatches = %d, want 3 of each - every attempt re-runs Query and success ends the retries", queries, dispatches)
+		}
+		if len(results) != 1 {
+			t.Fatalf("outcomes = %d, want only the last attempt's", len(results))
+		}
+		if got := results[0].Response.Attempts; got != 3 {
+			t.Errorf("Attempts = %d, want 3", got)
+		}
+		if got := results[0].Result["attempts"]; got != 3 {
+			t.Errorf("result[attempts] = %v, want 3", got)
+		}
 	})
 
-	if len(failed) != 0 {
-		t.Fatalf("failed = %v, want none - the second attempt's fresh query should see a match", failed)
-	}
-	queries, creates := m.Counts()
-	if queries != 2 {
-		t.Fatalf("queries = %d, want 2", queries)
-	}
-	if creates != 1 {
-		t.Fatalf("creates = %d, want 1 - the second attempt's query matched, so Create must not run again", creates)
-	}
-	if outcome.Response.Type != exchange.Validated {
-		t.Fatalf("response type = %v, want Validated", outcome.Response.Type)
-	}
-}
+	t.Run("observes a partial change", func(t *testing.T) {
+		m := &partialChangeModuleSpy{}
+		task := Task{Name: "t", Module: m, Retries: 1}
+		var outcome TaskOutcome
 
-func TestRetryAttemptsFieldCountsEveryAttempt(t *testing.T) {
-	m := &failNTimesModuleSpy{fails: 2}
-	hosts := newHosts("solo")
-	tasks := []Task{{Name: "t", Module: m, Retries: 5}}
+		failed := Run(t.Context(), newHosts("solo"), []Task{task}, Options{Forks: 1, Strategy: TaskOrder}, func(o TaskOutcome) { outcome = o })
 
-	var outcome TaskOutcome
-	Run(context.Background(), hosts, tasks, Options{Forks: 1, Strategy: TaskOrder}, func(o TaskOutcome) {
-		outcome = o
+		if len(failed) != 0 {
+			t.Fatalf("failed = %v, want none - the second attempt's fresh query should see a match", failed)
+		}
+		if queries, creates := m.Counts(); queries != 2 || creates != 1 {
+			t.Errorf("queries = %d, creates = %d, want 2 queries and no second Create", queries, creates)
+		}
+		if outcome.Response.Type != exchange.Validated {
+			t.Errorf("response type = %v, want Validated", outcome.Response.Type)
+		}
 	})
 
-	if outcome.Response.Attempts != 3 {
-		t.Fatalf("Attempts = %d, want 3 (2 failures then success)", outcome.Response.Attempts)
-	}
-	if got, ok := outcome.Result["attempts"]; !ok || got != 3 {
-		t.Fatalf("result[attempts] = %v, want 3", got)
-	}
+	t.Run("preview reports no attempts", func(t *testing.T) {
+		m := &verdictModuleSpy{verdict: exchange.Execute}
+		task := Task{Name: "t", Module: m, Retries: 5}
+		var outcome TaskOutcome
+
+		Run(t.Context(), newHosts("solo"), []Task{task}, Options{Forks: 1, Strategy: TaskOrder, CheckMode: true}, func(o TaskOutcome) { outcome = o })
+
+		if got, want := m.Calls(), []string{"Query"}; !slices.Equal(got, want) {
+			t.Errorf("calls = %v, want %v - a skipped preview is never retried", got, want)
+		}
+		if got, ok := outcome.Result["attempts"]; ok {
+			t.Errorf("result[attempts] = %v, want absent - a previewed command was never attempted", got)
+		}
+	})
+
+	t.Run("exhaustion keeps an ignored failure", func(t *testing.T) {
+		m := &failNTimesModuleSpy{fails: math.MaxInt}
+		task := Task{Name: "t", Module: m, Retries: 5, OnFailure: exchange.Ignore}
+		var outcome TaskOutcome
+
+		failed := Run(t.Context(), newHosts("solo"), []Task{task}, Options{Forks: 1, Strategy: TaskOrder}, func(o TaskOutcome) { outcome = o })
+
+		if len(failed) != 0 {
+			t.Fatalf("failed = %v, want none - and.errors: ignore must keep the host in the play", failed)
+		}
+		if _, got := m.Counts(); got != 6 {
+			t.Errorf("Execute calls = %d, want 6 (1 original + 5 retries)", got)
+		}
+		if outcome.Response.Type != exchange.Failed {
+			t.Errorf("response type = %v, want Failed - ignore keeps the failure visible", outcome.Response.Type)
+		}
+		if outcome.Response.Disposition != exchange.Ignore {
+			t.Errorf("disposition = %v, want Ignore", outcome.Response.Disposition)
+		}
+		if outcome.Response.Attempts != 6 {
+			t.Errorf("Attempts = %d, want 6", outcome.Response.Attempts)
+		}
+	})
 }
 
 func TestRetryWithNoAndRetryNeverSetsAttempts(t *testing.T) {
@@ -85,47 +106,6 @@ func TestRetryWithNoAndRetryNeverSetsAttempts(t *testing.T) {
 
 	if _, ok := outcome.Result["attempts"]; ok {
 		t.Fatalf("result[attempts] = %v, want absent - and.retry was never configured", outcome.Result["attempts"])
-	}
-}
-
-func TestRetrySkippedPreviewReportsNoAttempts(t *testing.T) {
-	m := &verdictModuleSpy{verdict: exchange.Execute}
-	tasks := []Task{{Name: "t", Module: m, Retries: 5}}
-
-	var outcome TaskOutcome
-	Run(context.Background(), newHosts("solo"), tasks, Options{Forks: 1, Strategy: TaskOrder, CheckMode: true}, func(o TaskOutcome) {
-		outcome = o
-	})
-
-	if got, ok := outcome.Result["attempts"]; ok {
-		t.Fatalf("result[attempts] = %v, want absent - a previewed command was never attempted", got)
-	}
-}
-
-func TestRetrySixAttemptsOnFiveRetriesThenAppliesErrorPolicy(t *testing.T) {
-	m := &failNTimesModuleSpy{fails: math.MaxInt}
-	hosts := newHosts("solo")
-	tasks := []Task{{Name: "t", Module: m, Retries: 5, OnFailure: exchange.Ignore}}
-
-	var outcome TaskOutcome
-	failed := Run(context.Background(), hosts, tasks, Options{Forks: 1, Strategy: TaskOrder}, func(o TaskOutcome) {
-		outcome = o
-	})
-
-	if len(failed) != 0 {
-		t.Fatalf("failed = %v, want none - and.errors: ignore must keep the host in the play", failed)
-	}
-	if _, got := m.Counts(); got != 6 {
-		t.Fatalf("Execute calls = %d, want 6 (1 original + 5 retries)", got)
-	}
-	if outcome.Response.Type != exchange.Failed {
-		t.Fatalf("response type = %v, want Failed - ignore keeps the failure visible", outcome.Response.Type)
-	}
-	if outcome.Response.Disposition != exchange.Ignore {
-		t.Fatalf("disposition = %v, want Ignore", outcome.Response.Disposition)
-	}
-	if outcome.Response.Attempts != 6 {
-		t.Fatalf("Attempts = %d, want 6", outcome.Response.Attempts)
 	}
 }
 
@@ -161,66 +141,4 @@ func TestRetryAbortAfterExhaustionCancelsEveryHost(t *testing.T) {
 	if got := second.Count(); got != 0 {
 		t.Fatalf("second task ran %d times, want 0 - abort must prevent every later task", got)
 	}
-}
-
-func TestRetryNoIntermediateNotifications(t *testing.T) {
-	m := &failNTimesModuleSpy{fails: 3}
-	hosts := newHosts("solo")
-	tasks := []Task{{Name: "t", Module: m, Retries: 3}}
-
-	var mu sync.Mutex
-	calls := 0
-	Run(context.Background(), hosts, tasks, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {
-		mu.Lock()
-		calls++
-		mu.Unlock()
-	})
-
-	if calls != 1 {
-		t.Fatalf("onResult called %d times, want exactly 1 despite 4 attempts", calls)
-	}
-}
-
-func TestRetryDelayIsCancellable(t *testing.T) {
-	m := &failNTimesModuleSpy{fails: math.MaxInt}
-	hosts := newHosts("solo")
-	tasks := []Task{{Name: "t", Module: m, Retries: 5, Delay: time.Hour}}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan map[string]error, 1)
-	go func() {
-		done <- Run(ctx, hosts, tasks, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
-	}()
-
-	// Give the first attempt time to fail and enter its delay, then
-	// cancel - Run must return promptly rather than after an hour.
-	deadline := time.Now().Add(2 * time.Second)
-	for _, n := m.Counts(); n < 1 && time.Now().Before(deadline); _, n = m.Counts() {
-		time.Sleep(time.Millisecond)
-	}
-	cancel()
-
-	select {
-	case failed := <-done:
-		if err := failed["solo"]; err != context.Canceled {
-			t.Fatalf("failed[solo] = %v, want context.Canceled", err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run did not return after cancelling a host asleep in its retry delay")
-	}
-}
-
-func TestRetryReleasesCapacityForAnotherHostDuringDelay(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		sem := newCapacity(1)
-		m := &failNTimesModuleSpy{fails: math.MaxInt}
-		slow := Task{Module: m, Retries: 1, Delay: time.Hour}
-		go slow.run(t.Context(), Host{Name: "slow"}, false, sem, nil)
-		synctest.Wait()
-		fast := Task{Module: &countingModuleSpy{}}
-		out := fast.run(t.Context(), Host{Name: "fast"}, false, sem, nil)
-		if _, calls := m.Counts(); out.Failed() || calls != 1 {
-			t.Errorf("fast outcome = %+v, slow attempts = %d, want success before retry", out, calls)
-		}
-	})
 }

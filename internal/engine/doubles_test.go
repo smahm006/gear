@@ -530,3 +530,48 @@ func (m *itemModuleSpy) Modify(ctx context.Context, conn connection.Connection, 
 func (m *itemModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	return m.Execute(ctx, conn, req, vars)
 }
+
+// partialChangeModuleSpy creates the resource but reports failure, so a retry must
+// query again to see the change.
+type partialChangeModuleSpy struct {
+	mu      sync.Mutex
+	applied bool
+	queries int
+	creates int
+}
+
+func (m *partialChangeModuleSpy) Counts() (queries, creates int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.queries, m.creates
+}
+
+func (m *partialChangeModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.queries++
+	if m.applied {
+		return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
+	}
+	return &exchange.TaskRequest{Type: exchange.NeedsCreation}, nil
+}
+
+func (m *partialChangeModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	m.mu.Lock()
+	m.applied = true
+	m.creates++
+	m.mu.Unlock()
+	resp := exchange.NewTaskResponse()
+	resp.Type = exchange.Failed
+	resp.Message = "partial"
+	return resp, nil
+}
+func (m *partialChangeModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *partialChangeModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *partialChangeModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
