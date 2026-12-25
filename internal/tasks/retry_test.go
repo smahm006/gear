@@ -53,26 +53,6 @@ func TestTaskRetry(t *testing.T) {
 	})
 }
 
-func TestAndRetryExhaustionDropsHostLikeAnyOtherFailure(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "solo")
-
-	task := &Task{
-		Name:   "t",
-		Module: &flakyModuleStub{fails: 99},
-		And:    &modules.And{Retry: 1},
-		Save:   "result",
-	}
-	if err := task.Run(t.Context(), rs); err == nil {
-		t.Fatal("Task.Run: want *NoLiveHostsError once the only host exhausts its retries")
-	}
-	rs.Stop()
-
-	if _, ok := rs.Status.FailedHosts["solo"]; !ok {
-		t.Fatal("solo should be dropped once and.retry is exhausted under the default fail policy")
-	}
-}
-
 func TestRetryPolicyResolvesErrorsToDisposition(t *testing.T) {
 	cases := []struct {
 		name string

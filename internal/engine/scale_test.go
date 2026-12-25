@@ -3,7 +3,9 @@ package engine_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -146,10 +148,12 @@ func TestFiftyHostsWithRetries(t *testing.T) {
 	cases := []struct {
 		name          string
 		onFailure     exchange.Disposition
+		wantFailed    []string
+		wantSecond    int // second task runs on the failing host
 		wantSurvivors int
 	}{
-		{name: "fail", onFailure: exchange.Drop, wantSurvivors: hostCount - 1},
-		{name: "ignore", onFailure: exchange.Ignore, wantSurvivors: hostCount},
+		{name: "fail", onFailure: exchange.Drop, wantFailed: []string{"host-00"}, wantSurvivors: hostCount - 1},
+		{name: "ignore", onFailure: exchange.Ignore, wantSecond: 1, wantSurvivors: hostCount},
 	}
 
 	runOnce := func(t *testing.T, strategy engine.Strategy, onFailure exchange.Disposition) (failed map[string]error, second *scaleCountingModule, m *persistentFailureModule, failHost string, hosts []*engine.Host) {
@@ -192,12 +196,15 @@ func TestFiftyHostsWithRetries(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					failed, second, m, failHost, hosts := runOnce(t, strategy, tc.onFailure)
 
-					if got := hostCount - len(failed); got != tc.wantSurvivors {
-						t.Fatalf("survivors = %d, want %d (failed = %v)", got, tc.wantSurvivors, failed)
+					if got := slices.Sorted(maps.Keys(failed)); !slices.Equal(got, tc.wantFailed) {
+						t.Fatalf("failed hosts = %v, want %v (failed = %v)", got, tc.wantFailed, failed)
 					}
 					assertAttempts(t, m, failHost, hosts)
 					if got := second.Count(); got != tc.wantSurvivors {
 						t.Fatalf("second task ran %d times, want %d (only survivors)", got, tc.wantSurvivors)
+					}
+					if got := second.calls[failHost]; got != tc.wantSecond {
+						t.Errorf("second task ran %d times on %s, want %d", got, failHost, tc.wantSecond)
 					}
 				})
 			})
@@ -230,18 +237,22 @@ func TestFiftyHostsWithRetries(t *testing.T) {
 	})
 }
 
-// scaleCountingModule records how many times Execute ran, with no other
+// scaleCountingModule records how many times Execute ran per host, with no other
 // behaviour - this file's own package (engine_test) cannot reach the
 // internal countingModuleSpy fake the engine package's own tests use.
 type scaleCountingModule struct {
 	mu    sync.Mutex
-	calls int
+	calls map[string]int
 }
 
 func (m *scaleCountingModule) Count() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.calls
+	total := 0
+	for _, n := range m.calls {
+		total += n
+	}
+	return total
 }
 
 func (m *scaleCountingModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
@@ -249,8 +260,12 @@ func (m *scaleCountingModule) Query(ctx context.Context, conn connection.Connect
 }
 
 func (m *scaleCountingModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	host, _ := vars["host"].(string)
 	m.mu.Lock()
-	m.calls++
+	if m.calls == nil {
+		m.calls = make(map[string]int)
+	}
+	m.calls[host]++
 	m.mu.Unlock()
 	resp := exchange.NewTaskResponse()
 	resp.Type = exchange.Executed

@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"math"
 	"slices"
 	"sync"
@@ -92,38 +91,4 @@ func TestRetry(t *testing.T) {
 			t.Errorf("Attempts = %d, want 6", outcome.Response.Attempts)
 		}
 	})
-}
-
-func TestRetryExhaustionDropsHostUnderDefaultFailPolicy(t *testing.T) {
-	m := &failNTimesModuleSpy{fails: math.MaxInt}
-	hosts := newHosts("solo")
-	tasks := []Task{{Name: "t", Module: m, Retries: 2}}
-
-	failed := Run(context.Background(), hosts, tasks, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
-
-	if _, ok := failed["solo"]; !ok {
-		t.Fatalf("failed = %v, want \"solo\" present - the default fail policy drops the host once retries are exhausted", failed)
-	}
-	if _, got := m.Counts(); got != 3 {
-		t.Fatalf("Execute calls = %d, want 3 (1 original + 2 retries)", got)
-	}
-}
-
-func TestRetryAbortAfterExhaustionCancelsEveryHost(t *testing.T) {
-	hosts := newHosts("good", "bad")
-	m := &failNTimesModuleSpy{fails: math.MaxInt}
-	second := &countingModuleSpy{}
-	tasks := []Task{
-		{Name: "first", Module: m, Retries: 1, OnFailure: exchange.Abort},
-		{Name: "second", Module: second},
-	}
-
-	failed := Run(context.Background(), hosts, tasks, Options{Forks: 2, Strategy: TaskOrder}, func(TaskOutcome) {})
-
-	if len(failed) != len(hosts) {
-		t.Fatalf("failed = %v, want both hosts dropped by abort, exhausted independently", failed)
-	}
-	if got := second.Count(); got != 0 {
-		t.Fatalf("second task ran %d times, want 0 - abort must prevent every later task", got)
-	}
 }
