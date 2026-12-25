@@ -4,20 +4,9 @@ import (
 	"bytes"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/smahm006/gear/internal/events"
 )
-
-func renderEvents(t *testing.T, verbosity int, evts ...events.Event) string {
-	t.Helper()
-	var buf bytes.Buffer
-	p := NewPlain(&buf, &buf, verbosity)
-	for _, e := range evts {
-		p.Handle(events.Envelope{Time: time.Unix(0, 0), Event: e})
-	}
-	return buf.String()
-}
 
 func TestPlainLevelZeroShowsBannersAndStatus(t *testing.T) {
 	out := renderEvents(t, 0,
