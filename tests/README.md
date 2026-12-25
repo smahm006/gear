@@ -2,10 +2,10 @@
 
 Read the [testing standard](../docs/testing.md) before adding or changing tests.
 
-Run `make test-all` to run L1, L2 and L3 in sequence, even under parallel
-make. Missing infrastructure fails the requested suite. Each target runs only
-its own suite. The integration and system targets use `-count=1` to avoid
-cached results.
+Run `make` to list commands. Use `make test` to run L1, L2 and L3 in sequence,
+even under parallel make. You can also run each level independently. Missing
+infrastructure fails the requested suite. The integration and system targets
+use `-count=1` to avoid cached results.
 
 Passing tests print only a summary. The remote suites always show
 provisioning, readiness, elapsed times and teardown as they happen.
@@ -40,14 +40,15 @@ Direct `go test` runs of a remote suite need `-C tests/integration` or
 
 ## Coverage
 
-Run `make coverage` for L1 statement coverage by package and function. It is
-diagnostic and has no threshold. The profile is written to `gear-coverage.out`
+Run `make coverage` for L1 statement coverage by package and function across
+`cmd/`, `internal/` and `examples/`. Developer tools are excluded. There is no
+coverage threshold. The profile is written to `gear-coverage.out`
 in `$TMPDIR`, or `/tmp` when unset, and each run overwrites it. Set
 `COVER_PROFILE` to keep a copy elsewhere for comparison.
 
 ## L1 - unit tests
 
-Run `go test ./...` for the colocated tests or `make test` to include
+Run `go test ./...` for the colocated tests or `make test-unit` to include
 `go vet` and race detection. These tests can run local shell commands and
 use loopback connections. They use temporary files and injected settings
 and require no external hosts, Docker, Vagrant or developer credentials.

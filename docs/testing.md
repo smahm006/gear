@@ -152,7 +152,7 @@ individually. Copy immutable source data to `t.TempDir()` before modifying it.
 - Isolate scenarios on shared targets. Suite parents own provisioning,
   readiness and teardown, including partial startup and child failure. Pin
   host keys. Derive guest inventory from Vagrant SSH configuration and disable
-  synced folders. Run uncached remote suites sequentially via `make test-all`.
+  synced folders. Run uncached remote suites sequentially via `make test`.
 - Keep normal Go package concurrency and sequential cases within a package
   unless `t.Parallel()` is justified. Preserve the 50-host concurrency and
   bounded-memory regressions. Use race detection at L1 and L2. Shuffle
@@ -187,16 +187,17 @@ can lower coverage. There is no percentage threshold or parity requirement.
 
 | Rule | What fails |
 | --- | --- |
-| Support files | A test file whose name suggests helpers, fixtures, doubles or utilities and is not in `TEST_SUPPORT` in the `Makefile`. |
-| Entry points | `TestMain` in a file outside `TEST_MAINS`. |
+| Support files | A test file whose name suggests helpers, fixtures, doubles or utilities and is not in `approvedSupport`. |
+| Entry points | `TestMain` in a file outside `approvedMains`. |
 | Data location | A file directly under `testdata/`, without a feature directory. |
 | Data names | A document or case directory not named after a test function in the same package, including data left behind by a rename. |
 | Case stems | More than three lowercase words. YAML inputs at case level must end in `.yaml`. Files inside a case directory keep the names their loader needs. |
 | Test dependencies | A test importing a third-party package that no production code imports. |
-| Production imports | Production code importing `testing`, `net/http/httptest` or anything under `tests/`. |
+| Production imports | Production code importing `testing`, `net/http/httptest` or anything under `tests/` or `tools/`. |
 
-`SHARED_TESTDATA` exempts the deployment tree that both system workflows use.
-Changing any of these three lists needs owner approval.
+The [catalogue](../tools/lint/catalogue.go) lists approved support files and
+entry points. Its `sharedData` exception covers the deployment tree used
+by both system workflows. Catalogue changes need owner approval.
 
 Lint does not judge what a file or case means. Reviewers check feature
 ownership, singular feature names, what a support file contains, whether a
