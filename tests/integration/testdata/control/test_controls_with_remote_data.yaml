@@ -7,7 +7,7 @@
       save: gathered
     - !shell
       name: cpus
-      cmd: printf 4
+      cmd: printf 4; hostname >&2
       report:
         changed: false
       save: cpu

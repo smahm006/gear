@@ -64,8 +64,10 @@ func TestControlsWithRemoteData(t *testing.T) {
 						if derived["workers"] != int64(8) || derived["settings.enabled"] != true || derived["settings.label"] != "node "+host {
 							t.Errorf("%s derived = %#v, want typed values", host, derived)
 						}
-						if out := stdout(saved(t, got, host, "recalled", "cpu")); out != "4" {
-							t.Errorf("%s recalled cpu = %q, want 4", host, out)
+						// Both hosts report 4. Stderr identifies the source across plays.
+						cpu := saved(t, got, host, "recalled", "cpu")
+						if stdout(cpu) != "4" || cpu["err"] != host+"\n" {
+							t.Errorf("%s recalled cpu = %v, want stdout 4 and stderr %q", host, cpu, host+"\n")
 						}
 						if e := one[events.TaskEcho](t, got, host, "consume"); e.Message != "4" {
 							t.Errorf("%s consume = %q, want 4", host, e.Message)
