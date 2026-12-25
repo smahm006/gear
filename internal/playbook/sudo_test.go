@@ -9,12 +9,12 @@ import (
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
-func TestPlaySudoDecodesUsernameAndFalse(t *testing.T) {
+func TestPlaySudo(t *testing.T) {
 	dir := t.TempDir()
 	inv := inventory.NewInventory()
 	inv.Groups["web"] = inventory.NewGroup("web")
 
-	tests := []struct {
+	for _, tc := range []struct {
 		name     string
 		body     string
 		wantUser string
@@ -23,12 +23,14 @@ func TestPlaySudoDecodesUsernameAndFalse(t *testing.T) {
 		{name: "omitted", body: "", wantSet: false},
 		{name: "username", body: "  sudo: deploy\n", wantUser: "deploy", wantSet: true},
 		{name: "disabled", body: "  sudo: false\n", wantUser: "", wantSet: true},
-	}
-	for _, tc := range tests {
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writePlaybookFile(t, dir, "site.yml", "- groups: [web]\n"+tc.body)
 			var p Playbook
-			if err := p.Load(&cli.Flags{PlaybookPath: path}, &cli.Config{}, inv); err != nil {
+
+			err := p.Load(&cli.Flags{PlaybookPath: path}, &cli.Config{}, inv)
+
+			if err != nil {
 				t.Fatalf("Playbook.Load: %v", err)
 			}
 			user, set := p[0].Sudo.Resolved()
@@ -37,17 +39,16 @@ func TestPlaySudoDecodesUsernameAndFalse(t *testing.T) {
 			}
 		})
 	}
-}
 
-func TestPlaySudoRejectsTrue(t *testing.T) {
-	dir := t.TempDir()
-	inv := inventory.NewInventory()
-	inv.Groups["web"] = inventory.NewGroup("web")
-	path := writePlaybookFile(t, dir, "site.yml", "- groups: [web]\n  sudo: true\n")
-	var p Playbook
-	err := p.Load(&cli.Flags{PlaybookPath: path}, &cli.Config{}, inv)
-	want := (&modules.InvalidSudoValueError{Value: "true"}).Error()
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Load(sudo: true) = %v, want it to contain %q", err, want)
-	}
+	t.Run("true is rejected", func(t *testing.T) {
+		path := writePlaybookFile(t, dir, "site.yml", "- groups: [web]\n  sudo: true\n")
+		var p Playbook
+
+		err := p.Load(&cli.Flags{PlaybookPath: path}, &cli.Config{}, inv)
+
+		want := (&modules.InvalidSudoValueError{Value: "true"}).Error()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("Load(sudo: true) = %v, want it to contain %q", err, want)
+		}
+	})
 }
