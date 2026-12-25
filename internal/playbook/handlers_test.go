@@ -8,19 +8,6 @@ import (
 	"github.com/smahm006/gear/internal/cli"
 )
 
-func TestPlaybookLoadMissingHandlersFileIsError(t *testing.T) {
-	play := "- groups: [web]\n  handlers_files: [missing.yml]\n"
-	path := writePlaybookFile(t, t.TempDir(), "site.yml", play)
-	rs := buildRunState(t, path)
-	var p Playbook
-
-	err := p.Load(rs.ParsedFlags, &cli.Config{}, rs.Inventory)
-
-	if err == nil {
-		t.Fatal("expected Load to fail for a missing handlers_files entry")
-	}
-}
-
 func TestPlaybookHandlers(t *testing.T) {
 	t.Run("repeated roles stay private", func(t *testing.T) {
 		base := t.TempDir()

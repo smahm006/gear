@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/smahm006/gear/internal/cli"
-	"github.com/smahm006/gear/internal/expression"
 	"github.com/smahm006/gear/internal/inventory"
 )
 
@@ -59,24 +58,6 @@ spare:
 				t.Errorf("resolveLimit(%q) = %v, want %v", tc.limit, hosts, tc.want)
 			}
 		})
-	}
-}
-
-func TestResolveLimitUnknownNameIsError(t *testing.T) {
-	inv, play := buildInventory()
-
-	_, err := resolveLimit("nope", inv, play)
-
-	if err == nil {
-		t.Fatal("expected an error for an unknown name")
-	}
-	var limitErr *LimitValidationError
-	if !errors.As(err, &limitErr) {
-		t.Fatalf("expected *LimitValidationError, got %T: %v", err, err)
-	}
-	var unknown *expression.UnknownNameError
-	if !errors.As(limitErr.Err, &unknown) {
-		t.Fatalf("expected *expression.UnknownNameError, got %T: %v", limitErr.Err, limitErr.Err)
 	}
 }
 

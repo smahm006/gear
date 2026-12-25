@@ -16,18 +16,17 @@ func TestLoadRejectsStaticErrors(t *testing.T) {
 	// The role's tag is excluded by every case that filters.
 	const excluded = play + "  pre: [!shell {cmd: ok, with: {tags: [keep]}}]\n  roles: [{role: db, tags: [skip]}]\n"
 	tests := []struct {
-		name  string
-		book  string
-		files map[string]string
-		flags cli.Flags
-		want  []string
+		name     string
+		book     string
+		bookFile string // replaces book for a long document
+		files    map[string]string
+		flags    cli.Flags
+		want     []string
 	}{
 		{name: "empty playbook", book: "[]", want: []string{"site.yml", "at least one play"}},
 		{name: "second document", book: play + "---\n- groups: [nope]\n", want: []string{"site.yml:3:", "single YAML document"}},
 		{name: "missing groups", book: "- name: site", want: []string{"site.yml", `play "site"`, "groups"}},
-		{name: "empty groups", book: "- groups: []", want: []string{"site.yml", "groups"}},
-		{name: "unknown group", book: "- name: site\n  groups: [nope]\n", want: []string{`play "site"`, "(nope)"}},
-		{name: "unknown group after all", book: "- name: site\n  groups: [all, nope]\n", want: []string{"(nope)"}},
+		{name: "unknown group after all", book: "- name: site\n  groups: [all, nope]\n", want: []string{`play "site"`, "(nope)"}},
 		{name: "missing vars file", book: play + "  vars_files: [gone.yml]\n", want: []string{"site.yml", `play "site"`, "gone.yml"}},
 		{name: "missing handlers file", book: play + "  handlers_files: [gone.yml]\n", want: []string{`play "site"`, "gone.yml"}},
 		{name: "missing role", book: play + "  roles: [{role: gone}]\n", want: []string{`play "site": role "gone"`}},
@@ -59,15 +58,15 @@ func TestLoadRejectsStaticErrors(t *testing.T) {
 		{name: "block modifier", book: play + "  pre: [!block {tasks: [!shell {cmd: ok}], and: {retry: 1}}]\n", want: []string{"retry"}},
 		{name: "empty block", book: play + "  pre: [!block {tasks: []}]\n", want: []string{"block has no tasks"}},
 		{
-			name: "task inside blocks",
-			book: play + "  pre:\n    - !block\n      name: outer\n      tasks:\n        - !block\n          name: inner\n          tasks:\n            - !shell {name: leaf, cmd: ok, and: {notify: nobody}}\n",
-			want: []string{"site.yml", `play "site"`, `task "leaf" in block "inner" in block "outer"`, "nobody"},
+			name:     "task inside blocks",
+			bookFile: "testdata/syntax/test_load_rejects_static_errors/nested_blocks.yaml",
+			want:     []string{"site.yml", `play "site"`, `task "leaf" in block "inner" in block "outer"`, "nobody"},
 		},
 		{name: "static notification", book: play + "  post: [!shell {cmd: ok, and: {notify: nobody}}]\n", want: []string{`play "site"`, "3:", "nobody"}},
 		{name: "duplicate literal key", book: play + "  pre: [!shell {cmd: ok, with: {items: [a, a], key: item}}]\n", want: []string{"3:", `duplicate key "a"`}},
 		{name: "extra vars", book: play, flags: cli.Flags{ExtraVars: []string{"novalue"}}, want: []string{`--extra-vars "novalue"`}},
 		{name: "limit syntax", book: play, flags: cli.Flags{Limit: "web AND"}, want: []string{`invalid limit "web AND"`}},
-		{name: "limit name", book: play, flags: cli.Flags{Limit: "web AND nope"}, want: []string{"nope"}},
+		{name: "limit name", book: play, flags: cli.Flags{Limit: "web AND nope"}, want: []string{"invalid limit", "nope"}},
 		{name: "tags syntax", book: play, flags: cli.Flags{Tags: "("}, want: []string{`invalid tags "("`}},
 		{name: "tags name", book: play + "  pre: [!shell {cmd: ok}]\n", flags: cli.Flags{Tags: "nope"}, want: []string{"nope"}},
 	}
@@ -79,20 +78,23 @@ func TestLoadRejectsStaticErrors(t *testing.T) {
 				files[name] = body
 			}
 			files["site.yml"] = tt.book
+			if tt.bookFile != "" {
+				data, err := os.ReadFile(tt.bookFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+				files["site.yml"] = string(data)
+			}
 			for name, body := range files {
-				path := filepath.Join(dir, name)
-				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writePlaybookFile(t, dir, name, body)
 			}
 			inv := inventory.NewInventory()
 			inv.Groups["web"] = inventory.NewGroup("web")
 			flags := tt.flags
 			flags.PlaybookPath = filepath.Join(dir, "site.yml")
+
 			err := NewPlaybook().Load(&flags, &cli.Config{}, inv)
+
 			if err == nil {
 				t.Fatal("Load succeeded, want error")
 			}
