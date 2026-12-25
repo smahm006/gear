@@ -191,27 +191,3 @@ func sshConfig(env []string) (sshConfigFields, error) {
 	}
 	return cfg, nil
 }
-
-// writeKnownHosts pins the guest's own host key to its ssh-config address,
-// bracket-and-port form so it matches regardless of the port vagrant chose.
-func writeKnownHosts(path, host, port, host_key_line string) error {
-	fields := strings.Fields(host_key_line)
-	if len(fields) < 2 {
-		return fmt.Errorf("malformed host key %q", host_key_line)
-	}
-	line := fmt.Sprintf("[%s]:%s %s %s\n", host, port, fields[0], fields[1])
-	return os.WriteFile(path, []byte(line), 0600)
-}
-
-func loadGuestEnv(t *testing.T) guestEnv {
-	t.Helper()
-	raw, ok := os.LookupEnv(guestEnvVar)
-	if !ok {
-		t.Fatal("GEAR_SYSTEM_ENV not set: this test must run under TestMain's child process")
-	}
-	var guest guestEnv
-	if err := json.Unmarshal([]byte(raw), &guest); err != nil {
-		t.Fatalf("decoding guest configuration: %v", err)
-	}
-	return guest
-}

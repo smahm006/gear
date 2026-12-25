@@ -77,6 +77,9 @@
       msg: "{{ .banner }} deployed by {{ .operator_name }}"
       with:
         condition: not .gear_check_mode
+    - !debug
+      name: diagnose banner
+      msg: "diagnostic {{ .banner }}"
     - !shell
       name: service state
       cmd: systemctl is-active {{ .unit }}
