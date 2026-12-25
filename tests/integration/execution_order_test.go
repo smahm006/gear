@@ -59,11 +59,22 @@ func TestCancellation(t *testing.T) {
 		for _, host := range sources {
 			ids[host] = c.env.find(t, host).ID
 		}
-		cancelled := make(chan time.Time, 1)
+		// A fatal load error can end the case before the markers appear.
+		// Join the watcher before removing its directories on every exit.
+		var cancelled time.Time
+		done := make(chan struct{})
+		t.Cleanup(func() { <-done })
 		go func() {
-			defer func() { cancelled <- time.Now(); cancel() }()
+			defer func() {
+				cancelled = time.Now()
+				cancel()
+				close(done)
+			}()
 			for _, host := range sources {
 				if err := await(ctx, ids[host], c.dirs[host]+"/started"); err != nil {
+					if ctx.Err() != nil {
+						return
+					}
 					t.Errorf("%s never started: %v", host, err)
 					return
 				}
@@ -75,7 +86,8 @@ func TestCancellation(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("Run = %v, want context cancelled", err)
 		}
-		if waited := time.Since(<-cancelled); waited > 10*time.Second {
+		<-done
+		if waited := time.Since(cancelled); waited > 10*time.Second {
 			t.Errorf("Run returned %v after cancellation", waited)
 		}
 		for _, host := range sources {
