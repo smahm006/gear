@@ -14,48 +14,35 @@ import (
 )
 
 func TestSharedTargetExclusion(t *testing.T) {
-	tests := []struct {
-		name, lock, forks string
-		overlap           bool
-	}{
-		{name: "one target", lock: "shared", forks: "20"},
-		{name: "separate targets", lock: "own", forks: "20", overlap: true},
-		{name: "one fork", lock: "own", forks: "1"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			forBothOrdersShared(t, func(t *testing.T, c coordination) {
-				c.run(t, "testdata/exclusion.yml", "--forks", tc.forks, "--extra-vars", "lock="+tc.lock)
-				log := c.lines(t, shared, "log")
-				if got := slices.Contains(log, "overlap"); got != tc.overlap {
-					t.Fatalf("overlap = %t, want %t; log %q", got, tc.overlap, log)
-				}
-				if tc.overlap {
-					return
-				}
-				if len(log) != 6 {
-					t.Fatalf("log = %q, want three critical sections", log)
-				}
-				var entered []string
-				for i := 0; i < len(log); i += 2 {
-					name, ok := strings.CutPrefix(log[i], "enter ")
-					if !ok || log[i+1] != "exit "+name {
-						t.Errorf("log = %q, want each section to exit before the next enters", log)
-					}
-					entered = append(entered, name)
-				}
-				slices.Sort(entered)
-				if want := []string{"controller", "web01", "web02"}; !slices.Equal(entered, want) {
-					t.Errorf("sections = %v, want %v", entered, want)
-				}
-			})
-		})
-	}
+	forBothOrdersShared(t, func(t *testing.T, c coordination) {
+		c.run(t, "testdata/delegation/test_shared_target_exclusion.yaml", "--forks", "20")
+
+		if apart := c.lines(t, shared, "apart/log"); !slices.Contains(apart, "overlap") {
+			t.Errorf("separate targets log = %q, want an overlap", apart)
+		}
+		log := c.lines(t, shared, "log")
+		if len(log) != 6 {
+			t.Fatalf("log = %q, want three critical sections", log)
+		}
+		var entered []string
+		for i := 0; i < len(log); i += 2 {
+			name, ok := strings.CutPrefix(log[i], "enter ")
+			if !ok || log[i+1] != "exit "+name {
+				t.Errorf("log = %q, want each section to exit before the next enters", log)
+			}
+			entered = append(entered, name)
+		}
+		slices.Sort(entered)
+		if want := []string{"controller", "web01", "web02"}; !slices.Equal(entered, want) {
+			t.Errorf("sections = %v, want %v", entered, want)
+		}
+	})
 }
 
 func TestDelegatedResultsBelongToSource(t *testing.T) {
 	forBothOrdersShared(t, func(t *testing.T, c coordination) {
-		got, err := c.try(t, "testdata/ownership.yml")
+		got, err := c.try(t, "testdata/delegation/test_delegated_results_belong_to_source.yaml")
+
 		var stopped *tasks.NoLiveHostsError
 		if !errors.As(err, &stopped) || stopped.Task != "stop" {
 			t.Fatalf("Run = %v, want the abort to end the playbook", err)
