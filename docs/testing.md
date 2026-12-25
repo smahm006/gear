@@ -180,6 +180,26 @@ profile outside the repository.
 
 Investigate missed behaviours and record meaningful changes. Approved cuts
 can lower coverage. There is no percentage threshold or parity requirement.
-Use inexpensive Go and shell lint checks for objective rules such as case
-stems, approved paths, direct dependencies and production imports. Reviewers
-judge feature ownership, singular names, necessity and duplication.
+
+## What lint checks
+
+`make lint` rejects mechanical violations and names the file and the rule.
+
+| Rule | What fails |
+| --- | --- |
+| Support files | A test file whose name suggests helpers, fixtures, doubles or utilities and is not in `TEST_SUPPORT` in the `Makefile`. |
+| Entry points | `TestMain` in a file outside `TEST_MAINS`. |
+| Data location | A file directly under `testdata/`, without a feature directory. |
+| Data names | A document or case directory not named after a test function in the same package, including data left behind by a rename. |
+| Case stems | More than three lowercase words. YAML inputs at case level must end in `.yaml`. Files inside a case directory keep the names their loader needs. |
+| Test dependencies | A test importing a third-party package that no production code imports. |
+| Production imports | Production code importing `testing`, `net/http/httptest` or anything under `tests/`. |
+
+`SHARED_TESTDATA` exempts the deployment tree that both system workflows use.
+Changing any of these three lists needs owner approval.
+
+Lint does not judge what a file or case means. Reviewers check feature
+ownership, singular feature names, what a support file contains, whether a
+double is named for its behaviour, necessity and duplication. They also
+check test support declared in a feature file, since lint only sees its
+filename.
