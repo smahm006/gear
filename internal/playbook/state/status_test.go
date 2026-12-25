@@ -10,17 +10,9 @@ import (
 	"github.com/smahm006/gear/internal/variables"
 )
 
-func writeInventory(t *testing.T, contents string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "inventory.yml")
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
-		t.Fatalf("writeInventory: %v", err)
-	}
-	return path
-}
-
-func TestRunStatusWarningsDeterministic(t *testing.T) {
-	yaml := `
+func TestRunStatusWarnings(t *testing.T) {
+	t.Run("stable order", func(t *testing.T) {
+		yaml := `
 servers:
   vars:
     a: group-a
@@ -43,26 +35,31 @@ servers:
         b: host-c-b
         c: host-c-c
 `
-	inv := inventory.NewInventory()
-	if err := inv.Load(writeInventory(t, yaml)); err != nil {
-		t.Fatalf("Inventory.Load: %v", err)
-	}
+		path := filepath.Join(t.TempDir(), "inventory.yml")
+		if err := os.WriteFile(path, []byte(yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		inv := inventory.NewInventory()
+		if err := inv.Load(path); err != nil {
+			t.Fatalf("Inventory.Load: %v", err)
+		}
 
-	playVars := map[string]interface{}{"a": "play-a", "b": "play-b", "c": "play-c"}
-	extraVars := map[string]interface{}{"a": "extra-a", "b": "extra-b", "c": "extra-c"}
+		playVars := map[string]interface{}{"a": "play-a", "b": "play-b", "c": "play-c"}
+		extraVars := map[string]interface{}{"a": "extra-a", "b": "extra-b", "c": "extra-c"}
 
-	var first []variables.DuplicateWarning
-	for i := 0; i < 100; i++ {
-		status := NewRunStatus(inv.Hosts, variables.Sources{Inline: playVars, Extra: extraVars}, nil)
-		if i == 0 {
-			first = status.Warnings
-			if len(first) == 0 {
-				t.Fatal("expected duplicate-tier warnings, got none")
+		var first []variables.DuplicateWarning
+		for i := 0; i < 100; i++ {
+			status := NewRunStatus(inv.Hosts, variables.Sources{Inline: playVars, Extra: extraVars}, nil)
+			if i == 0 {
+				first = status.Warnings
+				if len(first) == 0 {
+					t.Fatal("expected duplicate-tier warnings, got none")
+				}
+				continue
 			}
-			continue
+			if !slices.Equal(first, status.Warnings) {
+				t.Fatalf("run %d: Warnings = %v, want %v (same as run 0)", i, status.Warnings, first)
+			}
 		}
-		if !slices.Equal(first, status.Warnings) {
-			t.Fatalf("run %d: Warnings = %v, want %v (same as run 0)", i, status.Warnings, first)
-		}
-	}
+	})
 }
