@@ -139,3 +139,24 @@ func decodeAnd(t *testing.T, doc string) (*And, error) {
 	err := yamlx.Unmarshal("", []byte(doc), &holder)
 	return holder.And, err
 }
+
+func decodeSet(t *testing.T, doc string) (*Set, error) {
+	t.Helper()
+	var holder struct {
+		Set *Set `yaml:"set"`
+	}
+	err := yamlx.Unmarshal("", []byte(doc), &holder)
+	if err != nil {
+		return nil, err
+	}
+	return holder.Set, nil
+}
+
+func mustDecodeSet(t *testing.T, doc string) *Set {
+	t.Helper()
+	m, err := decodeSet(t, doc)
+	if err != nil {
+		t.Fatalf("decodeSet(%q): %v", doc, err)
+	}
+	return m
+}
