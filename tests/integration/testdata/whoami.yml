@@ -1,8 +1,0 @@
-- name: whoami
-  groups: [targets]
-  pre:
-    - !shell
-      name: whoami
-      cmd: hostname
-      report:
-        changed: false
