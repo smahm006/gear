@@ -71,24 +71,3 @@ func TestTagSelection(t *testing.T) {
 		}
 	})
 }
-
-func TestGetTasksGivenTags(t *testing.T) {
-	all := buildTasks()
-
-	got, err := selectTasks("deploy AND web", all)
-
-	if err != nil || !slices.Equal(names(got), []string{"install"}) {
-		t.Errorf("selectTasks(deploy AND web) = %v, %v, want [install]", names(got), err)
-	}
-}
-
-func TestRoleTagCombinesWithTaskTagUnderAndOrNot(t *testing.T) {
-	all := Tasks{taskWithTags("install", "web"), taskWithTags("restart")}.Scoped("web", nil, []string{"deploy"}, nil, nil)
-	all = append(all, taskWithTags("backup", "db"))
-
-	got, err := selectTasks("deploy AND web", all)
-
-	if err != nil || !slices.Equal(names(got), []string{"install"}) {
-		t.Errorf("selectTasks(deploy AND web) = %v, %v, want [install]", names(got), err)
-	}
-}

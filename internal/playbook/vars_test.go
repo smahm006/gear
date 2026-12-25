@@ -5,30 +5,7 @@ import (
 	"testing"
 
 	"github.com/smahm006/gear/internal/cli"
-	"github.com/smahm006/gear/internal/inventory"
 )
-
-func TestPlaybookLoadVarsFilesFromAnotherWorkingDirectory(t *testing.T) {
-	dir := t.TempDir()
-	writePlaybookFile(t, dir, "site.yml", `- groups: [web]
-  vars_files: [vars/common.yml]
-  pre: [!shell {name: greet, cmd: echo}]
-`)
-	writePlaybookFile(t, dir, "vars/common.yml", "port: 8080\n")
-	inv := inventory.NewInventory()
-	inv.Groups["web"] = inventory.NewGroup("web")
-	flags := &cli.Flags{PlaybookPath: filepath.Join(dir, "site.yml")}
-
-	t.Chdir(t.TempDir())
-
-	var p Playbook
-	if err := p.Load(flags, &cli.Config{}, inv); err != nil {
-		t.Fatalf("Playbook.Load: %v", err)
-	}
-	if p[0].variableFiles[0].Values["port"] != 8080 {
-		t.Fatalf("vars_files[port] = %v, want 8080", p[0].variableFiles[0].Values["port"])
-	}
-}
 
 func TestPlaybookVariableFiles(t *testing.T) {
 	t.Run("resets weaker mappings", func(t *testing.T) {

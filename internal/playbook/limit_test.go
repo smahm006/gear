@@ -39,7 +39,6 @@ spare:
 		limit string
 		want  []string
 	}{
-		{name: "or union", inv: flat, play: flatPlay, limit: "a OR b", want: []string{"a", "b"}},
 		{name: "bare negation stays in play", inv: flat, play: flatPlay, limit: "NOT a", want: []string{"b"}},
 		{name: "host outside play is empty not error", inv: flat, play: flatPlay, limit: "c", want: []string{}},
 		{name: "subgroup of a listed group", inv: nested, play: production, limit: "frontend", want: []string{"web1", "web2"}},

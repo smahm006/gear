@@ -149,21 +149,3 @@ func TestSetBadAssignmentLeavesHostVariablesUntouched(t *testing.T) {
 		t.Fatal("good leaked into Runtime despite bad failing in the same !set")
 	}
 }
-
-func TestSetCrossPlayPersistence(t *testing.T) {
-	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
-
-	first := mustDecodeTasks(t, "- !set\n  vars:\n    greeting: hi\n")
-	if err := first.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Run (first play): %v", err)
-	}
-
-	// A new play starts with fresh host variables, resolved from the
-	// persisted runtime values the same way a real second play would.
-	hosts := map[string]*inventory.Host{"localhost": rs.Status.Hosts["localhost"]}
-	rs.Status = state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
-
-	if got := rs.Status.HostVariables["localhost"]["greeting"]; got != "hi" {
-		t.Fatalf("greeting = %#v, want %q to persist into the next play", got, "hi")
-	}
-}

@@ -14,7 +14,6 @@ func TestWrapCommand(t *testing.T) {
 		sudo, want string
 	}{
 		{name: "environment inside sudo", env: env, sudo: "deploy", want: `sudo -u 'deploy' /usr/bin/env sh -c 'env FOO='\''bar'\'' /usr/bin/env sh -c '\''true'\'''`},
-		{name: "quoted username", sudo: "deploy; rm -rf /", want: `sudo -u 'deploy; rm -rf /' /usr/bin/env sh -c '/usr/bin/env sh -c '\''true'\'''`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

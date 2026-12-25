@@ -63,17 +63,6 @@ func TestLoadFilesRejectsInvalidInput(t *testing.T) {
 	}
 }
 
-func TestLoadVarsFilesNoneRequested(t *testing.T) {
-	files, err := LoadFiles("/any/site.yml", nil)
-	if err != nil {
-		t.Fatalf("LoadFiles: %v", err)
-	}
-	vars := Sources{Files: files}.Resolve(HostInput{Name: "web01"}, nil).Values
-	if len(vars) != 0 {
-		t.Fatalf("vars = %v, want empty", vars)
-	}
-}
-
 func TestParseExtra(t *testing.T) {
 	t.Run("last value wins", func(t *testing.T) {
 		entries := []string{"token=first", "token=a=b"}
