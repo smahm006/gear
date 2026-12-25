@@ -80,20 +80,20 @@ func TestFiftyHosts(t *testing.T) {
 	}
 }
 
-// persistentFailureModule tracks attempts and peak concurrency while one host keeps
+// persistentFailureModuleSpy tracks attempts and peak concurrency while one host keeps
 // failing.
-type persistentFailureModule struct {
+type persistentFailureModuleSpy struct {
 	mu           sync.Mutex
 	failHost     string
 	calls        map[string]int
 	active, peak int
 }
 
-func (m *persistentFailureModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *persistentFailureModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
 	return &exchange.TaskRequest{Type: exchange.Execute}, nil
 }
 
-func (m *persistentFailureModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+func (m *persistentFailureModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	host, _ := vars["host"].(string)
 	m.mu.Lock()
 	m.active++
@@ -120,31 +120,21 @@ func (m *persistentFailureModule) Execute(ctx context.Context, conn connection.C
 	return resp, nil
 }
 
-func (m *persistentFailureModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+func (m *persistentFailureModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	panic("not used")
 }
-func (m *persistentFailureModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+func (m *persistentFailureModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	panic("not used")
 }
-func (m *persistentFailureModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+func (m *persistentFailureModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	panic("not used")
-}
-
-func newRetryScaleHosts(n int) ([]*engine.Host, string) {
-	hosts := make([]*engine.Host, n)
-	for i := range hosts {
-		name := fmt.Sprintf("host-%02d", i)
-		hosts[i] = &engine.Host{Name: name, Conn: connection.NewAbsent(), Vars: map[string]interface{}{"host": name}}
-	}
-	return hosts, hosts[0].Name
 }
 
 func TestFiftyHostsWithRetries(t *testing.T) {
 	const forks = 20
 	const hostCount = 50
+	const failHost = "host-00"
 
-	// Only task order guarantees that peers wait for the final retry before
-	// advancing.
 	cases := []struct {
 		name          string
 		onFailure     exchange.Disposition
@@ -152,28 +142,26 @@ func TestFiftyHostsWithRetries(t *testing.T) {
 		wantSecond    int // second task runs on the failing host
 		wantSurvivors int
 	}{
-		{name: "fail", onFailure: exchange.Drop, wantFailed: []string{"host-00"}, wantSurvivors: hostCount - 1},
+		{name: "fail", onFailure: exchange.Drop, wantFailed: []string{failHost}, wantSurvivors: hostCount - 1},
 		{name: "ignore", onFailure: exchange.Ignore, wantSecond: 1, wantSurvivors: hostCount},
 	}
 
-	runOnce := func(t *testing.T, strategy engine.Strategy, onFailure exchange.Disposition) (failed map[string]error, second *scaleCountingModule, m *persistentFailureModule, failHost string, hosts []*engine.Host) {
+	runOnce := func(t *testing.T, strategy engine.Strategy, onFailure exchange.Disposition) (map[string]error, *scaleCountingModuleSpy) {
 		t.Helper()
-		hosts, failHost = newRetryScaleHosts(hostCount)
-		m = &persistentFailureModule{failHost: failHost}
-		second = &scaleCountingModule{}
+		hosts := make([]*engine.Host, hostCount)
+		for i := range hosts {
+			name := fmt.Sprintf("host-%02d", i)
+			hosts[i] = &engine.Host{Name: name, Conn: connection.NewAbsent(), Vars: map[string]any{"host": name}}
+		}
+		m := &persistentFailureModuleSpy{failHost: failHost}
+		second := &scaleCountingModuleSpy{}
 		tasks := []engine.Task{
 			{Name: "first", Module: m, Retries: 5, Delay: time.Second, OnFailure: onFailure},
 			{Name: "second", Module: second},
 		}
-		failed = engine.Run(t.Context(), hosts, tasks, engine.Options{Forks: forks, Strategy: strategy}, func(engine.TaskOutcome) {})
-		return failed, second, m, failHost, hosts
-	}
 
-	assertAttempts := func(t *testing.T, m *persistentFailureModule, failHost string, hosts []*engine.Host) {
-		t.Helper()
-		if m.peak > forks {
-			t.Fatalf("peak concurrent calls = %d, want <= %d", m.peak, forks)
-		}
+		failed := engine.Run(t.Context(), hosts, tasks, engine.Options{Forks: forks, Strategy: strategy}, func(engine.TaskOutcome) {})
+
 		if m.peak != forks {
 			t.Fatalf("peak concurrent calls = %d, want exactly %d", m.peak, forks)
 		}
@@ -188,18 +176,18 @@ func TestFiftyHostsWithRetries(t *testing.T) {
 				t.Errorf("%s attempts = %d, want 1", h.Name, got)
 			}
 		}
+		return failed, second
 	}
 
 	for _, strategy := range []engine.Strategy{engine.TaskOrder, engine.HostOrder} {
 		for _, tc := range cases {
 			t.Run(strategy.String()+"/"+tc.name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
-					failed, second, m, failHost, hosts := runOnce(t, strategy, tc.onFailure)
+					failed, second := runOnce(t, strategy, tc.onFailure)
 
 					if got := slices.Sorted(maps.Keys(failed)); !slices.Equal(got, tc.wantFailed) {
 						t.Fatalf("failed hosts = %v, want %v (failed = %v)", got, tc.wantFailed, failed)
 					}
-					assertAttempts(t, m, failHost, hosts)
 					if got := second.Count(); got != tc.wantSurvivors {
 						t.Fatalf("second task ran %d times, want %d (only survivors)", got, tc.wantSurvivors)
 					}
@@ -213,12 +201,11 @@ func TestFiftyHostsWithRetries(t *testing.T) {
 
 	t.Run("task/abort", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			failed, second, m, failHost, hosts := runOnce(t, engine.TaskOrder, exchange.Abort)
+			failed, second := runOnce(t, engine.TaskOrder, exchange.Abort)
 
 			if len(failed) != hostCount {
 				t.Fatalf("failed = %d hosts, want all %d dropped by the abort", len(failed), hostCount)
 			}
-			assertAttempts(t, m, failHost, hosts)
 			if got := second.Count(); got != 0 {
 				t.Fatalf("second task ran %d times, want 0 - task order's barrier must prevent it everywhere", got)
 			}
@@ -227,25 +214,22 @@ func TestFiftyHostsWithRetries(t *testing.T) {
 
 	t.Run("host/abort", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			failed, _, m, failHost, hosts := runOnce(t, engine.HostOrder, exchange.Abort)
+			failed, _ := runOnce(t, engine.HostOrder, exchange.Abort)
 
 			if _, ok := failed[failHost]; !ok {
 				t.Fatalf("failed = %v, want %q present - abort still drops the host that exhausted its retries", failed, failHost)
 			}
-			assertAttempts(t, m, failHost, hosts)
 		})
 	})
 }
 
-// scaleCountingModule records how many times Execute ran per host, with no other
-// behaviour - this file's own package (engine_test) cannot reach the
-// internal countingModuleSpy fake the engine package's own tests use.
-type scaleCountingModule struct {
+// scaleCountingModuleSpy counts second-task executions on each host.
+type scaleCountingModuleSpy struct {
 	mu    sync.Mutex
 	calls map[string]int
 }
 
-func (m *scaleCountingModule) Count() int {
+func (m *scaleCountingModuleSpy) Count() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	total := 0
@@ -255,11 +239,11 @@ func (m *scaleCountingModule) Count() int {
 	return total
 }
 
-func (m *scaleCountingModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *scaleCountingModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
 	return &exchange.TaskRequest{Type: exchange.Execute}, nil
 }
 
-func (m *scaleCountingModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+func (m *scaleCountingModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	host, _ := vars["host"].(string)
 	m.mu.Lock()
 	if m.calls == nil {
@@ -272,12 +256,12 @@ func (m *scaleCountingModule) Execute(ctx context.Context, conn connection.Conne
 	return resp, nil
 }
 
-func (m *scaleCountingModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+func (m *scaleCountingModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	panic("not used")
 }
-func (m *scaleCountingModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+func (m *scaleCountingModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	panic("not used")
 }
-func (m *scaleCountingModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+func (m *scaleCountingModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	panic("not used")
 }
