@@ -76,3 +76,11 @@ func stubDiscovery(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 }
+
+func hostWithGearSudo(name string, value any) *inventory.Host {
+	h := inventory.NewHost(name)
+	if value != nil {
+		h.Variables["gear_sudo"] = value
+	}
+	return h
+}

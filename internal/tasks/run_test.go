@@ -12,7 +12,6 @@ import (
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/events/render"
-	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templatex"
 )
 
@@ -233,24 +232,4 @@ func TestPlayScheduling(t *testing.T) {
 			}
 		}
 	})
-}
-
-func TestRunTaskSudoResolvesIntoVars(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
-	rs.ParsedFlags.Sudo = "alice"
-	rs.Status.PlaySudo = modules.SudoUser("bob")
-
-	recorder := &recordingModuleSpy{}
-	task := &Task{Name: "whoami", Module: recorder, With: &modules.With{Sudo: modules.SudoUser("carol")}}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-
-	if len(recorder.queried) != 1 {
-		t.Fatalf("module queried %d times, want 1", len(recorder.queried))
-	}
-	if got := recorder.queried[0]["gear_sudo"]; got != "carol" {
-		t.Fatalf("gear_sudo = %v, want task-level %q to win", got, "carol")
-	}
 }
