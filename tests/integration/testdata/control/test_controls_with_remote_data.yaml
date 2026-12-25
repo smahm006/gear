@@ -20,6 +20,10 @@
         settings:
           enabled: "{{ eq .gear_facts.os_type \"linux\" }}"
           label: "node {{ .gear_facts.hostname }}"
+    - !set
+      name: own
+      vars:
+        token: "{{ .me }} on {{ .gear_facts.hostname }}"
     - !assert
       name: platform
       all:
@@ -44,9 +48,34 @@
       and:
         errors: ignore
 
+# The same names are set away from the sources to show they stay per host.
+- name: overwrite names on the controller
+  groups: [control]
+  pre:
+    - !set
+      name: unrelated
+      vars:
+        token: controller token
+        workers: 1
+        settings:
+          label: controller label
+
 - name: keep runtime values
   groups: [targets]
   pre:
     - !debug
       name: persisted
-      msg: "{{ .gear_facts.hostname }}{{ if not .gear_check_mode }} {{ .workers }} {{ .settings.label }}{{ end }}"
+      msg: "{{ .gear_facts.hostname }} {{ .token }}{{ if not .gear_check_mode }} {{ .workers }} {{ .settings.label }}{{ end }}"
+    - !debug
+      name: recalled
+      vars: [gathered, cpu]
+    # Saved apart from the restricted gather, which would hide a missing field.
+    - !facts
+      name: discover
+      save: discovered
+    - !debug
+      name: full
+      vars: [discovered]
+    - !echo
+      name: consume
+      msg: "{{ .cpu.out }}"
