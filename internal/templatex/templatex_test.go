@@ -2,21 +2,27 @@ package templatex
 
 import "testing"
 
-func TestRenderDoesNotEscape(t *testing.T) {
-	vars := map[string]interface{}{"value": `& < > ' "`}
-	got, err := Render("{{.value}}", vars)
-	if err != nil {
-		t.Fatalf("Render: %v", err)
-	}
-	want := `& < > ' "`
-	if got != want {
-		t.Errorf("Render = %q, want %q (html-escaped)", got, want)
-	}
-}
+func TestRender(t *testing.T) {
+	t.Run("no escaping", func(t *testing.T) {
+		vars := map[string]any{"value": `& < > ' "`}
 
-func TestRenderUndefinedVariableErrors(t *testing.T) {
-	_, err := Render("{{.missing}}", map[string]interface{}{"present": "x"})
-	if err == nil {
-		t.Fatal("expected an error for an undefined variable, got none")
-	}
+		got, err := Render("{{.value}}", vars)
+
+		if err != nil {
+			t.Fatalf("Render: %v", err)
+		}
+		if want := `& < > ' "`; got != want {
+			t.Errorf("Render = %q, want %q unescaped", got, want)
+		}
+	})
+
+	t.Run("undefined variable", func(t *testing.T) {
+		vars := map[string]any{"present": "x"}
+
+		got, err := Render("{{.missing}}", vars)
+
+		if err == nil {
+			t.Errorf("Render(.missing) = %q, want an error", got)
+		}
+	})
 }
