@@ -35,9 +35,9 @@ func TestDeploymentConverges(t *testing.T) {
 
 			absent := d.state(t)
 			checked := d.run(t, append(args, "--syntax-check")...)
-			if checked.code != 0 || checked.stderr != "" || checked.records != nil ||
+			if checked.code != 0 || checked.stderr != "" || len(checked.records) != 0 ||
 				checked.stdout != "syntax check passed: "+playbook+"\n" {
-				t.Fatalf("syntax check = %+v", checked)
+				t.Fatalf("syntax check exit = %d, stdout %q, stderr %q, log records %d", checked.code, checked.stdout, checked.stderr, len(checked.records))
 			}
 
 			preview := d.run(t, append(args, "--check")...)
@@ -51,8 +51,11 @@ func TestDeploymentConverges(t *testing.T) {
 			applied := d.run(t, order.apply_args...)
 			assertSucceeded(t, applied)
 			assertVerdicts(t, applied, "operator file", "changed")
-			if got := applied.messages("task_debug"); got != nil || strings.Contains(applied.stdout, diagnostic) {
-				t.Errorf("default apply showed diagnostics %q:\n%s", got, applied.stdout)
+			if strings.Contains(applied.stdout, diagnostic) {
+				t.Errorf("default apply printed %q on stdout", diagnostic)
+			}
+			if len(applied.ofKind("task_debug")) != 0 || strings.Contains(applied.log, diagnostic) {
+				t.Error("default apply logged a debug event or diagnostic text")
 			}
 			assertChanged(t, applied, []string{
 				"configuration content", "configuration file", "directory",
@@ -150,6 +153,10 @@ func TestDeploymentRecovers(t *testing.T) {
 			recovered := d.run(t, args...)
 			assertSucceeded(t, recovered)
 			assertChanged(t, recovered, nil)
+			// The service was already active before recovery. Require the final play to run.
+			if got := recovered.verdicts()["service state"]; !slices.Equal(got, []string{"ok"}) {
+				t.Errorf("recovered service state verdicts = %q, want [ok]", got)
+			}
 			d.assertConverged(t, "restart", "wrote", "restart")
 		})
 	}

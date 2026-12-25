@@ -67,7 +67,7 @@ func (d deployment) sudo(t *testing.T, script string) string {
 func (d deployment) state(t *testing.T) string {
 	t.Helper()
 	return d.sudo(t, fmt.Sprintf(`for p in %[1]s %[1]s/app.conf %[1]s/loaded %[1]s/journal %[2]s /etc/systemd/system/%[3]s; do
-  stat -c '%%n %%a %%U %%s %%y' "$p" 2>/dev/null || echo "$p absent"
+  stat -c '%%n %%f %%a %%U %%s %%y' "$p" 2>/dev/null || echo "$p absent"
 done
 echo "active=$(systemctl is-active %[3]s)"
 systemctl show -p MainPID -p ExecMainStartTimestampMonotonic %[3]s`, d.root, d.operatorFile, d.unit))
@@ -77,7 +77,8 @@ systemctl show -p MainPID -p ExecMainStartTimestampMonotonic %[3]s`, d.root, d.o
 // writes and handler restarts happened.
 func (d deployment) assertConverged(t *testing.T, journal ...string) {
 	t.Helper()
-	got := d.sudo(t, fmt.Sprintf(`stat -c '%%a %%U' %[1]s/app.conf %[2]s
+	got := d.sudo(t, fmt.Sprintf(`test -f %[2]s || { echo "expected regular operator file %[2]s"; exit 1; }
+stat -c '%%a %%U' %[1]s/app.conf %[2]s
 cat %[1]s/app.conf %[1]s/loaded
 systemctl is-active %[3]s
 echo journal: $(cat %[1]s/journal)`, d.root, d.operatorFile, d.unit))

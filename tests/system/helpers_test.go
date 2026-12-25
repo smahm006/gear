@@ -3,7 +3,6 @@
 package system_test
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -39,6 +38,7 @@ type record struct {
 type outcome struct {
 	code           int
 	stdout, stderr string
+	log            string
 	records        []record
 }
 
@@ -68,36 +68,32 @@ func gearRun(t *testing.T, e guestEnv, inventory, book string, args ...string) o
 		t.Fatalf("running gear: %v\n%s", errors.Join(err, ctx.Err()), stderr.String())
 	}
 	got := outcome{code: cmd.ProcessState.ExitCode(), stdout: stdout.String(), stderr: stderr.String()}
-	got.records = readLog(t, log_path)
+	got.log, got.records = readLog(t, log_path)
 	return got
 }
 
 // readLog decodes the JSON-lines log. A run that stops before scheduling
 // writes none.
-func readLog(t *testing.T, path string) []record {
+func readLog(t *testing.T, path string) (string, []record) {
 	t.Helper()
-	file, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		t.Fatalf("opening log: %v", err)
+		t.Fatalf("reading log: %v", err)
 	}
-	defer file.Close()
 
+	log := string(data)
 	var records []record
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
+	for line := range strings.Lines(log) {
 		var r record
-		if err := json.Unmarshal(scanner.Bytes(), &r); err != nil {
-			t.Fatalf("parsing log line %q: %v", scanner.Text(), err)
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatalf("parsing log line %d: %v", len(records)+1, err)
 		}
 		records = append(records, r)
 	}
-	if err := scanner.Err(); err != nil {
-		t.Fatalf("reading log: %v", err)
-	}
-	return records
+	return log, records
 }
 
 // ofKind returns the records of one kind, in order.
