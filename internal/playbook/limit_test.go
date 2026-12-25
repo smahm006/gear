@@ -86,7 +86,7 @@ func TestPlaybookLimitSelection(t *testing.T) {
 		{limit: "gc"},
 	} {
 		t.Run(tc.limit, func(t *testing.T) {
-			path := writeSite(t, t.TempDir(), "- groups: [ga, gb]\n")
+			path := writePlaybookFile(t, t.TempDir(), "site.yml", "- groups: [ga, gb]\n")
 			rs := buildThreeHostRunState(t, path, nil)
 			rs.ParsedFlags.Limit = tc.limit
 			book := NewPlaybook()
