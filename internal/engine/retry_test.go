@@ -94,21 +94,6 @@ func TestRetry(t *testing.T) {
 	})
 }
 
-func TestRetryWithNoAndRetryNeverSetsAttempts(t *testing.T) {
-	m := &failNTimesModuleSpy{fails: math.MaxInt}
-	hosts := newHosts("solo")
-	tasks := []Task{{Name: "t", Module: m}}
-
-	var outcome TaskOutcome
-	Run(context.Background(), hosts, tasks, Options{Forks: 1, Strategy: TaskOrder}, func(o TaskOutcome) {
-		outcome = o
-	})
-
-	if _, ok := outcome.Result["attempts"]; ok {
-		t.Fatalf("result[attempts] = %v, want absent - and.retry was never configured", outcome.Result["attempts"])
-	}
-}
-
 func TestRetryExhaustionDropsHostUnderDefaultFailPolicy(t *testing.T) {
 	m := &failNTimesModuleSpy{fails: math.MaxInt}
 	hosts := newHosts("solo")

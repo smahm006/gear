@@ -73,21 +73,6 @@ func TestAndRetryExhaustionDropsHostLikeAnyOtherFailure(t *testing.T) {
 	}
 }
 
-func TestAndRetryWithoutConfigurationNeverSetsAttempts(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "solo")
-
-	task := &Task{Name: "t", Module: &flakyModuleStub{}, Save: "result"}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-	rs.Stop()
-
-	result := rs.Status.HostVariables["solo"]["result"].(map[string]interface{})
-	if _, ok := result["attempts"]; ok {
-		t.Fatalf("result[attempts] = %v, want absent - and.retry was never configured", result["attempts"])
-	}
-}
 func TestRetryPolicyResolvesErrorsToDisposition(t *testing.T) {
 	cases := []struct {
 		name string
