@@ -1,0 +1,6 @@
+- groups: [web]
+  pre:
+    - !shell {name: boom, cmd: "exit 1", and: {errors: abort}}
+- groups: [web]
+  pre:
+    - !shell {name: touch, cmd: "touch '{{ .marker }}'"}

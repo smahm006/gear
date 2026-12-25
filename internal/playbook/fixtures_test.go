@@ -118,3 +118,20 @@ func buildThreeHostRunState(t *testing.T, playbook_path string, extra_vars []str
 	t.Cleanup(rs.Stop)
 	return rs
 }
+
+// writeRoleFile drops a role.yml at <base>/roles/<name>/role.yml plus a
+// single shell task rendering {{.who}} and saving it under "result".
+func writeRoleFile(t *testing.T, base, name, roleYAML string) {
+	t.Helper()
+	dir := filepath.Join(base, "roles", name)
+	if err := os.MkdirAll(filepath.Join(dir, "tasks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "role.yml"), []byte(roleYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	task := "- !shell {name: render, cmd: \"printf %s {{.who}}\", save: result}\n"
+	if err := os.WriteFile(filepath.Join(dir, "tasks", "main.yml"), []byte(task), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

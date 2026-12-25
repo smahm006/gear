@@ -1,0 +1,4 @@
+name: r
+tasks: [main.yml]
+defaults: {b: defaults, c: defaults, d: defaults}
+vars: {c: vars, d: vars}

@@ -1,0 +1,3 @@
+- groups: [web]
+  defaults: {a: play, b: play, c: play, d: play}
+  roles: [{role: r, vars: {d: entry}}]

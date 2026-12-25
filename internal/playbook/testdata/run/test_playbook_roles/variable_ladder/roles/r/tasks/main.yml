@@ -1,0 +1,1 @@
+- !shell {name: render, cmd: "printf %s {{.d}}/{{.c}}/{{.b}}/{{.a}}", save: result}
