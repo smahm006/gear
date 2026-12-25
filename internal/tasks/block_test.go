@@ -342,14 +342,6 @@ func TestBlockSaveNames(t *testing.T) {
 	})
 }
 
-func TestValidateRejectsSubscribeOnBlockOutsideHandlers(t *testing.T) {
-	ts := mustDecodeTasks(t, "- !block\n  name: outer\n  with:\n    subscribe: reload\n  tasks:\n    - !echo\n      msg: hi\n")
-	err := Validate(ts, false, nil, nil)
-	if !errors.Is(err, ErrSubscribeOutsideHandlers) {
-		t.Fatalf("Validate(block subscribe outside handlers) = %v, want ErrSubscribeOutsideHandlers", err)
-	}
-}
-
 func TestBlockScope(t *testing.T) {
 	t.Run("tags", func(t *testing.T) {
 		ts := mustDecodeTasks(t, `

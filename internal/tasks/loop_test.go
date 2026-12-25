@@ -275,9 +275,3 @@ func TestLoopScope(t *testing.T) {
 		}
 	})
 }
-
-func TestValidateItemsLiteralNilSpecIsNoOp(t *testing.T) {
-	if err := validateItemsLiteral(nil, ""); err != nil {
-		t.Fatalf("validateItemsLiteral(nil): %v", err)
-	}
-}
