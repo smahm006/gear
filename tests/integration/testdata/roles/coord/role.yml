@@ -1,3 +1,0 @@
-name: coord
-tasks: [main.yml]
-handlers: [main.yml]

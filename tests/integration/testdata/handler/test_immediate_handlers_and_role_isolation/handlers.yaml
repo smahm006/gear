@@ -1,6 +1,6 @@
 - name: deliver immediately
   groups: [targets]
-  handlers_files: [handlers/shared.yml]
+  handlers_files: [handlers/shared.yaml]
   roles:
     - role: coord
       vars: {site: a}

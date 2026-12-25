@@ -9,7 +9,8 @@ import (
 
 func TestImmediateHandlersAndRoleIsolation(t *testing.T) {
 	forBothOrdersShared(t, func(t *testing.T, c coordination) {
-		c.run(t, "testdata/handlers.yml")
+		c.run(t, "testdata/handler/test_immediate_handlers_and_role_isolation/handlers.yaml")
+
 		want := []string{
 			"task a", "private a", "imported", "inline", "after a",
 			"task b", "private b", "imported", "inline", "after b",
