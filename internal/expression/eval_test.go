@@ -22,10 +22,16 @@ func TestEval(t *testing.T) {
 		{name: "leading not with whitespace", expr: "  NOT   a  ", want: NewSet("b", "c", "d")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			resolver := newResolverFake()
+			node, err := Parse(tc.expr)
+			if err != nil {
+				t.Fatalf("Parse(%q): %v", tc.expr, err)
+			}
 
-			got := evalExpr(t, tc.expr, resolver)
+			got, err := Eval(node, newResolverFake())
 
+			if err != nil {
+				t.Fatalf("Eval(%q): %v", tc.expr, err)
+			}
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("Eval(%q) = %v, want %v", tc.expr, got, tc.want)
 			}
