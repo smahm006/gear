@@ -36,3 +36,10 @@ func collectResults(results *[]TaskOutcome, mu *sync.Mutex) func(TaskOutcome) {
 		mu.Unlock()
 	}
 }
+
+func hostVarsAdmit() func(ctx context.Context, h *Host, item any) (func(), error) {
+	return func(ctx context.Context, h *Host, item any) (func(), error) {
+		h.Vars = map[string]interface{}{"host": h.Name}
+		return func() {}, nil
+	}
+}

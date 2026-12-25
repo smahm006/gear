@@ -348,33 +348,6 @@ func TestLoopIndependentHostProgress(t *testing.T) {
 	}
 }
 
-// hostRoutedModule dispatches to a different Module per host, so two
-// hosts in one Task can be told apart without a data race on one fake's
-// own call log.
-type hostRoutedModule struct {
-	byHost map[string]Module
-}
-
-func (m *hostRoutedModule) pick(vars map[string]interface{}) Module {
-	host, _ := vars["host"].(string)
-	return m.byHost[host]
-}
-func (m *hostRoutedModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return m.pick(vars).Query(ctx, conn, vars)
-}
-func (m *hostRoutedModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.pick(vars).Create(ctx, conn, req, vars)
-}
-func (m *hostRoutedModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.pick(vars).Modify(ctx, conn, req, vars)
-}
-func (m *hostRoutedModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.pick(vars).Remove(ctx, conn, req, vars)
-}
-func (m *hostRoutedModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.pick(vars).Execute(ctx, conn, req, vars)
-}
-
 func TestLoopCancellationStopsPromptlyMidItem(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := &failNTimesModuleSpy{fails: math.MaxInt}

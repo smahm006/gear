@@ -3,8 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"slices"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,94 +11,19 @@ import (
 	"github.com/smahm006/gear/internal/exchange"
 )
 
-// recordingHandlerModule logs every host it ran Execute for, so a test
-// can assert a handler ran, how many times, and in what order relative
-// to other events.
-type recordingHandlerModule struct {
-	mu   sync.Mutex
-	runs []string
-}
-
-func (m *recordingHandlerModule) record(host string) {
-	m.mu.Lock()
-	m.runs = append(m.runs, host)
-	m.mu.Unlock()
-}
-
-func (m *recordingHandlerModule) Runs() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Clone(m.runs)
-}
-
-func (m *recordingHandlerModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
-}
-func (m *recordingHandlerModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *recordingHandlerModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *recordingHandlerModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *recordingHandlerModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	host, _ := vars["host"].(string)
-	m.record(host)
-	resp := exchange.NewTaskResponse()
-	resp.Type = exchange.Executed
-	return resp, nil
-}
-
-// blockingUntilReleasedModule blocks in Query until release closes, then
-// reports IsMatched - unlike the shared blockingModule fake, whose own
-// Execute panics by design, this one is safe to let run to completion.
-type blockingUntilReleasedModule struct {
-	release chan struct{}
-}
-
-func (m *blockingUntilReleasedModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-m.release:
-		return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
-	}
-}
-func (m *blockingUntilReleasedModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *blockingUntilReleasedModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *blockingUntilReleasedModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *blockingUntilReleasedModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-
-func hostVarsAdmit() func(ctx context.Context, h *Host, item any) (func(), error) {
-	return func(ctx context.Context, h *Host, item any) (func(), error) {
-		h.Vars = map[string]interface{}{"host": h.Name}
-		return func() {}, nil
-	}
-}
-
-func TestHandlerStartsOnFastHostWhileSlowHostStillBlocked(t *testing.T) {
+func TestHandlerScheduling(t *testing.T) {
 	for _, kind := range []string{"task", "block"} {
 		t.Run(kind, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				hosts := newHosts("fast", "slow")
-				slowBlock := &blockingUntilReleasedModule{release: make(chan struct{})}
-				trigger := &perHostModule{verdict: exchange.Execute, succeeded: exchange.Executed}
-				handler := &recordingHandlerModule{}
-				next := &recordingHandlerModule{}
+				slowBlock := &blockingModuleStub{release: make(chan struct{})}
+				trigger := &perHostModuleSpy{verdict: exchange.Execute, succeeded: exchange.Executed}
+				handler := &handlerModuleSpy{}
+				next := &handlerModuleSpy{}
 
 				triggerTask := Task{
 					Name:   "trigger",
-					Module: &hostRoutedModule{byHost: map[string]Module{"fast": trigger, "slow": slowBlock}},
+					Module: &hostRoutedModuleStub{byHost: map[string]Module{"fast": trigger, "slow": slowBlock}},
 					Admit:  hostVarsAdmit(),
 					Handlers: func(ctx context.Context, h *Host, trigger TaskOutcome) ([]Task, error) {
 						if h.Name != "fast" {
@@ -142,87 +65,44 @@ func TestHandlerStartsOnFastHostWhileSlowHostStillBlocked(t *testing.T) {
 			})
 		})
 	}
-}
 
-func TestHandlerFailureDropsHostAndSkipsOutstandingWork(t *testing.T) {
-	hosts := newHosts("solo")
-	trigger := &verdictModuleSpy{verdict: exchange.Execute, respType: exchange.Executed}
-	brokenHandler := &verdictModuleSpy{verdict: exchange.Execute, failWith: errAlways}
-	next := &recordingHandlerModule{}
+	t.Run("one fork re-entry", func(t *testing.T) {
+		hosts := newHosts("solo")
+		trigger := &verdictModuleSpy{verdict: exchange.Execute, respType: exchange.Executed}
+		handler := &handlerModuleSpy{}
 
-	triggerTask := Task{
-		Name:   "trigger",
-		Module: trigger,
-		Admit:  hostVarsAdmit(),
-		Handlers: func(ctx context.Context, h *Host, trigger TaskOutcome) ([]Task, error) {
-			return []Task{{Name: "broken handler", Module: brokenHandler, Admit: hostVarsAdmit()}}, nil
-		},
-	}
-	nextTask := Task{Name: "next", Module: next, Admit: hostVarsAdmit()}
-
-	failed := Run(t.Context(), hosts, []Task{triggerTask, nextTask}, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
-	if len(failed) != 1 {
-		t.Fatalf("failed = %v, want exactly the one host an unhandled handler failure drops", failed)
-	}
-	if got := next.Runs(); len(got) != 0 {
-		t.Fatalf("next ran %v on a host a handler failure already dropped, want none", got)
-	}
-}
-
-func TestHandlerOneForkSameTargetReentryNeverDeadlocks(t *testing.T) {
-	hosts := newHosts("solo")
-	trigger := &verdictModuleSpy{verdict: exchange.Execute, respType: exchange.Executed}
-	handler := &recordingHandlerModule{}
-
-	var target connection.Target
-	admit := func(ctx context.Context, h *Host, item any) (func(), error) {
-		h.Vars = map[string]any{"host": h.Name}
-		return target.Admit(ctx)
-	}
-	triggerTask := Task{
-		Name:   "trigger",
-		Module: trigger,
-		Admit:  admit,
-		Handlers: func(ctx context.Context, h *Host, trigger TaskOutcome) ([]Task, error) {
-			return []Task{{Name: "handler", Module: handler, Admit: admit}}, nil
-		},
-	}
-
-	done := make(chan map[string]error, 1)
-	go func() {
-		done <- Run(t.Context(), hosts, []Task{triggerTask}, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
-	}()
-
-	select {
-	case failed := <-done:
-		if len(failed) != 0 {
-			t.Fatalf("failed = %v, want none", failed)
+		var target connection.Target
+		admit := func(ctx context.Context, h *Host, item any) (func(), error) {
+			h.Vars = map[string]any{"host": h.Name}
+			return target.Admit(ctx)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run deadlocked dispatching a handler back onto the same host with one fork")
-	}
-	if got := handler.Runs(); len(got) != 1 {
-		t.Fatalf("handler ran %v, want exactly once", got)
-	}
-}
+		triggerTask := Task{
+			Name:   "trigger",
+			Module: trigger,
+			Admit:  admit,
+			Handlers: func(ctx context.Context, h *Host, trigger TaskOutcome) ([]Task, error) {
+				return []Task{{Name: "handler", Module: handler, Admit: admit}}, nil
+			},
+		}
 
-var errAlways = errors.New("handler always fails")
+		done := make(chan map[string]error, 1)
+		go func() {
+			done <- Run(t.Context(), hosts, []Task{triggerTask}, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
+		}()
 
-// rendezvousModule succeeds only once every expected host is running it.
-type rendezvousModule struct {
-	recordingHandlerModule
-	arrived sync.WaitGroup
-}
+		select {
+		case failed := <-done:
+			if len(failed) != 0 {
+				t.Fatalf("failed = %v, want none", failed)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Run deadlocked dispatching a handler back onto the same host with one fork")
+		}
+		if got := handler.Runs(); len(got) != 1 {
+			t.Fatalf("handler ran %v, want exactly once", got)
+		}
+	})
 
-func (m *rendezvousModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	m.arrived.Done()
-	m.arrived.Wait()
-	return m.recordingHandlerModule.Execute(ctx, conn, req, vars)
-}
-
-// A skipped last child can still complete its enclosing block and trigger its
-// handlers.
-func TestHandlersRunConcurrentlyAfterBypassedNestedBlock(t *testing.T) {
 	tests := []struct {
 		name  string
 		enter map[string]bool
@@ -233,9 +113,9 @@ func TestHandlersRunConcurrentlyAfterBypassedNestedBlock(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				handler := &rendezvousModule{}
+				handler := &rendezvousModuleSpy{}
 				handler.arrived.Add(2)
-				change := &perHostModule{verdict: exchange.Execute, succeeded: exchange.Executed}
+				change := &perHostModuleSpy{verdict: exchange.Execute, succeeded: exchange.Executed}
 				outer := Task{
 					Name:  "outer",
 					Enter: alwaysEnter,
@@ -251,9 +131,11 @@ func TestHandlersRunConcurrentlyAfterBypassedNestedBlock(t *testing.T) {
 						return []Task{{Name: "handler", Module: handler, Admit: hostVarsAdmit()}}, nil
 					},
 				}
+
 				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 				defer cancel()
 				failed := Run(ctx, newHosts("a", "b"), []Task{outer}, Options{Forks: 2, Strategy: TaskOrder}, func(TaskOutcome) {})
+
 				if len(failed) != 0 {
 					t.Fatalf("failed = %v, want none", failed)
 				}
@@ -263,4 +145,32 @@ func TestHandlersRunConcurrentlyAfterBypassedNestedBlock(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestHandlerFailure(t *testing.T) {
+	t.Run("drops the host", func(t *testing.T) {
+		hosts := newHosts("solo")
+		trigger := &verdictModuleSpy{verdict: exchange.Execute, respType: exchange.Executed}
+		brokenHandler := &verdictModuleSpy{verdict: exchange.Execute, failWith: errors.New("handler always fails")}
+		next := &handlerModuleSpy{}
+
+		triggerTask := Task{
+			Name:   "trigger",
+			Module: trigger,
+			Admit:  hostVarsAdmit(),
+			Handlers: func(ctx context.Context, h *Host, trigger TaskOutcome) ([]Task, error) {
+				return []Task{{Name: "broken handler", Module: brokenHandler, Admit: hostVarsAdmit()}}, nil
+			},
+		}
+		nextTask := Task{Name: "next", Module: next, Admit: hostVarsAdmit()}
+
+		failed := Run(t.Context(), hosts, []Task{triggerTask, nextTask}, Options{Forks: 1, Strategy: TaskOrder}, func(TaskOutcome) {})
+
+		if len(failed) != 1 {
+			t.Fatalf("failed = %v, want exactly the one host an unhandled handler failure drops", failed)
+		}
+		if got := next.Runs(); len(got) != 0 {
+			t.Fatalf("next ran %v on a host a handler failure already dropped, want none", got)
+		}
+	})
 }

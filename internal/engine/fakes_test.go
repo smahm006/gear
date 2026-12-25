@@ -3,67 +3,10 @@ package engine
 import (
 	"context"
 	"sync"
-	"sync/atomic"
-	"testing"
-	"time"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
 )
-
-// perHostModule fails its write call for exactly one named host, so tests
-// can assert that only the failing host leaves the play.
-type perHostModule struct {
-	mu        sync.Mutex
-	calls     []string
-	verdict   exchange.Request
-	failHost  string
-	failErr   error
-	succeeded exchange.Response
-}
-
-func (m *perHostModule) record(host, method string) {
-	m.mu.Lock()
-	m.calls = append(m.calls, host+":"+method)
-	m.mu.Unlock()
-}
-
-func (m *perHostModule) Calls() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]string, len(m.calls))
-	copy(out, m.calls)
-	return out
-}
-
-func (m *perHostModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	host, _ := vars["host"].(string)
-	m.record(host, "Query")
-	return &exchange.TaskRequest{Type: m.verdict}, nil
-}
-
-func (m *perHostModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	host, _ := vars["host"].(string)
-	m.record(host, "Create")
-	if host == m.failHost {
-		return nil, m.failErr
-	}
-	resp := exchange.NewTaskResponse()
-	resp.Type = m.succeeded
-	return resp, nil
-}
-
-func (m *perHostModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.Create(ctx, conn, req, vars)
-}
-
-func (m *perHostModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.Create(ctx, conn, req, vars)
-}
-
-func (m *perHostModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.Create(ctx, conn, req, vars)
-}
 
 // alwaysFailModule fails its write call for every host - used to assert
 // that a play aborts once no host remains live.
@@ -89,54 +32,6 @@ func (m *alwaysFailModule) Remove(ctx context.Context, conn connection.Connectio
 
 func (m *alwaysFailModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	return nil, m.failErr
-}
-
-// blockingModule blocks in Query until either its release channel is
-// closed or ctx is cancelled, tracking how many calls are currently
-// blocked - used to prove context cancellation stops runners rather than
-// racing a fixed sleep against scheduling.
-type blockingModule struct {
-	release chan struct{}
-	blocked int64
-}
-
-func (m *blockingModule) waitUntilAllBlocked(t *testing.T, n int) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if atomic.LoadInt64(&m.blocked) >= int64(n) {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %d calls to block in Query", n)
-}
-
-func (m *blockingModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	atomic.AddInt64(&m.blocked, 1)
-	defer atomic.AddInt64(&m.blocked, -1)
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-m.release:
-		return &exchange.TaskRequest{Type: exchange.Execute}, nil
-	}
-}
-
-func (m *blockingModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-
-func (m *blockingModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-
-func (m *blockingModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-
-func (m *blockingModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
 }
 
 // partialChangeModule creates the resource but reports failure, so a retry must

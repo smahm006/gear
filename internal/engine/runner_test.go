@@ -230,7 +230,7 @@ func TestRun_FailedHostReceivesNoFurtherTasks(t *testing.T) {
 	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {
 			hosts := newHosts("good", "bad")
-			first := &perHostModule{verdict: exchange.NeedsCreation, failHost: "bad", failErr: fmt.Errorf("boom"), succeeded: exchange.Created}
+			first := &perHostModuleSpy{verdict: exchange.NeedsCreation, failHost: "bad", failErr: fmt.Errorf("boom"), succeeded: exchange.Created}
 			second := &countingModuleSpy{}
 			third := &countingModuleSpy{}
 			tasks := []Task{
@@ -359,7 +359,7 @@ func TestRun_AbortDropsEveryHostAndStopsFurtherTasks_HostOrder(t *testing.T) {
 
 func TestRun_ContextCancellationStopsRunners(t *testing.T) {
 	hosts := numberedHosts(4)
-	module := &blockingModule{release: make(chan struct{})}
+	module := &blockingModuleStub{release: make(chan struct{})}
 	tasks := []Task{{Name: "block", Module: module}}
 
 	ctx, cancel := context.WithCancel(context.Background())

@@ -2,7 +2,10 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"sync"
+	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -289,3 +292,186 @@ type passiveModuleSpy struct {
 }
 
 func (m *passiveModuleSpy) Passive() bool { return true }
+
+// perHostModuleSpy fails its write call for exactly one named host, so tests
+// can assert that only the failing host leaves the play.
+type perHostModuleSpy struct {
+	mu        sync.Mutex
+	calls     []string
+	verdict   exchange.Request
+	failHost  string
+	failErr   error
+	succeeded exchange.Response
+}
+
+func (m *perHostModuleSpy) record(host, method string) {
+	m.mu.Lock()
+	m.calls = append(m.calls, host+":"+method)
+	m.mu.Unlock()
+}
+
+func (m *perHostModuleSpy) Calls() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, len(m.calls))
+	copy(out, m.calls)
+	return out
+}
+
+func (m *perHostModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	host, _ := vars["host"].(string)
+	m.record(host, "Query")
+	return &exchange.TaskRequest{Type: m.verdict}, nil
+}
+
+func (m *perHostModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	host, _ := vars["host"].(string)
+	m.record(host, "Create")
+	if host == m.failHost {
+		return nil, m.failErr
+	}
+	resp := exchange.NewTaskResponse()
+	resp.Type = m.succeeded
+	return resp, nil
+}
+
+func (m *perHostModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Create(ctx, conn, req, vars)
+}
+
+func (m *perHostModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Create(ctx, conn, req, vars)
+}
+
+func (m *perHostModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.Create(ctx, conn, req, vars)
+}
+
+// blockingModuleStub blocks in Query until either its release channel is
+// closed or ctx is cancelled, tracking how many calls are currently
+// blocked - used to prove context cancellation stops runners rather than
+// racing a fixed sleep against scheduling.
+type blockingModuleStub struct {
+	release chan struct{}
+	blocked int64
+}
+
+func (m *blockingModuleStub) waitUntilAllBlocked(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if atomic.LoadInt64(&m.blocked) >= int64(n) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %d calls to block in Query", n)
+}
+
+func (m *blockingModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	atomic.AddInt64(&m.blocked, 1)
+	defer atomic.AddInt64(&m.blocked, -1)
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-m.release:
+		return &exchange.TaskRequest{Type: exchange.Execute}, nil
+	}
+}
+
+func (m *blockingModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+
+func (m *blockingModuleStub) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+
+func (m *blockingModuleStub) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+
+func (m *blockingModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	resp := exchange.NewTaskResponse()
+	resp.Type = exchange.Executed
+	return resp, nil
+}
+
+// handlerModuleSpy logs every host it ran Execute for, so a test
+// can assert a handler ran, how many times, and in what order relative
+// to other events.
+type handlerModuleSpy struct {
+	mu   sync.Mutex
+	runs []string
+}
+
+func (m *handlerModuleSpy) record(host string) {
+	m.mu.Lock()
+	m.runs = append(m.runs, host)
+	m.mu.Unlock()
+}
+
+func (m *handlerModuleSpy) Runs() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.runs)
+}
+
+func (m *handlerModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+}
+func (m *handlerModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *handlerModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *handlerModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	panic("not used")
+}
+func (m *handlerModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	host, _ := vars["host"].(string)
+	m.record(host)
+	resp := exchange.NewTaskResponse()
+	resp.Type = exchange.Executed
+	return resp, nil
+}
+
+// rendezvousModuleSpy succeeds only once every expected host is running it.
+type rendezvousModuleSpy struct {
+	handlerModuleSpy
+	arrived sync.WaitGroup
+}
+
+func (m *rendezvousModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	m.arrived.Done()
+	m.arrived.Wait()
+	return m.handlerModuleSpy.Execute(ctx, conn, req, vars)
+}
+
+// hostRoutedModuleStub dispatches to a different Module per host, so two
+// hosts in one Task can be told apart without a data race on one fake's
+// own call log.
+type hostRoutedModuleStub struct {
+	byHost map[string]Module
+}
+
+func (m *hostRoutedModuleStub) pick(vars map[string]interface{}) Module {
+	host, _ := vars["host"].(string)
+	return m.byHost[host]
+}
+func (m *hostRoutedModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	return m.pick(vars).Query(ctx, conn, vars)
+}
+func (m *hostRoutedModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.pick(vars).Create(ctx, conn, req, vars)
+}
+func (m *hostRoutedModuleStub) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.pick(vars).Modify(ctx, conn, req, vars)
+}
+func (m *hostRoutedModuleStub) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.pick(vars).Remove(ctx, conn, req, vars)
+}
+func (m *hostRoutedModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.pick(vars).Execute(ctx, conn, req, vars)
+}
