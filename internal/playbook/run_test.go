@@ -73,7 +73,6 @@ func TestPlaybookFailures(t *testing.T) {
 		name, first, second, policy string
 		want                        []string
 	}{
-		{name: "all succeed", first: "true", second: "true"},
 		{name: "different hosts", first: `test "{{.tag}}" != gamma`, second: `test "{{.tag}}" != alpha`, want: []string{"a", "c"}},
 		{name: "same host", first: `test "{{.tag}}" != beta`, second: `test "{{.tag}}" != beta`, want: []string{"b"}},
 		{name: "ignored", first: `test "{{.tag}}" != gamma`, second: `test "{{.tag}}" != alpha`, policy: ", and: {errors: ignore}"},

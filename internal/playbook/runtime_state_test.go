@@ -1,7 +1,6 @@
 package playbook
 
 import (
-	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -12,10 +11,9 @@ import (
 	"github.com/smahm006/gear/internal/variables"
 )
 
-func TestRuntimePersistsAcrossPlaysWithAbsentHost(t *testing.T) {
-	base := t.TempDir()
-	path := filepath.Join(base, "site.yml")
-	playbook_yaml := `
+func TestRuntimeAcrossPlays(t *testing.T) {
+	t.Run("absent host", func(t *testing.T) {
+		playbook_yaml := `
 - groups: [ga, gb, gc]
   pre:
     - !shell {name: p1-trail, cmd: "printf %s {{.tag}}-p1", save: trail}
@@ -28,110 +26,47 @@ func TestRuntimePersistsAcrossPlaysWithAbsentHost(t *testing.T) {
   pre:
     - !shell {name: p3-trail, cmd: "printf %s {{.trail.out}}-p3", save: trail}
 `
-	if err := os.WriteFile(path, []byte(playbook_yaml), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	rs := buildThreeHostRunState(t, path, []string{"shared=cli-wins"})
-	var p Playbook
-	if err := p.Load(rs.ParsedFlags, &cli.Config{}, rs.Inventory); err != nil {
-		t.Fatalf("Playbook.Load: %v", err)
-	}
-	if err := p.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Playbook.Run: %v", err)
-	}
-
-	trail := func(host string) string {
-		t.Helper()
-		result, ok := rs.Status.HostVariables[host]["trail"].(map[string]any)
-		if !ok {
-			t.Fatalf("host %q has no trail result", host)
+		path := writePlaybookFile(t, t.TempDir(), "site.yml", playbook_yaml)
+		rs := buildThreeHostRunState(t, path, []string{"shared=cli-wins"})
+		var p Playbook
+		if err := p.Load(rs.ParsedFlags, &cli.Config{}, rs.Inventory); err != nil {
+			t.Fatalf("Playbook.Load: %v", err)
 		}
-		return result["out"].(string)
-	}
-	if got, want := trail("a"), "alpha-p1-p2-p3"; got != want {
-		t.Errorf("a.trail.out = %q, want %q (present every play)", got, want)
-	}
-	if got, want := trail("c"), "gamma-p1-p2-p3"; got != want {
-		t.Errorf("c.trail.out = %q, want %q (present every play)", got, want)
-	}
-	if got, want := trail("b"), "beta-p1-p3"; got != want {
-		t.Errorf("b.trail.out = %q, want %q (play 1's save must survive play 2's absence, and play 2 must not contribute)", got, want)
-	}
 
-	probe, ok := rs.Status.HostVariables["a"]["probe_shared"].(map[string]any)
-	if !ok {
-		t.Fatal("host a has no probe_shared result")
-	}
-	if got, want := probe["out"], "cli-wins"; got != want {
-		t.Errorf("probe_shared.out = %v, want %q (extra-vars must still win over the play-1 runtime save)", got, want)
-	}
-}
+		if err := p.Run(t.Context(), rs); err != nil {
+			t.Fatalf("Playbook.Run: %v", err)
+		}
 
-func TestRunStatusResetsSelectionAndFailureStatePerPlay(t *testing.T) {
-	rs := buildThreeHostRunState(t, filepath.Join(t.TempDir(), "unused.yml"), nil)
-	rs.Runtime["a"]["trail"] = "from-play-one"
-
-	hosts := map[string]*inventory.Host{"a": rs.Inventory.Hosts["a"]}
-	status1 := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
-	status1.FailedHosts["a"] = hosts["a"]
-
-	status2 := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
-	if len(status2.FailedHosts) != 0 {
-		t.Errorf("new play's FailedHosts = %v, want empty - failure state must not leak across plays", status2.FailedHosts)
-	}
-	if status2.HostVariables["a"]["trail"] != "from-play-one" {
-		t.Errorf("new play's HostVariables[trail] = %v, want runtime value carried over", status2.HostVariables["a"]["trail"])
-	}
-}
-
-func TestNewRunStateStartsFreshRuntime(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "unused.yml")
-	first := buildThreeHostRunState(t, path, nil)
-	first.Runtime["a"]["trail"] = "leftover"
-
-	second := buildThreeHostRunState(t, path, nil)
-	if len(second.Runtime["a"]) != 0 {
-		t.Errorf("fresh RunState.Runtime[a] = %v, want empty", second.Runtime["a"])
-	}
-}
-
-func TestRuntimeWritesIsolatedAcrossHostsUnderRace(t *testing.T) {
-	rs := buildThreeHostRunState(t, filepath.Join(t.TempDir(), "unused.yml"), nil)
-	names := []string{"a", "b", "c"}
-
-	var wg sync.WaitGroup
-	for _, name := range names {
-		wg.Go(func() {
-			for iter := 0; iter < 50; iter++ {
-				rs.Runtime[name]["nested"] = map[string]any{"owner": name, "iter": iter}
-				hosts := map[string]*inventory.Host{name: rs.Inventory.Hosts[name]}
-				status := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
-				nested, ok := status.HostVariables[name]["nested"].(map[string]any)
-				if !ok || nested["owner"] != name {
-					t.Errorf("host %q resolved nested.owner = %v, want %q (no cross-host leakage)", name, nested["owner"], name)
-				}
-				// Mutating the resolved snapshot must never reach back into
-				// another host's runtime store or a later resolution.
-				nested["owner"] = "corrupted"
+		trail := func(host string) string {
+			t.Helper()
+			result, ok := rs.Status.HostVariables[host]["trail"].(map[string]any)
+			if !ok {
+				t.Fatalf("host %q has no trail result", host)
 			}
-		})
-	}
-	wg.Wait()
-
-	for _, name := range names {
-		hosts := map[string]*inventory.Host{name: rs.Inventory.Hosts[name]}
-		status := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
-		nested := status.HostVariables[name]["nested"].(map[string]any)
-		if nested["owner"] != name {
-			t.Errorf("after all writes, host %q final nested.owner = %v, want %q (prior mutated snapshot must not have aliased the store)", name, nested["owner"], name)
+			return result["out"].(string)
 		}
-	}
-}
+		if got, want := trail("a"), "alpha-p1-p2-p3"; got != want {
+			t.Errorf("a.trail.out = %q, want %q (present every play)", got, want)
+		}
+		if got, want := trail("c"), "gamma-p1-p2-p3"; got != want {
+			t.Errorf("c.trail.out = %q, want %q (present every play)", got, want)
+		}
+		if got, want := trail("b"), "beta-p1-p3"; got != want {
+			t.Errorf("b.trail.out = %q, want %q (play 1's save must survive play 2's absence, and play 2 must not contribute)", got, want)
+		}
 
-func TestRuntimeReplacesDefaultsAndRespectsExtraVars(t *testing.T) {
-	dir := t.TempDir()
-	writePlaybookFile(t, dir, "site.yml", `
+		probe, ok := rs.Status.HostVariables["a"]["probe_shared"].(map[string]any)
+		if !ok {
+			t.Fatal("host a has no probe_shared result")
+		}
+		if got, want := probe["out"], "cli-wins"; got != want {
+			t.Errorf("probe_shared.out = %v, want %q (extra-vars must still win over the play-1 runtime save)", got, want)
+		}
+	})
+
+	t.Run("replaces defaults", func(t *testing.T) {
+		dir := t.TempDir()
+		writePlaybookFile(t, dir, "site.yml", `
 - groups: [ga]
   defaults: {trail: {old: true}}
   pre:
@@ -143,21 +78,89 @@ func TestRuntimeReplacesDefaultsAndRespectsExtraVars(t *testing.T) {
   pre:
     - !shell {name: later, cmd: 'printf "%s" "{{ .trail.out }}/{{ defined "trail.old" }}"', save: later}
 `)
-	rs := buildThreeHostRunState(t, filepath.Join(dir, "site.yml"), []string{"shared=first", "shared=cli"})
-	var p Playbook
-	if err := p.Load(rs.ParsedFlags, &cli.Config{}, rs.Inventory); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Run(t.Context(), rs); err != nil {
-		t.Fatal(err)
-	}
-	for key, want := range map[string]string{"same": "cli/false/false", "later": "saved/false", "shared": "saved"} {
-		if got := rs.Runtime["a"][key].(map[string]any)["out"]; got != want {
-			t.Errorf("runtime %s.out = %v, want %q", key, got, want)
+		rs := buildThreeHostRunState(t, filepath.Join(dir, "site.yml"), []string{"shared=first", "shared=cli"})
+		var p Playbook
+		if err := p.Load(rs.ParsedFlags, &cli.Config{}, rs.Inventory); err != nil {
+			t.Fatal(err)
 		}
-	}
-	rs.Status.HostVariables["a"]["later"].(map[string]any)["out"] = "changed"
-	if got := rs.Runtime["a"]["later"].(map[string]any)["out"]; got != "saved/false" {
-		t.Errorf("runtime later.out after mutating view = %v", got)
-	}
+
+		if err := p.Run(t.Context(), rs); err != nil {
+			t.Fatal(err)
+		}
+
+		for key, want := range map[string]string{"same": "cli/false/false", "later": "saved/false", "shared": "saved"} {
+			if got := rs.Runtime["a"][key].(map[string]any)["out"]; got != want {
+				t.Errorf("runtime %s.out = %v, want %q", key, got, want)
+			}
+		}
+		rs.Status.HostVariables["a"]["later"].(map[string]any)["out"] = "changed"
+		if got := rs.Runtime["a"]["later"].(map[string]any)["out"]; got != "saved/false" {
+			t.Errorf("runtime later.out after mutating view = %v", got)
+		}
+	})
+}
+
+func TestRunStateIsolation(t *testing.T) {
+	t.Run("failures reset", func(t *testing.T) {
+		rs := buildThreeHostRunState(t, filepath.Join(t.TempDir(), "unused.yml"), nil)
+		rs.Runtime["a"]["trail"] = "from-play-one"
+
+		hosts := map[string]*inventory.Host{"a": rs.Inventory.Hosts["a"]}
+		status1 := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
+		status1.FailedHosts["a"] = hosts["a"]
+
+		status2 := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
+
+		if len(status2.FailedHosts) != 0 {
+			t.Errorf("new play's FailedHosts = %v, want empty - failure state must not leak across plays", status2.FailedHosts)
+		}
+		if status2.HostVariables["a"]["trail"] != "from-play-one" {
+			t.Errorf("new play's HostVariables[trail] = %v, want runtime value carried over", status2.HostVariables["a"]["trail"])
+		}
+	})
+
+	t.Run("fresh runtime", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "unused.yml")
+		first := buildThreeHostRunState(t, path, nil)
+		first.Runtime["a"]["trail"] = "leftover"
+
+		second := buildThreeHostRunState(t, path, nil)
+
+		if len(second.Runtime["a"]) != 0 {
+			t.Errorf("fresh RunState.Runtime[a] = %v, want empty", second.Runtime["a"])
+		}
+	})
+
+	t.Run("concurrent hosts", func(t *testing.T) {
+		rs := buildThreeHostRunState(t, filepath.Join(t.TempDir(), "unused.yml"), nil)
+		names := []string{"a", "b", "c"}
+
+		var wg sync.WaitGroup
+		for _, name := range names {
+			wg.Go(func() {
+				for iter := 0; iter < 50; iter++ {
+					rs.Runtime[name]["nested"] = map[string]any{"owner": name, "iter": iter}
+					hosts := map[string]*inventory.Host{name: rs.Inventory.Hosts[name]}
+					status := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
+					nested, ok := status.HostVariables[name]["nested"].(map[string]any)
+					if !ok || nested["owner"] != name {
+						t.Errorf("host %q resolved nested.owner = %v, want %q (no cross-host leakage)", name, nested["owner"], name)
+					}
+					// Mutating the resolved snapshot must never reach back into
+					// another host's runtime store or a later resolution.
+					nested["owner"] = "corrupted"
+				}
+			})
+		}
+		wg.Wait()
+
+		for _, name := range names {
+			hosts := map[string]*inventory.Host{name: rs.Inventory.Hosts[name]}
+			status := state.NewRunStatus(hosts, variables.Sources{}, rs.Runtime)
+			nested := status.HostVariables[name]["nested"].(map[string]any)
+			if nested["owner"] != name {
+				t.Errorf("after all writes, host %q final nested.owner = %v, want %q (prior mutated snapshot must not have aliased the store)", name, nested["owner"], name)
+			}
+		}
+	})
 }
