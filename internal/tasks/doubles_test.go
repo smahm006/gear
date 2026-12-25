@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/smahm006/gear/internal/connection"
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/exchange"
 )
@@ -227,4 +228,14 @@ func (m *passiveModule) Remove(ctx context.Context, conn connection.Connection, 
 }
 func (m *passiveModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	return m.act(conn)
+}
+
+// queryStub returns a fixed verdict with an observed original state.
+type queryStub struct {
+	engine.Module
+	verdict exchange.Request
+}
+
+func (m queryStub) Query(context.Context, connection.Connection, map[string]any) (*exchange.TaskRequest, error) {
+	return &exchange.TaskRequest{Type: m.verdict, Observed: map[string]any{"state": "original"}}, nil
 }

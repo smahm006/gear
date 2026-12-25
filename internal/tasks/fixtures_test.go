@@ -57,3 +57,9 @@ func unreachableRunState(t *testing.T, sink events.Sink) *state.RunState {
 func echoTask(name, subscribe string) *Task {
 	return &Task{Name: name, Module: &modules.Echo{Msg: name + " ran"}, With: &modules.With{Subscribe: subscribe}}
 }
+
+// shellReportTask builds a saved shell task with report controls.
+func shellReportTask(t *testing.T, cmd string, report *Report) *Task {
+	t.Helper()
+	return &Task{Name: "t", Module: shellModule(t, cmd), Report: report, Save: "result"}
+}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/modules"
+	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -71,4 +72,26 @@ func echoedTasks(sink *eventSinkSpy) []string {
 		}
 	}
 	return out
+}
+
+func decodeReport(t *testing.T, doc string) (*Report, error) {
+	t.Helper()
+	var r Report
+	err := yamlx.Unmarshal("", []byte(doc), &r)
+	return &r, err
+}
+
+func mustCondition(t *testing.T, expr string) *templatex.Condition {
+	t.Helper()
+	var holder struct {
+		V yamlx.Node `yaml:"v"`
+	}
+	if err := yamlx.Unmarshal("", []byte("v: "+expr+"\n"), &holder); err != nil {
+		t.Fatalf("decoding scalar %q: %v", expr, err)
+	}
+	c, err := parseReportExpr("test", &holder.V)
+	if err != nil {
+		t.Fatalf("parseReportExpr(%q): %v", expr, err)
+	}
+	return c
 }
