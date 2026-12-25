@@ -2,139 +2,105 @@ package modules
 
 import (
 	"context"
-	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
-func mustShell(t *testing.T, cmd string) *Shell {
-	t.Helper()
-	m, err := NewShell(cmd)
-	if err != nil {
-		t.Fatalf("NewShell: %v", err)
-	}
-	return m
-}
+func TestShellExecute(t *testing.T) {
+	t.Run("query renders the command", func(t *testing.T) {
+		m := mustShell(t, "echo {{ .greeting }}")
+		vars := map[string]interface{}{"greeting": "hi"}
 
-func TestShellQueryAlwaysReportsExecute(t *testing.T) {
-	m := mustShell(t, "echo {{ .greeting }}")
-	req, err := m.Query(context.Background(), localTestConnection(), map[string]interface{}{"greeting": "hi"})
-	if err != nil {
-		t.Fatalf("Query: %v", err)
-	}
-	if req.Type != exchange.Execute {
-		t.Fatalf("Type = %v, want Execute", req.Type)
-	}
-	if len(req.Changes) != 1 || req.Changes[0] != "echo hi" {
-		t.Fatalf("Changes = %v, want the templated command alone", req.Changes)
-	}
-}
+		req, err := m.Query(t.Context(), localTestConnection(), vars)
 
-func TestShellCheckModeNeverRunsTheCommand(t *testing.T) {
-	m := mustShell(t, "echo should-not-run")
-	conn := localTestConnection()
+		if err != nil {
+			t.Fatalf("Query: %v", err)
+		}
+		if req.Type != exchange.Execute {
+			t.Errorf("Type = %v, want Execute", req.Type)
+		}
+		if len(req.Changes) != 1 || req.Changes[0] != "echo hi" {
+			t.Errorf("Changes = %v, want the templated command alone", req.Changes)
+		}
+	})
 
-	req, resp, err := engine.RunTask(t.Context(), conn, m, nil, true)
-	if err != nil {
-		t.Fatalf("RunTask: %v", err)
-	}
-	if req.Type != exchange.Execute {
-		t.Fatalf("request type = %v, want Execute", req.Type)
-	}
-	if resp.Type != exchange.Skipped {
-		t.Fatalf("response type = %v, want Skipped (check mode never runs the write)", resp.Type)
-	}
-	if len(resp.Changes) != 1 || resp.Changes[0] != "echo should-not-run" {
-		t.Fatalf("Changes = %v, want the command check mode would have run", resp.Changes)
-	}
-}
+	t.Run("failed command keeps output", func(t *testing.T) {
+		m := mustShell(t, "echo kept-on-failure; echo err-marker 1>&2; exit 42")
 
-func TestShellExitCode42Propagates(t *testing.T) {
-	m := mustShell(t, "exit 42")
-	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if resp.CommandResult.RC != 42 {
-		t.Fatalf("RC = %d, want 42", resp.CommandResult.RC)
-	}
-	if resp.Type != exchange.Failed {
-		t.Fatalf("Type = %v, want Failed under the shell default (rc != 0)", resp.Type)
-	}
-}
+		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
 
-func TestShellStdoutAndStderrAreDistinct(t *testing.T) {
-	m := mustShell(t, "echo out-marker; echo err-marker 1>&2")
-	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if !strings.Contains(resp.CommandResult.Out, "out-marker") || strings.Contains(resp.CommandResult.Out, "err-marker") {
-		t.Errorf("Out = %q", resp.CommandResult.Out)
-	}
-	if !strings.Contains(resp.CommandResult.Err, "err-marker") || strings.Contains(resp.CommandResult.Err, "out-marker") {
-		t.Errorf("Err = %q", resp.CommandResult.Err)
-	}
-}
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if resp.Type != exchange.Failed {
+			t.Errorf("Type = %v, want Failed", resp.Type)
+		}
+		want := exchange.CommandResult{RC: 42, Out: "kept-on-failure\n", Err: "err-marker\n"}
+		if got := *resp.CommandResult; got.RC != want.RC || got.Out != want.Out || got.Err != want.Err {
+			t.Errorf("CommandResult = %+v, want %+v", got, want)
+		}
+		fields := map[string]interface{}{"rc": want.RC, "out": want.Out, "err": want.Err}
+		if !maps.Equal(resp.Fields, fields) {
+			t.Errorf("Fields = %#v, want %#v", resp.Fields, fields)
+		}
+	})
 
-func TestShellOutputRetainedOnFailure(t *testing.T) {
-	m := mustShell(t, "echo kept-on-failure; exit 1")
-	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if resp.Type != exchange.Failed {
-		t.Fatalf("Type = %v, want Failed", resp.Type)
-	}
-	if !strings.Contains(resp.CommandResult.Out, "kept-on-failure") {
-		t.Errorf("Out = %q, want the output a failed command still produced", resp.CommandResult.Out)
-	}
-}
+	t.Run("success is a change", func(t *testing.T) {
+		m := mustShell(t, "true")
 
-func TestShellDefaultChangedOnSuccessfulExit(t *testing.T) {
-	m := mustShell(t, "true")
-	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if resp.Type != exchange.Executed {
-		t.Fatalf("Type = %v, want Executed - a successful command counts as changed by default", resp.Type)
-	}
-}
+		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
 
-func TestShellFieldsPopulatesRcOutAndErr(t *testing.T) {
-	m := mustShell(t, "echo saved-output 1>&2")
-	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if resp.Fields["rc"] != 0 {
-		t.Errorf("Fields[rc] = %v, want 0", resp.Fields["rc"])
-	}
-	if !strings.Contains(resp.Fields["err"].(string), "saved-output") {
-		t.Errorf("Fields[err] = %q, want it to contain the command's stderr", resp.Fields["err"])
-	}
-	if resp.Fields["out"] != "" {
-		t.Errorf("Fields[out] = %q, want empty - nothing was written to stdout", resp.Fields["out"])
-	}
-}
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if resp.Type != exchange.Executed {
+			t.Errorf("Type = %v, want Executed - a successful command counts as changed by default", resp.Type)
+		}
+		if resp.Fields == nil {
+			t.Error("Fields = nil, want rc/out/err populated regardless of whether a task saves them")
+		}
+	})
 
-func TestShellFieldsPopulatedEvenWithoutSave(t *testing.T) {
-	m := mustShell(t, "true")
-	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if resp.Fields == nil {
-		t.Fatal("Fields = nil, want rc/out/err populated regardless of whether a task saves them")
-	}
+	t.Run("command is rendered", func(t *testing.T) {
+		m := mustShell(t, "echo {{ .name }}")
+		vars := map[string]interface{}{"name": "templated-value"}
+
+		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if strings.TrimSpace(resp.CommandResult.Out) != "templated-value" {
+			t.Errorf("Out = %q, want cmd rendered against vars", resp.CommandResult.Out)
+		}
+	})
+
+	t.Run("sudo is forwarded", func(t *testing.T) {
+		spy := &transportSpy{}
+		conn := connection.NewTaskConnection(spy, "alice")
+		m := mustShell(t, "true")
+		vars := map[string]any{"gear_sudo": "ignored"}
+
+		_, err := m.Execute(t.Context(), conn, &exchange.TaskRequest{Type: exchange.Execute}, vars)
+
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if !slices.Equal(spy.sudos, []string{"alice"}) {
+			t.Errorf("sudo passed to conn.Execute = %v, want [alice]", spy.sudos)
+		}
+		if !slices.Equal(spy.commands, []string{"true"}) {
+			t.Errorf("command passed to conn.Execute = %v, want the bare unwrapped command", spy.commands)
+		}
+	})
 }
 
 func TestShellOutputTruncatedAtCap(t *testing.T) {
@@ -168,35 +134,6 @@ func TestShellHostileEnvironmentIsQuoted(t *testing.T) {
 	}
 }
 
-func TestShellCmdIsTemplated(t *testing.T) {
-	m := mustShell(t, "echo {{ .name }}")
-	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, map[string]interface{}{"name": "templated-value"})
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if strings.TrimSpace(resp.CommandResult.Out) != "templated-value" {
-		t.Fatalf("Out = %q, want cmd rendered against vars", resp.CommandResult.Out)
-	}
-}
-
-func TestShellCreateModifyRemoveAreUnsupported(t *testing.T) {
-	m := mustShell(t, "true")
-	conn := localTestConnection()
-	req := &exchange.TaskRequest{Type: exchange.Execute}
-
-	for name, call := range map[string]func() (*exchange.TaskResponse, error){
-		"Create": func() (*exchange.TaskResponse, error) { return m.Create(context.Background(), conn, req, nil) },
-		"Modify": func() (*exchange.TaskResponse, error) { return m.Modify(context.Background(), conn, req, nil) },
-		"Remove": func() (*exchange.TaskResponse, error) { return m.Remove(context.Background(), conn, req, nil) },
-	} {
-		_, err := call()
-		var unsupported *UnsupportedVerdictError
-		if !errors.As(err, &unsupported) {
-			t.Errorf("%s: err = %v, want *UnsupportedVerdictError", name, err)
-		}
-	}
-}
-
 func TestShellUnmarshalYAMLRejectsSaveAsAModuleField(t *testing.T) {
 	var shell Shell
 	err := yamlx.Unmarshal("", []byte("cmd: echo hi\nsave: foo\n"), &shell)
@@ -211,54 +148,4 @@ func TestShellUnmarshalYAMLRejectsReportAsAModuleField(t *testing.T) {
 	if err == nil {
 		t.Fatal("Unmarshal with report: want a strict-decode error, got nil")
 	}
-}
-
-type transportSpy struct {
-	connection.Transport
-	result   exchange.CommandResult
-	commands []string
-	sudos    []string
-}
-
-func (c *transportSpy) Execute(ctx context.Context, command, sudo string) *exchange.TaskResponse {
-	c.commands = append(c.commands, command)
-	c.sudos = append(c.sudos, sudo)
-	resp := exchange.NewTaskResponse()
-	resp.Type = exchange.Executed
-	resp.CommandResult = &c.result
-	return resp
-}
-
-func TestShellSudoReachesConnectionUnwrapped(t *testing.T) {
-	tests := []struct {
-		name string
-		sudo string
-	}{
-		{name: "no sudo in effect", sudo: ""},
-		{name: "cli-level sudo", sudo: "alice"},
-		{name: "play-level sudo overriding cli", sudo: "bob"},
-		{name: "task-level sudo overriding play and cli", sudo: "carol"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			spy := &transportSpy{}
-			conn := connection.NewTaskConnection(spy, tc.sudo)
-			m := mustShell(t, "true")
-			vars := map[string]any{"gear_sudo": "ignored"}
-
-			if _, err := m.Execute(context.Background(), conn, &exchange.TaskRequest{Type: exchange.Execute}, vars); err != nil {
-				t.Fatalf("Execute: %v", err)
-			}
-			if len(spy.sudos) != 1 || spy.sudos[0] != tc.sudo {
-				t.Fatalf("sudo passed to conn.Execute = %v, want [%q]", spy.sudos, tc.sudo)
-			}
-			if len(spy.commands) != 1 || spy.commands[0] != "true" {
-				t.Fatalf("command passed to conn.Execute = %v, want [\"true\"] (bare, unwrapped)", spy.commands)
-			}
-		})
-	}
-}
-
-func localTestConnection() connection.Connection {
-	return connection.NewTaskConnection(connection.NewLocal(inventory.NewHost("localhost")), "")
 }

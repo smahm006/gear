@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/smahm006/gear/internal/commands"
+	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
 )
 
@@ -41,5 +42,21 @@ func (d *debianConnFake) Execute(ctx context.Context, command string) *exchange.
 		out = d.osRelease
 	}
 	resp.CommandResult = &exchange.CommandResult{RC: 0, Out: out}
+	return resp
+}
+
+type transportSpy struct {
+	connection.Transport
+	result   exchange.CommandResult
+	commands []string
+	sudos    []string
+}
+
+func (c *transportSpy) Execute(ctx context.Context, command, sudo string) *exchange.TaskResponse {
+	c.commands = append(c.commands, command)
+	c.sudos = append(c.sudos, sudo)
+	resp := exchange.NewTaskResponse()
+	resp.Type = exchange.Executed
+	resp.CommandResult = &c.result
 	return resp
 }

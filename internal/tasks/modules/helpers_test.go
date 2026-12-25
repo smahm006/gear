@@ -160,3 +160,12 @@ func mustDecodeSet(t *testing.T, doc string) *Set {
 	}
 	return m
 }
+
+func mustShell(t *testing.T, cmd string) *Shell {
+	t.Helper()
+	m, err := NewShell(cmd)
+	if err != nil {
+		t.Fatalf("NewShell: %v", err)
+	}
+	return m
+}
