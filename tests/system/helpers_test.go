@@ -38,7 +38,7 @@ type record struct {
 type outcome struct {
 	code           int
 	stdout, stderr string
-	log            string
+	log            []byte
 	records        []record
 }
 
@@ -74,26 +74,25 @@ func gearRun(t *testing.T, e guestEnv, inventory, book string, args ...string) o
 
 // readLog decodes the JSON-lines log. A run that stops before scheduling
 // writes none.
-func readLog(t *testing.T, path string) (string, []record) {
+func readLog(t *testing.T, path string) ([]byte, []record) {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+		return nil, nil
 	}
 	if err != nil {
 		t.Fatalf("reading log: %v", err)
 	}
 
-	log := string(data)
 	var records []record
-	for line := range strings.Lines(log) {
+	for line := range bytes.Lines(data) {
 		var r record
-		if err := json.Unmarshal([]byte(line), &r); err != nil {
+		if err := json.Unmarshal(line, &r); err != nil {
 			t.Fatalf("parsing log line %d: %v", len(records)+1, err)
 		}
 		records = append(records, r)
 	}
-	return log, records
+	return data, records
 }
 
 // ofKind returns the records of one kind, in order.
@@ -107,13 +106,12 @@ func (o outcome) ofKind(kind string) []record {
 	return found
 }
 
-// verdicts lists each task's verdicts in order, from the status records of
-// either a normal or a check run.
-func (o outcome) verdicts() map[string][]string {
-	got := map[string][]string{}
+// verdicts preserves duplicate statuses so an extra execution is visible.
+func (o outcome) verdicts(task string) []string {
+	var got []string
 	for _, r := range o.records {
-		if r.Kind == "task_status" || r.Kind == "task_check_status" {
-			got[r.Task] = append(got[r.Task], r.Verdict)
+		if r.Task == task && (r.Kind == "task_status" || r.Kind == "task_check_status") {
+			got = append(got, r.Verdict)
 		}
 	}
 	return got
@@ -137,8 +135,10 @@ func (o outcome) changed() []string {
 
 func (o outcome) messages(kind string) []string {
 	var got []string
-	for _, r := range o.ofKind(kind) {
-		got = append(got, r.Message)
+	for _, r := range o.records {
+		if r.Kind == kind {
+			got = append(got, r.Message)
+		}
 	}
 	return got
 }
@@ -175,18 +175,10 @@ func assertChanged(t *testing.T, got outcome, want []string) {
 	}
 }
 
-// assertVerdicts requires one task's verdicts, in order.
-func assertVerdicts(t *testing.T, got outcome, task string, want ...string) {
-	t.Helper()
-	if verdicts := got.verdicts()[task]; !slices.Equal(verdicts, want) {
-		t.Errorf("%s verdicts = %q, want %q\n%s", task, verdicts, want, got.stdout)
-	}
-}
-
 // assertRestarts counts handler executions in the event log.
 func assertRestarts(t *testing.T, got outcome, want int) {
 	t.Helper()
-	if runs := got.verdicts()["restart service"]; len(runs) != want {
+	if runs := got.verdicts("restart service"); len(runs) != want {
 		t.Errorf("restart service ran %d times, want %d\n%s", len(runs), want, got.stdout)
 	}
 }
@@ -194,16 +186,9 @@ func assertRestarts(t *testing.T, got outcome, want int) {
 func assertPreview(t *testing.T, got outcome) {
 	t.Helper()
 	assertChanged(t, got, nil)
-	verdicts := got.verdicts()
-	for task, want := range map[string]string{
-		"configuration file":    "would_execute",
-		"operator file":         "would_execute",
-		"configuration content": "would_execute",
-		"identity":              "would_execute",
-		"service state":         "would_execute",
-	} {
-		if !slices.Equal(verdicts[task], []string{want}) {
-			t.Errorf("%s verdicts = %q, want %q", task, verdicts[task], want)
+	for _, task := range []string{"configuration file", "operator file", "configuration content", "identity", "service state"} {
+		if verdicts := got.verdicts(task); !slices.Equal(verdicts, []string{"would_execute"}) {
+			t.Errorf("%s verdicts = %q, want [would_execute]", task, verdicts)
 		}
 	}
 	notifications := got.ofKind("notification_preview")

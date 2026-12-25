@@ -7,6 +7,7 @@
 package system_test
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -47,14 +48,16 @@ func TestDeploymentConverges(t *testing.T) {
 				t.Fatalf("syntax check or preview touched the guest:\n%s\nwas:\n%s", got, absent)
 			}
 
-			diagnostic := "diagnostic gear-system-test-debian12"
+			const diagnostic = "diagnostic gear-system-test-debian12"
 			applied := d.run(t, order.apply_args...)
 			assertSucceeded(t, applied)
-			assertVerdicts(t, applied, "operator file", "changed")
+			if got := applied.verdicts("operator file"); !slices.Equal(got, []string{"changed"}) {
+				t.Errorf("apply operator file verdicts = %q, want [changed]", got)
+			}
 			if strings.Contains(applied.stdout, diagnostic) {
 				t.Errorf("default apply printed %q on stdout", diagnostic)
 			}
-			if len(applied.ofKind("task_debug")) != 0 || strings.Contains(applied.log, diagnostic) {
+			if len(applied.ofKind("task_debug")) != 0 || bytes.Contains(applied.log, []byte(diagnostic)) {
 				t.Error("default apply logged a debug event or diagnostic text")
 			}
 			assertChanged(t, applied, []string{
@@ -63,15 +66,15 @@ func TestDeploymentConverges(t *testing.T) {
 			})
 			assertRestarts(t, applied, 2)
 			d.assertConverged(t, "restart", "wrote", "restart")
-			wantEcho := []string{
+			want_echo := []string{
 				"gear-system-test-debian12 restarted",
 				"gear-system-test-debian12 restarted",
 				"gear-system-test-debian12 deployed by " + d.env.User,
 			}
-			if got := applied.messages("task_echo"); !slices.Equal(got, wantEcho) {
-				t.Errorf("echoes = %q, want %q", got, wantEcho)
+			if got := applied.messages("task_echo"); !slices.Equal(got, want_echo) {
+				t.Errorf("echoes = %q, want %q", got, want_echo)
 			}
-			for _, message := range wantEcho {
+			for _, message := range want_echo {
 				if !strings.Contains(applied.stdout, message) {
 					t.Errorf("stdout lacks %q:\n%s", message, applied.stdout)
 				}
@@ -80,7 +83,9 @@ func TestDeploymentConverges(t *testing.T) {
 			converged := d.state(t)
 			repeated := d.run(t, append(order.apply_args, "-v")...)
 			assertSucceeded(t, repeated)
-			assertVerdicts(t, repeated, "operator file", "ok")
+			if got := repeated.verdicts("operator file"); !slices.Equal(got, []string{"ok"}) {
+				t.Errorf("repeat operator file verdicts = %q, want [ok]", got)
+			}
 			if got := repeated.messages("task_debug"); !slices.Equal(got, []string{diagnostic}) ||
 				!strings.Contains(repeated.stdout, diagnostic) {
 				t.Errorf("verbose repeat diagnostics = %q, want %q in the log and stdout:\n%s", got, diagnostic, repeated.stdout)
@@ -142,9 +147,10 @@ func TestDeploymentRecovers(t *testing.T) {
 					t.Errorf("stdout lacks %q:\n%s", want, halted.stdout)
 				}
 			}
-			verdicts := halted.verdicts()
-			if verdicts["service running"] != nil || verdicts["service state"] != nil {
-				t.Errorf("tasks ran after the halt: %v", verdicts)
+			for _, task := range []string{"service running", "service state"} {
+				if got := halted.verdicts(task); len(got) != 0 {
+					t.Errorf("%s verdicts after halt = %q, want none", task, got)
+				}
 			}
 			// The immediate handlers had already run when the play failed.
 			assertRestarts(t, halted, 2)
@@ -154,7 +160,7 @@ func TestDeploymentRecovers(t *testing.T) {
 			assertSucceeded(t, recovered)
 			assertChanged(t, recovered, nil)
 			// The service was already active before recovery. Require the final play to run.
-			if got := recovered.verdicts()["service state"]; !slices.Equal(got, []string{"ok"}) {
+			if got := recovered.verdicts("service state"); !slices.Equal(got, []string{"ok"}) {
 				t.Errorf("recovered service state verdicts = %q, want [ok]", got)
 			}
 			d.assertConverged(t, "restart", "wrote", "restart")
