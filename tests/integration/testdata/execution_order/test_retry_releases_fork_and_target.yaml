@@ -1,0 +1,20 @@
+# Each source records its first attempt and succeeds only once both have, so
+# whichever starts first must retry. A delay that kept the fork or the target
+# lock would hold back the peer's first attempt.
+- name: wait while others progress
+  groups: [targets]
+  pre:
+    - !shell
+      name: ready
+      cmd: >-
+        [ -e {{ .shared }}/{{ .me }} ] || touch {{ .shared }}/{{ .me }};
+        test -e {{ .shared }}/web01 && test -e {{ .shared }}/web02
+      with:
+        delegate_to: controller
+      and:
+        retry: 5
+        delay: 1
+      save: ready
+    - !debug
+      name: results
+      vars: [ready]

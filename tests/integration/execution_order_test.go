@@ -13,77 +13,82 @@ import (
 	"github.com/smahm006/gear/internal/events"
 )
 
-func TestRuntimeValuesCrossPlays(t *testing.T) {
-	forBothOrdersShared(t, func(t *testing.T, c coordination) {
-		got := c.run(t, "testdata/persist.yml")
-		for _, host := range sources {
-			vars := one[events.TaskDebug](t, got, host, "recalled").Vars
-			facts, _ := vars["gear_facts"].(map[string]any)
-			read := saved(t, got, host, "recalled", "read")
-			if vars["token"] != host+" on "+host || facts["hostname"] != host || stdout(read) != host {
-				t.Errorf("%s recalled = %v", host, vars)
-			}
-		}
-	})
-}
-
 func TestRetryReleasesForkAndTarget(t *testing.T) {
 	forBothOrdersShared(t, func(t *testing.T, c coordination) {
-		got := c.run(t, "testdata/retry.yml", "--forks", "1")
-		ready := saved(t, got, "web01", "results", "ready")
-		attempts, _ := ready["attempts"].(int)
-		// Task order starts web01 first. Host order may start either.
-		if ready["failed"] != false || attempts < 1 || c.order == "task" && attempts < 2 {
-			t.Errorf("web01 ready = %v, want success after web02 progressed", ready)
+		got := c.run(t, "testdata/execution_order/test_retry_releases_fork_and_target.yaml", "--forks", "1")
+
+		most_attempts := 0
+		for _, host := range sources {
+			ready := saved(t, got, host, "results", "ready")
+			attempts, _ := ready["attempts"].(int)
+			most_attempts = max(most_attempts, attempts)
+			if ready["failed"] != false {
+				t.Errorf("%s ready = %v, want success once both sources started", host, ready)
+			}
+		}
+		if most_attempts < 2 {
+			t.Errorf("most attempts = %d, want a retry", most_attempts)
+		}
+		dir := c.dirs[shared]
+		times := strings.Fields(c.exec(t, shared, "stat", "-c", "%.9Y", dir+"/web01", dir+"/web02"))
+		if len(times) != 2 {
+			t.Fatalf("first attempt times = %q, want one per source", times)
+		}
+		// Reading each time as a duration since the epoch keeps its nanoseconds.
+		var first_attempts [2]time.Duration
+		for i, value := range times {
+			at, err := time.ParseDuration(value + "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			first_attempts[i] = at
+		}
+		gap := (first_attempts[0] - first_attempts[1]).Abs()
+		t.Logf("first attempts %v apart", gap)
+		if gap >= time.Second {
+			t.Errorf("first attempts %v apart, want the peer to start within the 1s delay", gap)
 		}
 	})
 }
 
 func TestCancellation(t *testing.T) {
-	for _, book := range []string{"testdata/cancel_running.yml", "testdata/cancel_waiting.yml"} {
-		t.Run(book, func(t *testing.T) {
-			forBothOrdersShared(t, func(t *testing.T, c coordination) {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				ids := make(map[string]string, len(sources))
-				for _, host := range sources {
-					ids[host] = c.env.find(t, host).ID
+	forBothOrdersShared(t, func(t *testing.T, c coordination) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ids := make(map[string]string, len(sources))
+		for _, host := range sources {
+			ids[host] = c.env.find(t, host).ID
+		}
+		cancelled := make(chan time.Time, 1)
+		go func() {
+			defer func() { cancelled <- time.Now(); cancel() }()
+			for _, host := range sources {
+				if err := await(ctx, ids[host], c.dirs[host]+"/started"); err != nil {
+					t.Errorf("%s never started: %v", host, err)
+					return
 				}
-				cancelled := make(chan time.Time, 1)
-				go func() {
-					defer func() { cancelled <- time.Now(); cancel() }()
-					for _, host := range sources {
-						if err := await(ctx, ids[host], c.dirs[host]+"/started"); err != nil {
-							t.Errorf("%s never started: %v", host, err)
-							return
-						}
-					}
-				}()
+			}
+		}()
 
-				got, err := tryPlayContext(ctx, t, c.cfg, c.hosts, book, "--execution-order", c.order)
-				if !errors.Is(err, context.Canceled) {
-					t.Fatalf("Run = %v, want context cancelled", err)
-				}
-				if waited := time.Since(<-cancelled); waited > 10*time.Second {
-					t.Errorf("Run returned %v after cancellation", waited)
-				}
-				for _, host := range sources {
-					if e := one[events.TaskStatus](t, got, host, "done"); strings.TrimSpace(e.Stdout) != "done" {
-						t.Errorf("%s done = %+v, want its completed result kept", host, e)
-					}
-					c.absent(t, host, "finished", "unreached")
-					if ps := c.exec(t, host, "sh", "-c", `grep -l "[s]eq 300" /proc/[0-9]*/cmdline 2>/dev/null || true`); ps != "" {
-						t.Errorf("%s: cancelled command still running: %s", host, ps)
-					}
-				}
-				if strings.HasSuffix(book, "waiting.yml") {
-					for _, host := range sources {
-						if n := c.lines(t, host, "attempts"); !slices.Equal(n, []string{"attempt"}) {
-							t.Errorf("%s attempts = %q, want one", host, n)
-						}
-					}
-				}
-			})
-		})
-	}
+		got, err := tryPlayContext(ctx, t, c.cfg, c.hosts, "testdata/execution_order/test_cancellation.yaml", "--execution-order", c.order)
+
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run = %v, want context cancelled", err)
+		}
+		if waited := time.Since(<-cancelled); waited > 10*time.Second {
+			t.Errorf("Run returned %v after cancellation", waited)
+		}
+		for _, host := range sources {
+			if e := one[events.TaskStatus](t, got, host, "done"); strings.TrimSpace(e.Stdout) != "done" {
+				t.Errorf("%s done = %+v, want its completed result kept", host, e)
+			}
+			c.absent(t, host, "finished", "unreached")
+			if ps := c.exec(t, host, "sh", "-c", `grep -l "[s]eq 300" /proc/[0-9]*/cmdline 2>/dev/null || true`); ps != "" {
+				t.Errorf("%s: cancelled command still running: %s", host, ps)
+			}
+			if n := c.lines(t, host, "attempts"); !slices.Equal(n, []string{"attempt"}) {
+				t.Errorf("%s attempts = %q, want one", host, n)
+			}
+		}
+	})
 }

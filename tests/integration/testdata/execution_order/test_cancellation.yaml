@@ -1,0 +1,19 @@
+# web01 stays inside a running command while web02 waits to retry.
+- name: interrupt a command and a retry delay
+  groups: [targets]
+  pre:
+    - !shell
+      name: done
+      cmd: echo done
+    - !shell
+      name: busy
+      cmd: >-
+        echo attempt >> {{ .dir }}/attempts; touch {{ .dir }}/started;
+        {{ if eq .me "web01" }}for i in $(seq 300); do sleep 0.1; done; touch {{ .dir }}/finished
+        {{ else }}exit 1{{ end }}
+      and:
+        retry: 1
+        delay: 60
+    - !shell
+      name: unreached
+      cmd: touch {{ .dir }}/unreached
