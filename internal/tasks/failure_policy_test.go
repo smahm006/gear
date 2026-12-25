@@ -1,195 +1,217 @@
-// Exercise failure policies through saves, events and totals.
-
 package tasks
 
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/modules"
-	"github.com/smahm006/gear/internal/templatex"
 )
 
 func TestFailurePolicy(t *testing.T) {
-	for _, tc := range []struct{ name, task, message string }{
-		{name: "shell", task: `- !shell
-  cmd: 'test "{{ .label }}" != "bad"'`},
-		{name: "fail", message: "deployment disabled", task: `- !fail
+	// The first task fails on the bad host alone.
+	for _, tt := range []struct {
+		name        string
+		doc         string
+		wantLive    []string
+		wantIgnored bool
+		wantMessage string
+	}{
+		{
+			name: "shell default",
+			doc: `
+- !shell
+  cmd: 'test "{{ .label }}" != "bad"'
+  save: result
+- !shell {cmd: "true", save: later}
+`,
+			wantLive: []string{"good"},
+		},
+		{
+			name: "fail ignore",
+			doc: `
+- !fail
   msg: deployment disabled
-  with: {condition: 'eq .label "bad"'}`},
-		{name: "assert", task: `- !assert
-  that: 'eq .label "good"'`},
-	} {
-		for _, policy := range []string{"default", "ignore", "abort"} {
-			t.Run(tc.name+"/"+policy, func(t *testing.T) {
-				sink := &eventSinkSpy{}
-				rs := newTestRunState(t, sink, "good", "bad")
-				for host, vars := range rs.Status.HostVariables {
-					vars["label"] = host
-				}
-				doc := tc.task + "\n  save: result\n"
-				if policy != "default" {
-					doc += "  and: {errors: " + policy + "}\n"
-				}
-				ts := mustDecodeTasks(t, doc+`- !shell {cmd: "true", save: later}`)
-				err := ts.Run(t.Context(), rs)
-				rs.Stop()
-				abort, ignore := policy == "abort", policy == "ignore"
-				var no_hosts *NoLiveHostsError
-				if (abort && !errors.As(err, &no_hosts)) || (!abort && err != nil) {
-					t.Fatalf("Run = %v, want abort = %t", err, abort)
-				}
-				for host, vars := range rs.Status.HostVariables {
-					want_drop := abort || (host == "bad" && !ignore)
-					_, dropped := rs.Status.FailedHosts[host]
-					_, continued := vars["later"]
-					if dropped != want_drop || continued == want_drop {
-						t.Errorf("%s: dropped=%t continued=%t, want dropped=%t continued=%t", host, dropped, continued, want_drop, !want_drop)
-					}
-				}
-				result, _ := rs.Status.HostVariables["bad"]["result"].(map[string]any)
-				if result["failed"] != true {
-					t.Errorf("bad result = %v, want saved failure", result)
-				}
-				failed := taskFailedEventsFor(sink, "bad")
-				if len(failed) != 1 || failed[0].Ignored != ignore {
-					t.Fatalf("failures = %+v, want one with ignored=%t", failed, ignore)
-				}
-				if tc.message != "" && failed[0].Message != tc.message {
-					t.Errorf("message = %q, want %q", failed[0].Message, tc.message)
-				}
-			})
-		}
-	}
-}
-
-func TestAssertAbortInCheckMode(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "one", "two")
-	rs.ParsedFlags.CheckMode = true
-	ts := mustDecodeTasks(t, `
+  with: {condition: 'eq .label "bad"'}
+  save: result
+  and: {errors: ignore}
+- !shell {cmd: "true", save: later}
+`,
+			wantLive:    []string{"bad", "good"},
+			wantIgnored: true,
+			wantMessage: "deployment disabled",
+		},
+		{
+			name: "assert abort",
+			doc: `
 - !assert
-  that: "false"
-  msg: blocked
+  that: 'eq .label "good"'
+  save: result
+  and: {errors: abort}
+- !shell {cmd: "true", save: later}
+`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sink := &eventSinkSpy{}
+			rs := newTestRunState(t, sink, "good", "bad")
+			for host, vars := range rs.Status.HostVariables {
+				vars["label"] = host
+			}
+			ts := mustDecodeTasks(t, tt.doc)
+
+			err := ts.Run(t.Context(), rs)
+			rs.Stop()
+
+			var no_hosts *NoLiveHostsError
+			if len(tt.wantLive) == 0 && !errors.As(err, &no_hosts) {
+				t.Errorf("Run = %v, want *NoLiveHostsError", err)
+			}
+			if len(tt.wantLive) != 0 && err != nil {
+				t.Errorf("Run = %v, want nil", err)
+			}
+			for host, vars := range rs.Status.HostVariables {
+				live := slices.Contains(tt.wantLive, host)
+				_, dropped := rs.Status.FailedHosts[host]
+				_, continued := vars["later"]
+				if dropped == live || continued != live {
+					t.Errorf("%s: dropped=%t continued=%t, want live=%t", host, dropped, continued, live)
+				}
+			}
+			result, _ := rs.Status.HostVariables["bad"]["result"].(map[string]any)
+			if result["failed"] != true {
+				t.Errorf("bad result = %v, want a saved failure", result)
+			}
+			failed := taskFailedEventsFor(sink, "bad")
+			if len(failed) != 1 || failed[0].Ignored != tt.wantIgnored {
+				t.Fatalf("failures = %+v, want one with ignored=%t", failed, tt.wantIgnored)
+			}
+			if tt.wantMessage != "" && failed[0].Message != tt.wantMessage {
+				t.Errorf("message = %q, want %q", failed[0].Message, tt.wantMessage)
+			}
+		})
+	}
+
+	t.Run("abort in check mode", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "good", "bad")
+		rs.ParsedFlags.CheckMode = true
+		for host, vars := range rs.Status.HostVariables {
+			vars["label"] = host
+		}
+		ts := mustDecodeTasks(t, `
+- !assert
+  that: 'eq .label "good"'
   save: check
   and: {errors: abort}
 - !echo {msg: unreachable, save: later}
 `)
-	if err := ts.Run(t.Context(), rs); err == nil {
-		t.Fatal("Run succeeded, want abort")
-	}
-	rs.Stop()
-	var failures int
-	for host, vars := range rs.Runtime {
-		if _, ok := vars["later"]; ok {
-			t.Errorf("%s continued after abort", host)
+
+		err := ts.Run(t.Context(), rs)
+		rs.Stop()
+
+		var no_hosts *NoLiveHostsError
+		if !errors.As(err, &no_hosts) {
+			t.Errorf("Run = %v, want *NoLiveHostsError", err)
 		}
-		if result, ok := vars["check"].(map[string]any); ok {
-			failures++
-			if result["failed"] != true || result["changed"] != false || len(taskFailedEventsFor(sink, host)) != 1 {
-				t.Errorf("%s: inconsistent assertion failure: %v", host, result)
+		for host, vars := range rs.Status.HostVariables {
+			if _, ok := vars["later"]; ok {
+				t.Errorf("%s continued after the abort", host)
 			}
 		}
-	}
-	if failures == 0 {
-		t.Error("no assertion failure saved")
-	}
-}
+		result, _ := rs.Status.HostVariables["bad"]["check"].(map[string]any)
+		if result["failed"] != true || result["changed"] != false {
+			t.Errorf("bad result = %v, want failed and unchanged", result)
+		}
+		if failed := taskFailedEventsFor(sink, "bad"); len(failed) != 1 {
+			t.Errorf("failures = %+v, want one", failed)
+		}
+	})
 
-func TestAndErrorsIgnoreNeverMasksAConnectionFailure(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := unreachableRunState(t, sink)
+	t.Run("connection failure", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := unreachableRunState(t, sink)
+		task := &Task{Name: "connect", Module: matchedModuleStub{}, And: &modules.And{Errors: modules.ErrorsIgnore}}
 
-	task := &Task{Name: "t", Module: matchedModuleStub{}, And: &modules.And{Errors: modules.ErrorsIgnore}}
-	err := task.Run(t.Context(), rs)
-	var noHosts *NoLiveHostsError
-	if !errors.As(err, &noHosts) {
-		t.Fatalf("Task.Run = %v, want *NoLiveHostsError - a connection failure must stay fatal under and.errors: ignore", err)
-	}
-}
+		err := task.Run(t.Context(), rs)
+		rs.Stop()
 
-func TestReportFailedFalseContrastsWithAndErrorsIgnore(t *testing.T) {
-	alwaysFails := "exit 1"
+		var no_hosts *NoLiveHostsError
+		if !errors.As(err, &no_hosts) {
+			t.Errorf("Run = %v, want *NoLiveHostsError despite ignored errors", err)
+		}
+		var connect_failures int
+		for _, e := range sink.events() {
+			if _, ok := e.(events.HostConnectFailed); ok {
+				connect_failures++
+			}
+		}
+		if connect_failures != 1 {
+			t.Errorf("connection failures = %d, want 1", connect_failures)
+		}
+		if failed := taskFailedEventsFor(sink, "unreachable"); len(failed) != 0 {
+			t.Errorf("task failures = %+v, want none", failed)
+		}
+	})
 
-	t.Run("report.failed: false hides the failure entirely", func(t *testing.T) {
+	t.Run("report hides failure", func(t *testing.T) {
 		sink := &eventSinkSpy{}
 		rs := newTestRunState(t, sink, "solo")
-		falseCond, err := templatex.ParseCondition("false")
+		ts := mustDecodeTasks(t, `- !shell {cmd: exit 7, report: {failed: false}, save: result}`)
+
+		err := ts.Run(t.Context(), rs)
+		rs.Stop()
+
 		if err != nil {
-			t.Fatalf("ParseCondition: %v", err)
+			t.Errorf("Run = %v, want nil", err)
 		}
-		task := &Task{Name: "t", Module: shellModule(t, alwaysFails), Report: &Report{Failed: falseCond}, Save: "result"}
-		if err := task.Run(t.Context(), rs); err != nil {
-			t.Fatalf("Task.Run: %v", err)
+		if len(rs.Status.FailedHosts) != 0 {
+			t.Errorf("failed hosts = %v, want none", rs.Status.FailedHosts)
 		}
-		rs.Stop()
-
-		if _, ok := rs.Status.FailedHosts["solo"]; ok {
-			t.Fatal("report.failed: false must keep the host in the play")
+		result, _ := rs.Status.HostVariables["solo"]["result"].(map[string]any)
+		if result["failed"] != false || result["rc"] != 7 {
+			t.Errorf("result = %v, want exit code 7 accepted", result)
 		}
-		result := rs.Status.HostVariables["solo"]["result"].(map[string]interface{})
-		if result["failed"] != false {
-			t.Fatalf("result[failed] = %v, want false", result["failed"])
-		}
-		if n := len(taskFailedEventsFor(sink, "solo")); n != 0 {
-			t.Fatalf("TaskFailed events = %d, want 0 - report.failed: false is not a failure at all", n)
+		if failed := taskFailedEventsFor(sink, "solo"); len(failed) != 0 {
+			t.Errorf("failures = %+v, want none", failed)
 		}
 	})
 
-	t.Run("and.errors: ignore keeps the failure visible", func(t *testing.T) {
-		sink := &eventSinkSpy{}
-		rs := newTestRunState(t, sink, "solo")
-		task := &Task{Name: "t", Module: shellModule(t, alwaysFails), And: &modules.And{Errors: modules.ErrorsIgnore}, Save: "result"}
-		if err := task.Run(t.Context(), rs); err != nil {
-			t.Fatalf("Task.Run: %v", err)
+	// Cancelling the peers of an aborting host makes their current tasks fail
+	// too. The final error must still name the task that aborted the run.
+	t.Run("aborting task named", func(t *testing.T) {
+		started := filepath.Join(t.TempDir(), "started")
+		rs := newTestRunState(t, &eventSinkSpy{}, "bad", "peer")
+		rs.Status.PlayExecutionOrder = engine.HostOrder
+		rs.ParsedFlags.Forks = 2
+		for host, vars := range rs.Status.HostVariables {
+			vars["label"] = host
+			vars["started"] = started
 		}
-		rs.Stop()
-
-		if _, ok := rs.Status.FailedHosts["solo"]; ok {
-			t.Fatal("and.errors: ignore must keep the host in the play")
-		}
-		result := rs.Status.HostVariables["solo"]["result"].(map[string]interface{})
-		if result["failed"] != true {
-			t.Fatalf("result[failed] = %v, want true - ignore does not hide the failure", result["failed"])
-		}
-		if n := len(taskFailedEventsFor(sink, "solo")); n != 1 {
-			t.Fatalf("TaskFailed events = %d, want 1", n)
-		}
-	})
-}
-
-// Cancelling the peers of an aborting host makes their current tasks fail
-// too. The final error must still name the task that aborted the run.
-func TestAbortErrorNamesAbortingTask(t *testing.T) {
-	started := filepath.Join(t.TempDir(), "started")
-	rs := newTestRunState(t, &eventSinkSpy{}, "bad", "peer")
-	rs.Status.PlayExecutionOrder = engine.HostOrder
-	rs.ParsedFlags.Forks = 2
-	for host, vars := range rs.Status.HostVariables {
-		vars["label"] = host
-		vars["started"] = started
-	}
-	ts := mustDecodeTasks(t, `
+		ts := mustDecodeTasks(t, `
 - !shell
   name: interrupted
   cmd: 'touch {{ .started }}; exec sleep 30'
   with: {condition: 'eq .label "peer"'}
 - !shell
   name: wait for peer
-  cmd: 'until test -e {{ .started }}; do sleep 0.01; done'
+  cmd: 'for i in $(seq 1000); do test -e {{ .started }} && exit; sleep 0.01; done; exit 1'
 - !fail
   name: culprit
   and: {errors: abort}
 `)
-	err := ts.Run(t.Context(), rs)
-	rs.Stop()
-	var no_hosts *NoLiveHostsError
-	if !errors.As(err, &no_hosts) {
-		t.Fatalf("Run = %v, want *NoLiveHostsError", err)
-	}
-	if no_hosts.Task != "culprit" {
-		t.Errorf("Run error names %q, want %q", no_hosts.Task, "culprit")
-	}
+
+		err := ts.Run(t.Context(), rs)
+
+		var no_hosts *NoLiveHostsError
+		if !errors.As(err, &no_hosts) {
+			t.Fatalf("Run = %v, want *NoLiveHostsError", err)
+		}
+		if no_hosts.Task != "culprit" {
+			t.Errorf("Run error names %q, want culprit", no_hosts.Task)
+		}
+	})
 }

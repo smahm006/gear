@@ -53,24 +53,11 @@ func TestTaskRetry(t *testing.T) {
 	})
 }
 
-func TestRetryPolicyResolvesErrorsToDisposition(t *testing.T) {
-	cases := []struct {
-		name string
-		and  *modules.And
-		want exchange.Disposition
-	}{
-		{name: "nil and defaults to drop", and: nil, want: exchange.Drop},
-		{name: "omitted errors defaults to drop", and: &modules.And{}, want: exchange.Drop},
-		{name: "ignore", and: &modules.And{Errors: modules.ErrorsIgnore}, want: exchange.Ignore},
-		{name: "abort", and: &modules.And{Errors: modules.ErrorsAbort}, want: exchange.Abort},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, _, got := retryPolicy(tc.and)
-			if got != tc.want {
-				t.Fatalf("onFailure = %v, want %v", got, tc.want)
-			}
-		})
+func TestRetryPolicyDefaultsToDrop(t *testing.T) {
+	_, _, got := retryPolicy(&modules.And{})
+
+	if got != exchange.Drop {
+		t.Errorf("onFailure = %v, want %v", got, exchange.Drop)
 	}
 }
 

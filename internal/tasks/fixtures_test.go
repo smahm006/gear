@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/smahm006/gear/internal/cli"
@@ -39,4 +40,14 @@ func addDelegateHost(rs *state.RunState, name string) {
 	h := inventory.NewHost(name)
 	h.Variables["gear_connection"] = "local"
 	rs.Inventory.Hosts[name] = h
+}
+
+// unreachableRunState holds one SSH host with a missing key, so any dial fails.
+func unreachableRunState(t *testing.T, sink events.Sink) *state.RunState {
+	t.Helper()
+	rs := newTestRunState(t, sink, "unreachable")
+	host := rs.Status.Hosts["unreachable"]
+	host.Variables["gear_connection"] = "ssh"
+	host.Variables["gear_ssh_private_key"] = filepath.Join(t.TempDir(), "missing")
+	return rs
 }

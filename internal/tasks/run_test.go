@@ -15,19 +15,9 @@ import (
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/events/render"
 	"github.com/smahm006/gear/internal/exchange"
-	"github.com/smahm006/gear/internal/playbook/state"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templatex"
 )
-
-func unreachableRunState(t *testing.T, sink events.Sink) *state.RunState {
-	t.Helper()
-	rs := newTestRunState(t, sink, "unreachable")
-	host := rs.Status.Hosts["unreachable"]
-	host.Variables["gear_connection"] = "ssh"
-	host.Variables["gear_ssh_private_key"] = filepath.Join(t.TempDir(), "missing")
-	return rs
-}
 
 func TestRunTaskBannerIsEmittedVerbatim(t *testing.T) {
 	sink := &eventSinkSpy{}
