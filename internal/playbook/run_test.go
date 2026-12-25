@@ -9,27 +9,7 @@ import (
 
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/inventory"
-	"github.com/smahm006/gear/internal/playbook/state"
 )
-
-// buildRunState wires a single local host under group "web", so a play can
-// run a role end to end without touching the real network.
-func buildRunState(t *testing.T, playbookPath string) *state.RunState {
-	t.Helper()
-	inventoryPath := filepath.Join(t.TempDir(), "inventory.yml")
-	inventoryYAML := "web:\n  hosts:\n    local:\n      vars:\n        gear_connection: local\n"
-	if err := os.WriteFile(inventoryPath, []byte(inventoryYAML), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	inv := inventory.NewInventory()
-	if err := inv.Load(inventoryPath); err != nil {
-		t.Fatalf("Inventory.Load: %v", err)
-	}
-	flags := &cli.Flags{PlaybookPath: playbookPath, Forks: 4}
-	rs := state.NewRunState(flags, &cli.Config{}, inv)
-	t.Cleanup(rs.Stop)
-	return rs
-}
 
 // writeRoleFile drops a role.yml at <base>/roles/<name>/role.yml plus a
 // single shell task rendering {{.who}} and saving it under "result".
