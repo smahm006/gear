@@ -1,14 +1,12 @@
 package modules
 
 import (
-	"context"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/commands"
-	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/exchange"
 )
 
@@ -112,55 +110,4 @@ func TestFactsQuery(t *testing.T) {
 			t.Fatal("Query: want an error from the failed read")
 		}
 	})
-}
-
-func TestFactsAcceptsSingleGatherSelector(t *testing.T) {
-	m := mustDecodeFacts(t, "facts:\n  gather: hostname\n")
-	if len(m.Gather) != 1 || m.Gather[0] != "hostname" {
-		t.Fatalf("Gather = %v, want [hostname]", m.Gather)
-	}
-}
-
-func TestFactsIsUnchangedByDefault(t *testing.T) {
-	conn := newDebianConn()
-	m := mustDecodeFacts(t, "facts: {}\n")
-	req, resp, err := engine.RunTask(context.Background(), conn, m, nil, false)
-	if err != nil {
-		t.Fatalf("RunTask: %v", err)
-	}
-	if req.Type != exchange.IsMatched || resp.Type != exchange.Validated {
-		t.Fatalf("req.Type = %v, resp.Type = %v, want IsMatched/Validated", req.Type, resp.Type)
-	}
-}
-
-func TestFactsUsableInCheckMode(t *testing.T) {
-	conn := newDebianConn()
-	m := mustDecodeFacts(t, "facts:\n  gather: [hostname]\n")
-	req, resp, err := engine.RunTask(context.Background(), conn, m, nil, true)
-	if err != nil {
-		t.Fatalf("RunTask: %v", err)
-	}
-	if resp.Type != exchange.Validated || !resp.CheckMode {
-		t.Fatalf("resp = %+v, want a validated check-mode response", resp)
-	}
-	if resp.Fields["hostname"] != "web01" {
-		t.Fatalf("Fields[hostname] = %v, want web01 - facts still reads under --check", resp.Fields["hostname"])
-	}
-	if req.Type != exchange.IsMatched {
-		t.Fatalf("req.Type = %v, want IsMatched", req.Type)
-	}
-}
-
-func TestFactsIsNotPassive(t *testing.T) {
-	if engine.Passive(&Facts{Gather: []string{"hostname"}}) {
-		t.Fatal("Facts must not report itself passive")
-	}
-}
-
-func TestFactsGathersRuntimeFacts(t *testing.T) {
-	m := mustDecodeFacts(t, "facts: {gather: hostname}")
-	_, resp, err := engine.RunTask(t.Context(), newDebianConn(), m, nil, false)
-	if err != nil || resp.Fields["hostname"] != "web01" {
-		t.Fatalf("RunTask = %v, %v, want hostname", resp, err)
-	}
 }

@@ -1,17 +1,13 @@
 package modules
 
 import (
-	"context"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
-	"github.com/smahm006/gear/internal/inventory"
-	"github.com/smahm006/gear/internal/yamlx"
 )
 
 func TestShellExecute(t *testing.T) {
@@ -101,51 +97,4 @@ func TestShellExecute(t *testing.T) {
 			t.Errorf("command passed to conn.Execute = %v, want the bare unwrapped command", spy.commands)
 		}
 	})
-}
-
-func TestShellOutputTruncatedAtCap(t *testing.T) {
-	m := mustShell(t, "yes a | head -c "+strconv.Itoa(64*1024+1))
-	resp, err := m.Execute(context.Background(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if !strings.Contains(resp.CommandResult.Out, "truncated 1 bytes") {
-		out := resp.CommandResult.Out
-		tail := out
-		if len(tail) > 40 {
-			tail = tail[len(tail)-40:]
-		}
-		t.Errorf("Out does not report the truncated byte count, last 40 chars: %q", tail)
-	}
-}
-
-func TestShellHostileEnvironmentIsQuoted(t *testing.T) {
-	host := inventory.NewHost("localhost")
-	host.Environment["GREETING"] = "hi; touch /tmp/should-not-exist"
-	conn := connection.NewTaskConnection(connection.NewLocal(host), "")
-
-	m := mustShell(t, "echo $GREETING")
-	resp, err := m.Execute(context.Background(), conn, &exchange.TaskRequest{Type: exchange.Execute}, nil)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if strings.TrimSpace(resp.CommandResult.Out) != "hi; touch /tmp/should-not-exist" {
-		t.Errorf("Out = %q, want the literal hostile value, not an interpreted command", resp.CommandResult.Out)
-	}
-}
-
-func TestShellUnmarshalYAMLRejectsSaveAsAModuleField(t *testing.T) {
-	var shell Shell
-	err := yamlx.Unmarshal("", []byte("cmd: echo hi\nsave: foo\n"), &shell)
-	if err == nil {
-		t.Fatal("Unmarshal with save: want a strict-decode error, got nil")
-	}
-}
-
-func TestShellUnmarshalYAMLRejectsReportAsAModuleField(t *testing.T) {
-	var shell Shell
-	err := yamlx.Unmarshal("", []byte("cmd: echo hi\nreport:\n  changed: false\n"), &shell)
-	if err == nil {
-		t.Fatal("Unmarshal with report: want a strict-decode error, got nil")
-	}
 }

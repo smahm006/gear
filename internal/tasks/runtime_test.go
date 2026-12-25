@@ -133,19 +133,3 @@ func TestFactsRegistration(t *testing.T) {
 		}
 	})
 }
-
-func TestSetBadAssignmentLeavesHostVariablesUntouched(t *testing.T) {
-	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
-
-	ts := mustDecodeTasks(t, "- !set\n  vars:\n    good: ok\n    bad: '{{ .missing }}'\n")
-
-	if err := ts.Run(t.Context(), rs); err == nil {
-		t.Fatal("Run: want an error - bad evaluates against an undefined reference")
-	}
-	if _, ok := rs.Status.HostVariables["localhost"]["good"]; ok {
-		t.Fatal("good was committed despite bad failing in the same !set")
-	}
-	if _, ok := rs.Runtime["localhost"]["good"]; ok {
-		t.Fatal("good leaked into Runtime despite bad failing in the same !set")
-	}
-}

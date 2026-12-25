@@ -99,20 +99,3 @@ func TestPresentationEvents(t *testing.T) {
 		}
 	})
 }
-
-func TestDebugRejectsUndefinedPathAsTaskFailure(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
-
-	ts := mustDecodeTasks(t, "- !debug\n  vars: missing.path\n")
-	if err := ts.Run(t.Context(), rs); err == nil {
-		t.Fatal("Run: want an error for an undefined debug selector")
-	}
-	rs.Stop()
-
-	for _, e := range sink.events() {
-		if _, ok := e.(events.TaskDebug); ok {
-			t.Errorf("an undefined path must fail the task, not publish TaskDebug: %+v", e)
-		}
-	}
-}

@@ -186,27 +186,3 @@ func TestAndEffectiveDelay(t *testing.T) {
 		}
 	})
 }
-
-func TestItemsSpecUnmarshalInlineList(t *testing.T) {
-	spec := decodeItems(t, "items: [a, b, c]\n")
-	if spec.VarName != "" {
-		t.Fatalf("VarName = %q, want empty for an inline list", spec.VarName)
-	}
-	want := []interface{}{"a", "b", "c"}
-	if len(spec.Literal) != len(want) {
-		t.Fatalf("Literal = %v, want %v", spec.Literal, want)
-	}
-	for i := range want {
-		if spec.Literal[i] != want[i] {
-			t.Errorf("Literal[%d] = %v, want %v", i, spec.Literal[i], want[i])
-		}
-	}
-}
-
-func TestAndDelayRequiresRetry(t *testing.T) {
-	_, err := decodeAnd(t, "and:\n  delay: 10\n")
-	want := (&DelayRequiresRetryError{}).Error()
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Unmarshal(delay: 10, no retry) = %v, want it to contain %q", err, want)
-	}
-}

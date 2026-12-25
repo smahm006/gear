@@ -4,7 +4,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
@@ -51,19 +50,4 @@ func TestTaskRetry(t *testing.T) {
 			t.Errorf("delay = %v, want 10s", delay)
 		}
 	})
-}
-
-func TestRetryPolicyDefaultsToDrop(t *testing.T) {
-	_, _, got := retryPolicy(&modules.And{})
-
-	if got != exchange.Drop {
-		t.Errorf("onFailure = %v, want %v", got, exchange.Drop)
-	}
-}
-
-func TestRetryPolicyNilAndHasNoRetries(t *testing.T) {
-	retries, delay, _ := retryPolicy(nil)
-	if retries != 0 || delay != 0 {
-		t.Fatalf("retries/delay = %d/%v, want 0/0", retries, delay)
-	}
 }

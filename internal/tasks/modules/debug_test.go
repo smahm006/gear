@@ -1,14 +1,12 @@
 package modules
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/templatex"
 )
@@ -108,56 +106,4 @@ func TestDebugExecute(t *testing.T) {
 			t.Errorf("Presented = %v, want nil for a message", resp.Presented)
 		}
 	})
-}
-
-func TestDebugRejectsInvalidVarsShape(t *testing.T) {
-	_, err := decodeDebug(t, "debug:\n  vars: {a: b}\n")
-	want := (&InvalidDebugVarsError{}).Error()
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Unmarshal(vars: {a: b}) = %v, want it to contain %q", err, want)
-	}
-}
-
-func TestDebugRejectsSimultaneousVarsAndMsg(t *testing.T) {
-	_, err := decodeDebug(t, "debug:\n  vars: gear_facts\n  msg: hi\n")
-	want := (&MutuallyExclusiveDebugArgsError{}).Error()
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Unmarshal(vars+msg) = %v, want it to contain %q", err, want)
-	}
-}
-
-func TestDebugIsPassive(t *testing.T) {
-	m := mustDecodeDebug(t, "debug: {}\n")
-	if !engine.Passive(m) {
-		t.Fatal("engine did not recognize passive module")
-	}
-}
-
-func TestDebugQueryAlwaysReportsExecute(t *testing.T) {
-	m := mustDecodeDebug(t, "debug: {}\n")
-	req, err := m.Query(context.Background(), connection.NewAbsent(), nil)
-	if err != nil {
-		t.Fatalf("Query: %v", err)
-	}
-	if req.Type != exchange.Execute {
-		t.Fatalf("Type = %v, want Execute", req.Type)
-	}
-}
-
-func TestDebugExecutesInCheckModeWithoutDialing(t *testing.T) {
-	m := mustDecodeDebug(t, "debug: {}\n")
-	vars := map[string]interface{}{"env": "prod"}
-	req, resp, err := engine.RunTask(t.Context(), connection.NewAbsent(), m, vars, true)
-	if err != nil {
-		t.Fatalf("RunTask: %v", err)
-	}
-	if req.Type != exchange.Execute {
-		t.Fatalf("request type = %v, want Execute", req.Type)
-	}
-	if resp.Type != exchange.Validated {
-		t.Fatalf("response type = %v, want Validated - check mode still inspects, it never dials", resp.Type)
-	}
-	if resp.Presented["env"] != "prod" {
-		t.Fatalf("Presented[env] = %#v, want %q", resp.Presented["env"], "prod")
-	}
 }

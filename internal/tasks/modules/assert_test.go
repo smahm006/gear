@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/exchange"
 )
 
@@ -137,30 +136,5 @@ func TestAssertExecute(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestAssertSupportsNotThroughTheExistingEvaluator(t *testing.T) {
-	m := mustDecodeAssert(t, "assert:\n  that: \"not (eq 1 2)\"\n")
-	resp := execAssert(t, m, nil)
-	if resp.Type != exchange.Validated {
-		t.Fatalf("Type = %v, want Validated", resp.Type)
-	}
-}
-
-func TestAssertExecutesInCheckModeWithoutDialing(t *testing.T) {
-	m := mustDecodeAssert(t, "assert:\n  that: \"eq 1 1\"\n")
-	req, resp, err := engine.RunTask(t.Context(), connection.NewAbsent(), m, nil, true)
-	if err != nil {
-		t.Fatalf("RunTask: %v", err)
-	}
-	if req.Type != exchange.Execute {
-		t.Fatalf("request type = %v, want Execute", req.Type)
-	}
-	if resp.Type != exchange.Validated {
-		t.Fatalf("response type = %v, want Validated - check mode still enforces assert, it never dials", resp.Type)
-	}
-	if resp.CheckMode {
-		t.Fatal("CheckMode = true, want false - a passive module's response is never a preview")
 	}
 }

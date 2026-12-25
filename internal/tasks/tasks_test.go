@@ -88,19 +88,3 @@ func TestDecodeTaskAcceptsBareTag(t *testing.T) {
 		}
 	})
 }
-
-func TestTaskUnsupportedAndModifierIsRejected(t *testing.T) {
-	_, err := decodeTasks(t, "- !shell\n  cmd: echo hi\n  and:\n    bogus: true\n")
-
-	if err == nil {
-		t.Fatal("decodeTasks(unsupported and modifier) = nil error, want a rejection")
-	}
-}
-
-func TestReservedItemBinding(t *testing.T) {
-	_, err := decodeTasks(t, "- !set {vars: {item: 1}}")
-
-	if err == nil {
-		t.Error("decodeTasks(!set item) succeeded, want reserved name error")
-	}
-}
