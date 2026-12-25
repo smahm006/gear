@@ -246,7 +246,6 @@ func generateClientKey(dir string) (key_path, public_line string, err error) {
 func startTargets(label, public_key string, specs []roleImage) ([]target, error) {
 	targets := make([]target, len(specs))
 	for i, spec := range specs {
-		fmt.Printf("[integration] Starting %s...\n", spec.role)
 		id, err := docker("create", "--pull=never",
 			"--hostname", spec.role, "--label", label,
 			"-e", "GEAR_TEST_PUBKEY="+public_key, "-e", "GEAR_TEST_PATH="+spec.role,

@@ -5,8 +5,45 @@ Read the [testing standard](../docs/testing.md) before adding or changing tests.
 Run `make test-all` to run L1, L2 and L3 in sequence, even under parallel
 make. Missing infrastructure fails the requested suite. Each target runs only
 its own suite. The integration and system targets use `-count=1` to avoid
-cached results and `-v` to show setup, individual tests and cleanup
-as they happen.
+cached results.
+
+Passing tests print only a summary. The remote suites always show
+provisioning, readiness, elapsed times and teardown as they happen.
+Failures print their diagnostics and make the target exit nonzero.
+
+## Controls
+
+These variables work with every test target.
+
+| Variable | Effect |
+| --- | --- |
+| `V=1` | List every case and its logs. Provisioning output is the same either way. |
+| `RUN='<regexp>'` | Run only matching tests, using the `go test -run` syntax. |
+| `SHUFFLE=<seed>` | Replay an order. The default is `on`, which picks a new seed. `off` uses source order. |
+
+```sh
+make test-integration V=1 RUN='^TestSSHRejection$/^wrong_host_key$'
+make test-system SHUFFLE=1798194879459371260
+```
+
+Use `RUN` with the target that owns the case. Remote suites provision before
+selecting tests, and Go succeeds when nothing matches. Add `V=1` to confirm
+the case ran.
+
+Each shuffled test binary prints its seed as `-test.shuffle <seed>`. Remote
+suites always show it. L1 shows it for packages that fail, or for all of them
+with `V=1`. Replay with the same `RUN` value. Shuffling reorders top-level
+tests only and disables Go's test cache.
+
+Direct `go test` runs of a remote suite need `-C tests/integration` or
+`-C tests/system` in place of a package path to stream output without `-v`.
+
+## Coverage
+
+Run `make coverage` for L1 statement coverage by package and function. It is
+diagnostic and has no threshold. The profile is written to `gear-coverage.out`
+in `$TMPDIR`, or `/tmp` when unset, and each run overwrites it. Set
+`COVER_PROFILE` to keep a copy elsewhere for comparison.
 
 ## L1 - unit tests
 
@@ -31,7 +68,7 @@ pins them in a temporary `known_hosts` and authenticates to every target
 with a deadline. It passes the connection settings and container IDs to
 the child in `GEAR_TEST_TARGETS`. A unique Docker label lets the parent
 remove this run's containers even if the child crashes during a rollback
-test. Docker may cache the image.
+test. Docker keeps the image and its build cache for later runs.
 
 The tests drive Gear's exported APIs against `integration/testdata`.
 Each module scenario runs in both execution orders on `web01` and
@@ -71,7 +108,9 @@ private machine state and disabled synced folders. It starts one guest,
 derives its address and credentials from `vagrant ssh-config` and reads
 the guest's Ed25519 public key through `vagrant ssh` for pinning. Vagrant
 commands have deadlines. The parent schedules destruction before startup
-so teardown also runs if provisioning or the child fails.
+so teardown also runs if provisioning or the child fails. Run one system
+suite at a time on a machine. Destroying the last guest stops the libvirt
+network that another suite may be about to use.
 
 The child drives only the built CLI and reads the guest only through
 `vagrant ssh`.

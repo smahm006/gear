@@ -49,10 +49,17 @@ func docker(args ...string) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.WaitDelay = 5 * time.Second
-	cmd.Stderr = os.Stderr
+	if args[0] == "build" {
+		cmd.Stderr = os.Stderr
+	}
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("docker %v: %w", args, err)
+		// Output keeps stderr in the error unless it was streamed.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && len(exit.Stderr) > 0 {
+			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		}
+		return "", fmt.Errorf("docker %v: %w", args, errors.Join(err, ctx.Err()))
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -71,22 +78,31 @@ func runSuite() (err error) {
 
 	started := time.Now()
 	fmt.Println("[integration] Building Debian image...")
-	image, err := docker("build", "-q", ".")
+	image_file := filepath.Join(dir, "image")
+	// Attestations would give every build a new ID and leave its image behind.
+	if _, err := docker("build", "--provenance=false", "--iidfile", image_file, "."); err != nil {
+		return err
+	}
+	image_id, err := os.ReadFile(image_file)
 	if err != nil {
 		return err
 	}
+	image := strings.TrimSpace(string(image_id))
+	fmt.Printf("[integration] Image ready (%.1fs).\n", time.Since(started).Seconds())
 
 	// Include containers created by the child's rollback test, even if
 	// that child crashes between docker create and cleanup.
 	label := "gear-integration-test=" + filepath.Base(dir)
 	defer func() {
+		stopping := time.Now()
 		fmt.Println("[integration] Removing containers...")
 		if cleanup_err := removeSuiteContainers(label); cleanup_err != nil {
 			err = errors.Join(err, cleanup_err)
 			return
 		}
-		fmt.Println("[integration] Containers removed.")
+		fmt.Printf("[integration] Containers removed (%.1fs).\n", time.Since(stopping).Seconds())
 	}()
+	fmt.Println("[integration] Starting web01, web02 and controller...")
 	targets, err := startTargets(label, pub_line, []roleImage{
 		{role: "web01", image: image}, {role: "web02", image: image}, {role: "controller", image: image},
 	})
@@ -110,7 +126,13 @@ func runSuite() (err error) {
 	suite.Env = append(os.Environ(), "GEAR_TEST_TARGETS="+string(raw), "SSH_AUTH_SOCK=")
 	suite.Stdout, suite.Stderr = os.Stdout, os.Stderr
 	fmt.Printf("[integration] All %d hosts ready (%.1fs). Running tests...\n", len(targets), time.Since(started).Seconds())
-	return suite.Run()
+	testing_started := time.Now()
+	err = suite.Run()
+	fmt.Printf("[integration] Tests finished (%.1fs).\n", time.Since(testing_started).Seconds())
+	if err != nil {
+		return fmt.Errorf("running tests: %w", err)
+	}
+	return nil
 }
 
 // roleImage pairs a container's hostname with the image it should run.

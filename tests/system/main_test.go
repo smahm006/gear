@@ -80,12 +80,13 @@ func runSuite() (err error) {
 	vg := vagrantEnv(dir)
 	// Even a failed provisioner can leave a running domain.
 	defer func() {
+		stopping := time.Now()
 		fmt.Println("[system] Destroying Vagrant guest...")
 		if destroy_err := vagrant(vg, "destroy", "-f"); destroy_err != nil {
 			err = errors.Join(err, fmt.Errorf("vagrant destroy: %w", destroy_err))
 			return
 		}
-		fmt.Println("[system] Guest destroyed.")
+		fmt.Printf("[system] Guest destroyed (%.1fs).\n", time.Since(stopping).Seconds())
 	}()
 	started := time.Now()
 	fmt.Println("[system] Starting and provisioning Vagrant guest...")
@@ -93,7 +94,7 @@ func runSuite() (err error) {
 		return fmt.Errorf("vagrant up: %w", err)
 	}
 
-	fmt.Println("[system] Checking guest SSH access...")
+	fmt.Printf("[system] Guest provisioned (%.1fs). Checking SSH access...\n", time.Since(started).Seconds())
 	cfg, err := sshConfig(vg)
 	if err != nil {
 		return err
@@ -120,7 +121,13 @@ func runSuite() (err error) {
 	suite.Env = append(os.Environ(), "SSH_AUTH_SOCK=", guestEnvVar+"="+string(raw))
 	suite.Stdout, suite.Stderr = os.Stdout, os.Stderr
 	fmt.Printf("[system] Guest ready (%.1fs). Running tests...\n", time.Since(started).Seconds())
-	return suite.Run()
+	testing_started := time.Now()
+	err = suite.Run()
+	fmt.Printf("[system] Tests finished (%.1fs).\n", time.Since(testing_started).Seconds())
+	if err != nil {
+		return fmt.Errorf("running tests: %w", err)
+	}
+	return nil
 }
 
 func vagrantEnv(dir string) []string {
