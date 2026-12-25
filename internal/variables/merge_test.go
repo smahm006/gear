@@ -25,9 +25,9 @@ func TestMerge(t *testing.T) {
 			name: "list",
 			layers: []map[string]any{
 				{"items": []any{"a", "b", "c"}},
-				{"items": []any{"{{ .hostname }}"}},
+				{"items": []any{"{{ .hostname }}"}, "msg": "{{ .hostname }}"},
 			},
-			want: map[string]any{"items": []any{"{{ .hostname }}"}},
+			want: map[string]any{"items": []any{"{{ .hostname }}"}, "msg": "{{ .hostname }}"},
 		},
 		{
 			name: "mismatched type",

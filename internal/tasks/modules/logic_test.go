@@ -18,6 +18,16 @@ func TestItemsDecoding(t *testing.T) {
 		}
 	})
 
+	t.Run("empty list", func(t *testing.T) {
+		doc := "items: []\n"
+
+		spec := decodeItems(t, doc)
+
+		if spec.Literal == nil || len(spec.Literal) != 0 {
+			t.Fatalf("Literal = %#v, want a non-nil empty list", spec.Literal)
+		}
+	})
+
 	t.Run("empty dictionary", func(t *testing.T) {
 		doc := "items: {}\n"
 

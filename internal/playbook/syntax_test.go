@@ -26,6 +26,7 @@ func TestLoadRejectsStaticErrors(t *testing.T) {
 		{name: "empty playbook", book: "[]", want: []string{"site.yml", "at least one play"}},
 		{name: "second document", book: play + "---\n- groups: [nope]\n", want: []string{"site.yml:3:", "single YAML document"}},
 		{name: "missing groups", book: "- name: site", want: []string{"site.yml", `play "site"`, "groups"}},
+		{name: "empty groups", book: "- groups: []", want: []string{"site.yml", "groups"}},
 		{name: "unknown group after all", book: "- name: site\n  groups: [all, nope]\n", want: []string{`play "site"`, "(nope)"}},
 		{name: "missing vars file", book: play + "  vars_files: [gone.yml]\n", want: []string{"site.yml", `play "site"`, "gone.yml"}},
 		{name: "missing handlers file", book: play + "  handlers_files: [gone.yml]\n", want: []string{`play "site"`, "gone.yml"}},
