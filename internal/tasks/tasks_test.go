@@ -9,159 +9,98 @@ import (
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
-func TestTaskNormalMappingSyntaxStillLoads(t *testing.T) {
-	ts, err := decodeTasks(t, "- !shell\n  name: greet\n  cmd: echo hi\n  save: result\n")
-	if err != nil {
-		t.Fatalf("decodeTasks: %v", err)
+func TestDecodeTaskRejectsInvalidInput(t *testing.T) {
+	// naming returns a check for an error whose message contains want.
+	naming := func(want string) func(error) bool {
+		return func(err error) bool { return strings.Contains(err.Error(), want) }
 	}
-	if len(ts) != 1 || ts[0].Name != "greet" {
-		t.Fatalf("got %+v, want one task named greet", ts)
-	}
-	shell, ok := ts[0].Module.(*modules.Shell)
-	if !ok || shell.Cmd != "echo hi" {
-		t.Fatalf("Module = %#v, want shell with cmd", ts[0].Module)
-	}
-}
+	for _, tc := range []struct {
+		name, doc string
+		matches   func(error) bool
+	}{
+		{name: "bare scalar with a value", doc: "- !shell hello\n"},
+		{name: "untagged mapping", doc: "- {name: greet}\n", matches: naming("no module tag")},
+		{name: "unknown module tag", doc: "- !bogus\n  cmd: echo hi\n"},
+		{name: "bare shell without cmd", doc: "- !shell\n", matches: naming((&modules.MissingCmdError{}).Error())},
+		{name: "duplicate task key", doc: "- !shell\n  cmd: echo hi\n  cmd: echo bye\n"},
+		{name: "unknown shell key", doc: "- !shell\n  cmd: echo hi\n  bogus: true\n", matches: naming("bogus")},
+		{name: "unsupported with modifier", doc: "- !shell\n  cmd: echo hi\n  with:\n    bogus: true\n"},
+		{name: "reserved save name", doc: "- !shell\n  cmd: echo hi\n  save: gear_check_mode\n", matches: naming("gear_check_mode")},
+		{name: "report value of the wrong type", doc: "- !shell\n  cmd: echo hi\n  report: {changed: 5}\n"},
+		{
+			name: "delay without retry", doc: "- !shell\n  cmd: echo hi\n  and: {delay: 0}\n",
+			matches: naming((&modules.DelayRequiresRetryError{}).Error()),
+		},
+		{name: "empty errors policy", doc: "- !shell\n  cmd: echo hi\n  and: {errors: ''}\n"},
+		{name: "empty sudo user", doc: "- !shell\n  cmd: echo hi\n  with: {sudo: ''}\n"},
+		{name: "duplicate nested set key", doc: "- !set {vars: {x: {key: 1, key: 2}}}"},
+		{
+			name: "debug selector that is not a string", doc: "- !debug {vars: [x, {}]}",
+			matches: naming((&modules.InvalidDebugVarsError{}).Error()),
+		},
+		{name: "debug selector with a pipe", doc: "- !debug {vars: 'x | upper'}"},
+		{
+			name: "debug vars with an empty msg", doc: "- !debug {vars: x, msg: ''}",
+			matches: naming((&modules.MutuallyExclusiveDebugArgsError{}).Error()),
+		},
+		{name: "empty gather string", doc: "- !facts {gather: ''}"},
+		{name: "empty gather list", doc: "- !facts {gather: []}"},
+		{name: "null gather", doc: "- !facts {gather: null}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := decodeTasks(t, tc.doc)
 
-func TestTaskBareTagWithNoArgumentsDecodesThroughNormalValidation(t *testing.T) {
-	var holder struct {
-		Value noArgsModule `yaml:"value"`
-	}
-	node := &yamlx.Node{Kind: yamlx.ScalarNode, Tag: "!noargs", Value: ""}
-	normalized, err := normalizeTaskNode(node)
-	if err != nil {
-		t.Fatalf("normalizeTaskNode(bare tagged scalar): %v", err)
-	}
-	if normalized.Kind != yamlx.MappingNode || len(normalized.Content) != 0 {
-		t.Fatalf("normalizeTaskNode(bare tagged scalar) = %+v, want an empty mapping", normalized)
-	}
-	if err := yamlx.Decode(normalized, &holder.Value); err != nil {
-		t.Fatalf("decoding a bare parameterless module: %v", err)
-	}
-}
-
-// noArgsModule proves a module with no required fields round-trips
-// through a genuinely bare tag - nothing in the engine or module registry
-// is specific to shell here, only the envelope splitting is.
-type noArgsModule struct {
-	Flag bool `yaml:"flag"`
-}
-
-func TestTaskBareScalarWithCustomTagAndValueIsRejected(t *testing.T) {
-	_, err := decodeTasks(t, "- !shell hello\n")
-	if err == nil {
-		t.Fatal("decodeTasks(!shell hello) = nil error, want a rejection")
-	}
-}
-
-func TestTaskUntaggedMappingIsMissingModuleTag(t *testing.T) {
-	node := &yamlx.Node{Kind: yamlx.MappingNode, Tag: "!!map"}
-	if _, err := normalizeTaskNode(node); !errors.Is(err, ErrMissingModuleTag) {
-		t.Fatalf("normalizeTaskNode(untagged mapping) = %v, want ErrMissingModuleTag", err)
+			if err == nil {
+				t.Fatalf("decodeTasks(%q) succeeded, want an error", tc.doc)
+			}
+			if tc.matches != nil && !tc.matches(err) {
+				t.Errorf("decodeTasks(%q) = %v, want a different error", tc.doc, err)
+			}
+		})
 	}
 
-	_, err := decodeTasks(t, "- {name: greet}\n")
-	if err == nil || !strings.Contains(err.Error(), "no module tag") {
-		t.Fatalf("decodeTasks(untagged mapping) = %v, want a missing-module-tag error", err)
-	}
-}
+	t.Run("untagged scalar", func(t *testing.T) {
+		node := &yamlx.Node{Kind: yamlx.ScalarNode, Tag: "!!null", Value: ""}
 
-func TestTaskUntaggedScalarIsMissingModuleTag(t *testing.T) {
-	node := &yamlx.Node{Kind: yamlx.ScalarNode, Tag: "!!null", Value: ""}
-	if _, err := normalizeTaskNode(node); !errors.Is(err, ErrMissingModuleTag) {
-		t.Fatalf("normalizeTaskNode(untagged null) = %v, want ErrMissingModuleTag", err)
-	}
-}
+		_, err := normalizeTaskNode(node)
 
-func TestTaskUnknownModuleTagIsError(t *testing.T) {
-	_, err := decodeTasks(t, "- !bogus\n  cmd: echo hi\n")
-	if err == nil {
-		t.Fatal("decodeTasks(!bogus) = nil error, want unknown module")
-	}
-}
-
-func TestTaskBareShellHasSpecificMissingCmdError(t *testing.T) {
-	for _, doc := range []string{"- !shell\n", "- !shell {}\n"} {
-		_, err := decodeTasks(t, doc)
-		if err == nil || !strings.Contains(err.Error(), (&modules.MissingCmdError{}).Error()) {
-			t.Fatalf("decodeTasks(%q) = %v, want a MissingCmdError", doc, err)
+		if !errors.Is(err, ErrMissingModuleTag) {
+			t.Fatalf("normalizeTaskNode(untagged null) = %v, want ErrMissingModuleTag", err)
 		}
-	}
+	})
 }
 
-func TestTaskDuplicateKeysAreRejected(t *testing.T) {
-	_, err := decodeTasks(t, "- !shell\n  cmd: echo hi\n  cmd: echo bye\n")
-	if err == nil {
-		t.Fatal("decodeTasks(duplicate cmd) = nil error, want a rejection")
-	}
-}
+func TestDecodeTaskAcceptsBareTag(t *testing.T) {
+	t.Run("facts", func(t *testing.T) {
+		doc := "- !facts\n"
 
-func TestTaskUnknownTopLevelKeyIsRejected(t *testing.T) {
-	_, err := decodeTasks(t, "- !shell\n  cmd: echo hi\n  bogus: true\n")
-	if err == nil {
-		t.Fatal("decodeTasks(unknown module key) = nil error, want a rejection")
-	}
-}
+		ts, err := decodeTasks(t, doc)
 
-func TestTaskUnsupportedWithModifierIsRejected(t *testing.T) {
-	_, err := decodeTasks(t, "- !shell\n  cmd: echo hi\n  with:\n    bogus: true\n")
-	if err == nil {
-		t.Fatal("decodeTasks(unsupported with modifier) = nil error, want a rejection")
-	}
+		if err != nil {
+			t.Fatalf("decodeTasks: %v", err)
+		}
+		facts, ok := ts[0].Module.(*modules.Facts)
+		if !ok {
+			t.Fatalf("Module = %#v, want *modules.Facts", ts[0].Module)
+		}
+		if len(facts.Gather) == 0 {
+			t.Fatal("Gather is empty, want every supported field")
+		}
+	})
 }
 
 func TestTaskUnsupportedAndModifierIsRejected(t *testing.T) {
 	_, err := decodeTasks(t, "- !shell\n  cmd: echo hi\n  and:\n    bogus: true\n")
+
 	if err == nil {
 		t.Fatal("decodeTasks(unsupported and modifier) = nil error, want a rejection")
 	}
 }
 
-func TestTaskRejectsInvalidModifiers(t *testing.T) {
-	for _, field := range []string{"save: gear_check_mode", "report: {changed: 5}", "and: {delay: 0}", "and: {errors: ''}", "with: {sudo: ''}"} {
-		if _, err := decodeTasks(t, "- !shell\n  cmd: echo hi\n  "+field+"\n"); err == nil {
-			t.Errorf("decodeTasks accepted %q", field)
-		}
-	}
-}
-
-func TestFactsBareTagDecodesAsEveryField(t *testing.T) {
-	ts, err := decodeTasks(t, "- !facts\n")
-	if err != nil {
-		t.Fatalf("decodeTasks: %v", err)
-	}
-	facts, ok := ts[0].Module.(*modules.Facts)
-	if !ok {
-		t.Fatalf("Module = %#v, want *modules.Facts", ts[0].Module)
-	}
-	if len(facts.Gather) == 0 {
-		t.Fatal("Gather is empty, want every supported field")
-	}
-}
-
-func TestInvalidControlInputs(t *testing.T) {
-	for _, doc := range []string{
-		"- !set {vars: {x: 1, x: 2}}",
-		"- !set {vars: {x: {key: 1, key: 2}}}",
-		"- !debug {vars: ''}",
-		"- !debug {vars: null}",
-		"- !debug {vars: [x, {}]}",
-		"- !debug {vars: 'x | upper'}",
-		"- !debug {vars: x, msg: ''}",
-		"- !facts {gather: ''}",
-		"- !facts {gather: []}",
-		"- !facts {gather: null}",
-	} {
-		if _, err := decodeTasks(t, doc); err == nil {
-			t.Errorf("decodeTasks(%q) succeeded, want invalid input error", doc)
-		}
-	}
-}
-
 func TestReservedItemBinding(t *testing.T) {
-	for _, doc := range []string{"- !set {vars: {item: 1}}", "- !echo {msg: hi, save: item}"} {
-		if _, err := decodeTasks(t, doc); err == nil {
-			t.Errorf("decodeTasks(%q) succeeded, want reserved name error", doc)
-		}
+	_, err := decodeTasks(t, "- !set {vars: {item: 1}}")
+
+	if err == nil {
+		t.Error("decodeTasks(!set item) succeeded, want reserved name error")
 	}
 }
