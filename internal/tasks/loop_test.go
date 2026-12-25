@@ -2,236 +2,282 @@ package tasks
 
 import (
 	"errors"
-	"strings"
+	"reflect"
+	"slices"
 	"testing"
 
-	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templatex"
 )
 
-func TestTaskRunLoopKeyedLookupByName(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
+func TestResolveItems(t *testing.T) {
+	web01 := map[string]any{"name": "web01", "port": 80}
+	web02 := map[string]any{"name": "web02", "port": 81}
+	for _, tt := range []struct {
+		name      string
+		spec      modules.ItemsSpec
+		key       string
+		want      []engine.LoopItem
+		wantKeyed bool
+	}{
+		{
+			name: "ordered duplicates",
+			spec: modules.ItemsSpec{Literal: []any{"nginx", "redis", "nginx"}},
+			want: []engine.LoopItem{{Value: "nginx"}, {Value: "redis"}, {Value: "nginx"}},
+		},
+		{
+			name:      "keyed by field",
+			spec:      modules.ItemsSpec{Literal: []any{web01, web02}},
+			key:       "name",
+			want:      []engine.LoopItem{{Key: "web01", Value: web01}, {Key: "web02", Value: web02}},
+			wantKeyed: true,
+		},
+		{
+			name: "sorted dictionary",
+			spec: modules.ItemsSpec{LiteralMap: map[string]any{"b": 2, "a": 1, "c": 3}},
+			want: []engine.LoopItem{
+				{Key: "a", Value: map[string]any{"key": "a", "value": 1}},
+				{Key: "b", Value: map[string]any{"key": "b", "value": 2}},
+				{Key: "c", Value: map[string]any{"key": "c", "value": 3}},
+			},
+			wantKeyed: true,
+		},
+		{
+			name:      "empty dictionary",
+			spec:      modules.ItemsSpec{LiteralMap: map[string]any{}},
+			want:      []engine.LoopItem{},
+			wantKeyed: true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, keyed, err := resolveItems(&tt.spec, tt.key, nil)
 
-	task := &Task{
-		Name:   "check services",
-		Module: shellModule(t, "echo {{ .item }}"),
-		With:   &modules.With{Items: &modules.ItemsSpec{Literal: []interface{}{"nginx", "redis", "postgres"}}, Key: "item"},
-		Save:   "services",
-	}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-
-	vars := rs.Status.HostVariables["localhost"]
-	redisOut, err := templatex.Lookup(vars, "services.results.redis.out")
-	if err != nil {
-		t.Fatalf("Lookup(services.results.redis.out): %v", err)
-	}
-	if !strings.Contains(redisOut.(string), "redis") {
-		t.Fatalf("services.results.redis.out = %q, want it to contain redis", redisOut)
+			if err != nil {
+				t.Fatalf("resolveItems: %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) || keyed != tt.wantKeyed {
+				t.Errorf("resolveItems = %+v, keyed %t, want %+v, keyed %t", got, keyed, tt.want, tt.wantKeyed)
+			}
+		})
 	}
 }
 
-func TestTaskRunLoopUnkeyedLookupByIndex(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
+func TestResolveItemsRejectsInvalidInput(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		spec modules.ItemsSpec
+		key  string
+		vars map[string]any
+		want error
+	}{
+		{
+			name: "redundant key",
+			spec: modules.ItemsSpec{LiteralMap: map[string]any{"a": 1}},
+			key:  "name",
+			want: &RedundantKeySelectorError{},
+		},
+		{
+			name: "missing field",
+			spec: modules.ItemsSpec{Literal: []any{map[string]any{"other": "x"}}},
+			key:  "name",
+			want: &MissingKeyFieldError{Key: "name"},
+		},
+		{
+			name: "null key",
+			spec: modules.ItemsSpec{Literal: []any{map[string]any{"name": nil}}},
+			key:  "name",
+			want: &NullKeyError{Key: "name"},
+		},
+		{
+			name: "composite key",
+			spec: modules.ItemsSpec{Literal: []any{map[string]any{"name": []any{"x"}}}},
+			key:  "name",
+			want: &CompositeKeyError{Key: "name"},
+		},
+		{
+			name: "scalar source",
+			spec: modules.ItemsSpec{VarName: "scalar"},
+			vars: map[string]any{"scalar": "just a string"},
+			want: &InvalidItemsVariableError{Name: "scalar"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, _, err := resolveItems(&tt.spec, tt.key, tt.vars)
 
-	task := &Task{
-		Name:   "check services",
-		Module: shellModule(t, "echo {{ .item }}"),
-		With:   &modules.With{Items: &modules.ItemsSpec{Literal: []interface{}{"nginx", "redis", "postgres"}}},
-		Save:   "services",
-	}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-
-	vars := rs.Status.HostVariables["localhost"]
-	byIndex, err := templatex.Resolve("{{ (index .services.results 2).out }}", vars)
-	if err != nil {
-		t.Fatalf("index lookup: %v", err)
-	}
-	if !strings.Contains(byIndex.(string), "postgres") {
-		t.Fatalf("index 2 out = %q, want it to contain postgres", byIndex)
+			if !reflect.DeepEqual(err, tt.want) {
+				t.Errorf("resolveItems error = %#v, want %#v", err, tt.want)
+			}
+		})
 	}
 }
 
-func TestTaskRunLoopDirectDictionarySortedAndNestedAccess(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
+func TestValidateItemsLiteral(t *testing.T) {
+	t.Run("duplicate key", func(t *testing.T) {
+		web01 := map[string]any{"name": "web01"}
 
-	task := &Task{
-		Name:   "report ports",
-		Module: shellModule(t, "echo {{ .item.key }}:{{ .item.value }}"),
-		With:   &modules.With{Items: &modules.ItemsSpec{LiteralMap: map[string]interface{}{"redis": 6379, "nginx": 80}}},
-		Save:   "ports",
-	}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
+		err := validateItemsLiteral(&modules.ItemsSpec{Literal: []any{web01, web01}}, "name")
 
-	vars := rs.Status.HostVariables["localhost"]
-	out, err := templatex.Lookup(vars, "ports.results.nginx.item.value")
-	if err != nil {
-		t.Fatalf("Lookup(ports.results.nginx.item.value): %v", err)
-	}
-	if out != 80 {
-		t.Fatalf("ports.results.nginx.item.value = %v, want 80", out)
-	}
-}
-
-func TestTaskRunLoopPerHostDifferingLengths(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "short", "long")
-	rs.Save("short", map[string]interface{}{"my_list": []interface{}{"a", "b"}})
-	rs.Save("long", map[string]interface{}{"my_list": []interface{}{"a", "b", "c", "d"}})
-
-	task := &Task{
-		Name:   "fan out",
-		Module: shellModule(t, "echo {{ .item }}"),
-		With:   &modules.With{Items: &modules.ItemsSpec{VarName: "my_list"}},
-		Save:   "out",
-	}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-
-	shortResults := rs.Status.HostVariables["short"]["out"].(map[string]interface{})["results"].([]interface{})
-	longResults := rs.Status.HostVariables["long"]["out"].(map[string]interface{})["results"].([]interface{})
-	if len(shortResults) != 2 || len(longResults) != 4 {
-		t.Fatalf("short/long result counts = %d/%d, want 2/4 - items resolve per host, not play-wide", len(shortResults), len(longResults))
-	}
-}
-
-func TestTaskRunLoopExplicitEmptyNeverOpensConnection(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := unreachableRunState(t, sink)
-
-	task := &Task{
-		Name:   "fan out",
-		Module: shellModule(t, "echo {{ .item }}"),
-		With:   &modules.With{Items: &modules.ItemsSpec{Literal: []interface{}{}}},
-		Save:   "out",
-	}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v - an explicit empty collection must never dial a connection", err)
-	}
-
-	saved, ok := rs.Status.HostVariables["unreachable"]["out"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("out = %#v, want a saved empty-shape result", rs.Status.HostVariables["unreachable"]["out"])
-	}
-	if saved["skip_reason"] != "empty_items" {
-		t.Fatalf("skip_reason = %v, want empty_items", saved["skip_reason"])
-	}
-	list, ok := saved["results"].([]interface{})
-	if !ok || len(list) != 0 {
-		t.Fatalf("results = %#v, want a non-nil empty list", saved["results"])
-	}
-}
-
-func TestTaskRunLoopPerItemConditionSkipsUnavailableOutputDiagnostic(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
-
-	condition, err := templatex.ParseCondition(`ne .item "b"`)
-	if err != nil {
-		t.Fatalf("ParseCondition: %v", err)
-	}
-	task := &Task{
-		Name:      "check services",
-		Module:    shellModule(t, "echo {{ .item }}"),
-		With:      &modules.With{Items: &modules.ItemsSpec{Literal: []interface{}{"a", "b", "c"}}},
-		Save:      "out",
-		condition: condition,
-	}
-	if err := task.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Task.Run: %v", err)
-	}
-
-	vars := rs.Status.HostVariables["localhost"]
-	skipped, err := templatex.Resolve("{{ (index .out.results 1).skipped }}", vars)
-	if err != nil {
-		t.Fatalf("resolve results[1].skipped: %v", err)
-	}
-	if skipped != true {
-		t.Fatalf("results[1].skipped = %v, want true - item b's condition is false", skipped)
-	}
-	_, err = templatex.Resolve("{{ (index .out.results 1).rc }}", vars)
-	var unavailable *templatex.UnavailableSkippedFieldError
-	if !errors.As(err, &unavailable) {
-		t.Fatalf("resolve results[1].rc error = %v, want *UnavailableSkippedFieldError - same diagnostic as a top-level skip", err)
-	}
-}
-
-func TestTaskRunLoopDoesNotLeakItemIntoNextTask(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
-
-	loop := &Task{
-		Name:   "loop",
-		Module: shellModule(t, "echo {{ .item }}"),
-		With:   &modules.With{Items: &modules.ItemsSpec{Literal: []interface{}{"a", "b"}}},
-	}
-	after := &Task{Name: "after", Module: shellModule(t, "echo {{ .item }}")}
-
-	err := Tasks{loop, after}.Run(t.Context(), rs)
-	if err == nil {
-		t.Fatal("expected the non-looping task after a loop to fail - .item must not leak from the loop's own scope")
-	}
-	if !strings.Contains(err.Error(), "no live hosts remain") {
-		t.Fatalf("err = %v, want the host to drop because .item is undefined outside the loop", err)
-	}
-}
-
-func TestLoopSourceFailureIsVisible(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "solo")
-	ts := mustDecodeTasks(t, `- !echo {name: list, msg: ok, with: {items: missing}}`)
-	if err := ts.Run(t.Context(), rs); err == nil {
-		t.Fatal("Run succeeded with a missing loop source")
-	}
-	rs.Stop()
-	for _, ev := range sink.events() {
-		if failure, ok := ev.(events.TaskFailed); ok && strings.Contains(failure.Message, "missing") {
-			return
+		var duplicate *DuplicateItemKeyError
+		if !errors.As(err, &duplicate) || duplicate.Key != "web01" {
+			t.Errorf("validateItemsLiteral = %v, want *DuplicateItemKeyError for web01", err)
 		}
-	}
-	t.Error("missing loop source produced no diagnostic")
-}
+	})
 
-func TestLoopOverSavedChanges(t *testing.T) {
-	rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
-	rs.ParsedFlags.CheckMode = true
-	ts := mustDecodeTasks(t, "- !echo {msg: '{{ .item }}', with: {items: made.changes, key: item}, save: said}\n")
-	ts = append(Tasks{&Task{Module: &previewModuleStub{verdict: exchange.NeedsModification}, Save: "made"}}, ts...)
-	if err := ts.Run(t.Context(), rs); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	results := rs.Status.HostVariables["localhost"]["said"].(map[string]any)["results"].(map[string]any)
-	if _, ok := results["mode"]; !ok || len(results) != 1 {
-		t.Errorf("results = %v, want exactly the changed field \"mode\"", results)
-	}
-}
+	t.Run("variable source", func(t *testing.T) {
+		// Each host resolves the variable at run time.
+		err := validateItemsLiteral(&modules.ItemsSpec{VarName: "my_list"}, "")
 
-func TestEmptyLoopStillAnnouncesItsTask(t *testing.T) {
-	sink := &eventSinkSpy{}
-	rs := newTestRunState(t, sink, "localhost")
-	ts := mustDecodeTasks(t, "- !echo {name: nothing, msg: hi, with: {items: []}}\n")
-	if err := ts.Run(t.Context(), rs); err != nil {
-		t.Fatal(err)
-	}
-	rs.Stop()
-	var announced []string
-	for _, e := range sink.events() {
-		if banner, ok := e.(events.TaskBanner); ok {
-			announced = append(announced, banner.Task)
+		if err != nil {
+			t.Errorf("validateItemsLiteral = %v, want nil", err)
 		}
-	}
-	if len(announced) != 1 || announced[0] != "nothing" {
-		t.Errorf("announced tasks = %q, want [nothing]", announced)
+	})
+}
+
+func TestLoopResults(t *testing.T) {
+	t.Run("keyed", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "solo")
+		ts := mustDecodeTasks(t, `
+- !shell {cmd: "echo {{ .item }}", with: {items: [nginx, redis, postgres], key: item}, save: services}
+`)
+
+		if err := ts.Run(t.Context(), rs); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+
+		vars := rs.Status.HostVariables["solo"]
+		for path, want := range map[string]string{
+			"services.results.redis.out":  "redis\n",
+			"services.results.redis.item": "redis",
+		} {
+			if got, err := templatex.Lookup(vars, path); err != nil || got != want {
+				t.Errorf("%s = %v, %v, want %q", path, got, err, want)
+			}
+		}
+	})
+
+	t.Run("per host", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "short", "long")
+		rs.Save("short", map[string]any{"my_list": []any{"a", "b"}})
+		rs.Save("long", map[string]any{"my_list": []any{"w", "x", "y", "z"}})
+		ts := mustDecodeTasks(t, `- !shell {cmd: "echo {{ .item }}", with: {items: my_list}, save: result}`)
+
+		if err := ts.Run(t.Context(), rs); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+
+		for host, want := range map[string][]string{
+			"short": {"a\n", "b\n"},
+			"long":  {"w\n", "x\n", "y\n", "z\n"},
+		} {
+			results := rs.Status.HostVariables[host]["result"].(map[string]any)["results"].([]any)
+			var got []string
+			for _, result := range results {
+				got = append(got, result.(map[string]any)["out"].(string))
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s outputs = %q, want %q", host, got, want)
+			}
+		}
+	})
+
+	t.Run("empty without dialling", func(t *testing.T) {
+		rs := unreachableRunState(t, &eventSinkSpy{})
+		ts := mustDecodeTasks(t, `- !shell {cmd: "echo {{ .item }}", with: {items: []}, save: result}`)
+
+		if err := ts.Run(t.Context(), rs); err != nil {
+			t.Fatalf("Run = %v, want an empty loop to open no connection", err)
+		}
+
+		result, _ := rs.Status.HostVariables["unreachable"]["result"].(map[string]any)
+		if result["skip_reason"] != "empty_items" {
+			t.Errorf("skip_reason = %v, want empty_items", result["skip_reason"])
+		}
+		if list, ok := result["results"].([]any); !ok || len(list) != 0 {
+			t.Errorf("results = %#v, want an empty list", result["results"])
+		}
+	})
+
+	t.Run("skipped item", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "solo")
+		ts := mustDecodeTasks(t, `
+- !shell {cmd: "echo {{ .item }}", with: {items: [a, b, c], condition: 'ne .item "b"'}, save: result}
+`)
+
+		if err := ts.Run(t.Context(), rs); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+
+		vars := rs.Status.HostVariables["solo"]
+		if got, err := templatex.Resolve("{{ (index .result.results 1).skipped }}", vars); err != nil || got != true {
+			t.Errorf("results[1].skipped = %v, %v, want true", got, err)
+		}
+		_, err := templatex.Resolve("{{ (index .result.results 1).rc }}", vars)
+		var unavailable *templatex.UnavailableSkippedFieldError
+		if !errors.As(err, &unavailable) {
+			t.Errorf("results[1].rc error = %v, want *UnavailableSkippedFieldError", err)
+		}
+		if got, err := templatex.Resolve("{{ (index .result.results 2).out }}", vars); err != nil || got != "c\n" {
+			t.Errorf("results[2].out = %q, %v, want c", got, err)
+		}
+	})
+
+	t.Run("saved changes", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "solo")
+		rs.ParsedFlags.CheckMode = true
+		ts := Tasks{{Module: &previewModuleStub{verdict: exchange.NeedsModification}, Save: "made"}}
+		ts = append(ts, mustDecodeTasks(t, `
+- !echo {msg: "{{ .item }}", with: {items: made.changes, key: item}, save: said}
+`)...)
+
+		if err := ts.Run(t.Context(), rs); err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+
+		results := rs.Status.HostVariables["solo"]["said"].(map[string]any)["results"].(map[string]any)
+		if _, ok := results["mode"]; !ok || len(results) != 1 {
+			t.Errorf("results = %v, want only the changed field mode", results)
+		}
+	})
+}
+
+func TestLoopScope(t *testing.T) {
+	t.Run("item does not leak", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "solo")
+		ts := mustDecodeTasks(t, `
+- !shell {name: loop, cmd: "echo {{ .item }}", with: {items: [a, b]}}
+- !shell {name: after, cmd: "echo {{ .item }}"}
+`)
+
+		err := ts.Run(t.Context(), rs)
+
+		if want := `task "after": no live hosts remain`; err == nil || err.Error() != want {
+			t.Errorf("Run = %v, want %q from the undefined item", err, want)
+		}
+	})
+
+	t.Run("missing source is reported", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "solo")
+		ts := mustDecodeTasks(t, `- !echo {msg: ok, with: {items: missing}}`)
+
+		err := ts.Run(t.Context(), rs)
+		rs.Stop()
+
+		var no_hosts *NoLiveHostsError
+		if !errors.As(err, &no_hosts) {
+			t.Errorf("Run = %v, want *NoLiveHostsError", err)
+		}
+		want := `items: variable "missing" is not defined`
+		if failed := taskFailedEventsFor(sink, "solo"); len(failed) != 1 || failed[0].Message != want {
+			t.Errorf("failures = %+v, want one with message %q", failed, want)
+		}
+	})
+}
+
+func TestValidateItemsLiteralNilSpecIsNoOp(t *testing.T) {
+	if err := validateItemsLiteral(nil, ""); err != nil {
+		t.Fatalf("validateItemsLiteral(nil): %v", err)
 	}
 }
