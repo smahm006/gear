@@ -1,7 +1,6 @@
 package connection
 
 import (
-	"context"
 	"testing"
 
 	"github.com/smahm006/gear/internal/exchange"
@@ -11,7 +10,7 @@ func TestAbsentExecute(t *testing.T) {
 	t.Run("reports success without a machine", func(t *testing.T) {
 		var conn Connection = NewAbsent()
 
-		resp := conn.Execute(context.Background(), "echo hi")
+		resp := conn.Execute(t.Context(), "echo hi")
 
 		if resp.Type != exchange.Executed {
 			t.Errorf("Execute().Type = %v, want %v", resp.Type, exchange.Executed)

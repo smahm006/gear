@@ -22,7 +22,7 @@ func TestLocalExecute(t *testing.T) {
 		host := inventory.NewHost("localhost")
 		host.Environment["GREETING"] = greeting
 		conn := NewLocal(host)
-		ctx := context.Background()
+		ctx := t.Context()
 
 		first := conn.Execute(ctx, "echo out-marker; echo err-marker 1>&2; exit 42", "")
 		second := conn.Execute(ctx, "echo $GREETING", "")
@@ -41,7 +41,7 @@ func TestLocalExecute(t *testing.T) {
 	t.Run("truncates at the cap", func(t *testing.T) {
 		conn := NewLocal(inventory.NewHost("localhost"))
 
-		resp := conn.Execute(context.Background(), "yes a | head -c "+strconv.Itoa(captureLimit+1), "")
+		resp := conn.Execute(t.Context(), "yes a | head -c "+strconv.Itoa(captureLimit+1), "")
 
 		out := resp.CommandResult.Out
 		if !strings.Contains(out, "truncated 1 bytes") {
@@ -51,7 +51,7 @@ func TestLocalExecute(t *testing.T) {
 
 	t.Run("cancels", func(t *testing.T) {
 		conn := NewLocal(inventory.NewHost("localhost"))
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()
 
 		start := time.Now()
@@ -71,7 +71,7 @@ func TestLocalWhoAmI(t *testing.T) {
 	t.Run("current user", func(t *testing.T) {
 		conn := NewLocal(inventory.NewHost("localhost"))
 
-		who, err := conn.WhoAmI(context.Background())
+		who, err := conn.WhoAmI(t.Context())
 
 		if err != nil {
 			t.Fatalf("WhoAmI() error = %v", err)

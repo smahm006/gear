@@ -28,7 +28,7 @@ func TestRunTaskDispatch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &verdictModuleSpy{verdict: tc.verdict, respType: exchange.Executed}
 
-			_, resp, err := RunTask(context.Background(), connection.NewAbsent(), m, nil, false)
+			_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, false)
 
 			if err != nil {
 				t.Fatalf("RunTask: %v", err)
@@ -45,7 +45,7 @@ func TestRunTaskDispatch(t *testing.T) {
 	t.Run("unknown verdict writes nothing", func(t *testing.T) {
 		m := &verdictModuleSpy{verdict: exchange.Request(99)}
 
-		_, _, err := RunTask(context.Background(), connection.NewAbsent(), m, nil, false)
+		_, _, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, false)
 
 		var unknown *UnknownVerdictError
 		if !errors.As(err, &unknown) {
@@ -63,7 +63,7 @@ func TestRunTaskDispatch(t *testing.T) {
 			onQuery: func(context.Context) error { return boom },
 		}
 
-		_, resp, err := RunTask(context.Background(), connection.NewAbsent(), m, nil, false)
+		_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, false)
 
 		if !errors.Is(err, boom) || resp != nil {
 			t.Errorf("RunTask = %+v, %v, want no response and %v", resp, err, boom)
@@ -92,7 +92,7 @@ func TestRunTaskCheckMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &verdictModuleSpy{verdict: tc.verdict, changes: []string{"mode"}, observed: tc.observed}
 
-			req, resp, err := RunTask(context.Background(), connection.NewAbsent(), m, nil, true)
+			req, resp, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, true)
 
 			if err != nil {
 				t.Fatalf("RunTask: %v", err)
@@ -120,7 +120,7 @@ func TestRunTaskPassive(t *testing.T) {
 	t.Run("executes under check", func(t *testing.T) {
 		m := &passiveModuleSpy{verdictModuleSpy{verdict: exchange.Execute, respType: exchange.Modified}}
 
-		_, resp, err := RunTask(context.Background(), connection.NewAbsent(), m, nil, true)
+		_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, true)
 
 		if err != nil {
 			t.Fatalf("RunTask: %v", err)

@@ -25,7 +25,7 @@ func TestSSHExecute(t *testing.T) {
 		host, cfg := newTestSSHHost(t, startTestSSHServer(t, testSSHPassword))
 		host.Environment["GREETING"] = greeting
 		conn := NewSSH(host, cfg)
-		ctx := context.Background()
+		ctx := t.Context()
 		if err := conn.Connect(ctx); err != nil {
 			t.Fatalf("Connect() error = %v", err)
 		}
@@ -50,7 +50,7 @@ func TestSSHExecute(t *testing.T) {
 
 		// One byte over the cap of printable 'a's, so the whole buffer fills
 		// and the overflow is exactly one byte.
-		resp := conn.Execute(context.Background(), "yes a | head -c "+strconv.Itoa(captureLimit+1), "")
+		resp := conn.Execute(t.Context(), "yes a | head -c "+strconv.Itoa(captureLimit+1), "")
 
 		out := resp.CommandResult.Out
 		if !strings.Contains(out, "truncated 1 bytes") {
@@ -64,7 +64,7 @@ func TestSSHExecute(t *testing.T) {
 
 	t.Run("cancels", func(t *testing.T) {
 		conn := connectedSSH(t, startTestSSHServer(t, testSSHPassword))
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()
 
 		start := time.Now()

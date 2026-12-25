@@ -140,7 +140,7 @@ func connectedSSH(t *testing.T, srv *testSSHServer) *SSH {
 	t.Helper()
 	host, cfg := newTestSSHHost(t, srv)
 	conn := NewSSH(host, cfg)
-	if err := conn.Connect(context.Background()); err != nil {
+	if err := conn.Connect(t.Context()); err != nil {
 		t.Fatalf("Connect() error = %v", err)
 	}
 	t.Cleanup(func() { conn.Close(context.Background()) })
