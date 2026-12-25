@@ -19,14 +19,6 @@ func numberedHosts(n int) []*Host {
 	return newHosts(names...)
 }
 
-func collectResults(results *[]TaskOutcome, mu *sync.Mutex) func(TaskOutcome) {
-	return func(o TaskOutcome) {
-		mu.Lock()
-		*results = append(*results, o)
-		mu.Unlock()
-	}
-}
-
 func TestRun_BothStrategiesExecuteEveryTaskOnEveryHost(t *testing.T) {
 	for _, strategy := range []Strategy{TaskOrder, HostOrder} {
 		t.Run(strategy.String(), func(t *testing.T) {

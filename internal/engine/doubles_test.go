@@ -181,3 +181,38 @@ func (m *failNTimesModuleSpy) Remove(ctx context.Context, conn connection.Connec
 func (m *failNTimesModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	return m.act(), nil
 }
+
+// orderModuleSpy appends its label to a shared, mutex-guarded
+// slice on Query, so a test can observe cross-host dispatch timing
+// deterministically instead of racing on wall-clock sleeps.
+type orderModuleSpy struct {
+	label string
+	mu    *sync.Mutex
+	order *[]string
+}
+
+func (m *orderModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	m.mu.Lock()
+	*m.order = append(*m.order, m.label)
+	m.mu.Unlock()
+	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+}
+
+func (m *orderModuleSpy) act() (*exchange.TaskResponse, error) {
+	resp := exchange.NewTaskResponse()
+	resp.Type = exchange.Executed
+	return resp, nil
+}
+
+func (m *orderModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
+func (m *orderModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
+func (m *orderModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
+func (m *orderModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act()
+}
