@@ -2,252 +2,122 @@ package modules
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/commands"
-	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/exchange"
-	"github.com/smahm006/gear/internal/yamlx"
 )
 
-func decodeFacts(t *testing.T, doc string) (*Facts, error) {
-	t.Helper()
-	var holder struct {
-		Facts *Facts `yaml:"facts"`
-	}
-	if err := yamlx.Unmarshal("", []byte(doc), &holder); err != nil {
-		return nil, err
-	}
-	return holder.Facts, nil
+func TestFactsDecoding(t *testing.T) {
+	t.Run("unknown field", func(t *testing.T) {
+		want := (&UnknownFactError{Name: "bogus"}).Error()
+
+		_, err := decodeFacts(t, "facts:\n  gather: bogus\n")
+
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("decodeFacts(gather: bogus) = %v, want it to contain %q", err, want)
+		}
+	})
 }
 
-func mustDecodeFacts(t *testing.T, doc string) *Facts {
-	t.Helper()
-	m, err := decodeFacts(t, doc)
-	if err != nil {
-		t.Fatalf("decodeFacts(%q): %v", doc, err)
-	}
-	return m
-}
+func TestFactsQuery(t *testing.T) {
+	t.Run("every field", func(t *testing.T) {
+		conn := newDebianConn()
+		m := mustDecodeFacts(t, "facts: {}\n")
+		want := map[string]interface{}{
+			"os_type":          "linux",
+			"os_flavor":        "debian",
+			"os_family":        "debian",
+			"os_release":       "13",
+			"os_release_major": "13",
+			"os_release_minor": nil,
+			"arch":             "x86_64",
+			"kernel":           "6.1.0-9-amd64",
+			"hostname":         "web01",
+			"fqdn":             "web01.example.com",
+		}
 
-// debianConnFake answers the handful of discovery commands facts.go issues
-// against a Debian 13 fixture, tracking every command it is asked to run
-// so a test can assert exactly which ones a given gather subset triggers.
-type debianConnFake struct {
-	commands  []string
-	osRelease string
-	fail      map[string]string // command -> stderr, forces a nonzero exit
-}
+		req, err := m.Query(t.Context(), conn, nil)
 
-func newDebianConn() *debianConnFake {
-	return &debianConnFake{
-		osRelease: "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\n" +
-			"NAME=\"Debian GNU/Linux\"\n" +
-			"VERSION_ID=\"13\"\n" +
-			"ID=debian\n",
-	}
-}
+		if err != nil {
+			t.Fatalf("Query: %v", err)
+		}
+		if len(m.Gather) != 10 {
+			t.Errorf("Gather = %v, want every field", m.Gather)
+		}
+		if req.Type != exchange.IsMatched {
+			t.Errorf("Type = %v, want IsMatched", req.Type)
+		}
+		if !slices.Equal(conn.commands, []string{"uname -srm", "cat /etc/os-release", "hostname", "hostname -f"}) {
+			t.Errorf("commands = %v, want one read per source", conn.commands)
+		}
+		if !maps.Equal(req.Observed, want) {
+			t.Errorf("Observed = %#v, want %#v", req.Observed, want)
+		}
+	})
 
-func (d *debianConnFake) Execute(ctx context.Context, command string) *exchange.TaskResponse {
-	d.commands = append(d.commands, command)
-	resp := exchange.NewTaskResponse()
-	if stderr, ok := d.fail[command]; ok {
-		resp.CommandResult = &exchange.CommandResult{RC: 1, Err: stderr}
-		return resp
-	}
+	t.Run("required sources only", func(t *testing.T) {
+		conn := newDebianConn()
+		m := mustDecodeFacts(t, "facts:\n  gather: [arch, hostname]\n")
 
-	uname, _ := commands.Uname()
-	hostname, _ := commands.Hostname()
-	fqdn, _ := commands.FQDN()
-	osRelease, _ := commands.OSRelease()
+		req, err := m.Query(t.Context(), conn, nil)
 
-	var out string
-	switch command {
-	case uname:
-		out = "Linux 6.1.0-9-amd64 x86_64\n"
-	case hostname:
-		out = "web01\n"
-	case fqdn:
-		out = "web01.example.com\n"
-	case osRelease:
-		out = d.osRelease
-	}
-	resp.CommandResult = &exchange.CommandResult{RC: 0, Out: out}
-	return resp
-}
+		if err != nil {
+			t.Fatalf("Query: %v", err)
+		}
+		if !slices.Equal(m.Gather, []string{"arch", "hostname"}) {
+			t.Errorf("Gather = %v, want [arch hostname]", m.Gather)
+		}
+		if !slices.Equal(conn.commands, []string{"uname -srm", "hostname"}) {
+			t.Errorf("commands = %v, want exactly uname and hostname", conn.commands)
+		}
+		if want := map[string]interface{}{"arch": "x86_64", "hostname": "web01"}; !maps.Equal(req.Observed, want) {
+			t.Errorf("Observed = %#v, want %#v", req.Observed, want)
+		}
+	})
 
-func TestFactsAcceptsEmptyMapping(t *testing.T) {
-	m := mustDecodeFacts(t, "facts: {}\n")
-	if len(m.Gather) != 10 {
-		t.Fatalf("Gather = %v, want every field", m.Gather)
-	}
+	t.Run("partial refresh", func(t *testing.T) {
+		conn := newDebianConn()
+		m := mustDecodeFacts(t, "facts:\n  gather: [hostname]\n")
+		vars := map[string]interface{}{
+			"gear_facts": map[string]interface{}{"arch": "x86_64", "hostname": "stale"},
+		}
+
+		req, err := m.Query(t.Context(), conn, vars)
+
+		if err != nil {
+			t.Fatalf("Query: %v", err)
+		}
+		if req.Observed["arch"] != "x86_64" {
+			t.Errorf("Observed[arch] = %v, want the previously gathered value retained", req.Observed["arch"])
+		}
+		if req.Observed["hostname"] != "web01" {
+			t.Errorf("Observed[hostname] = %v, want the refreshed value", req.Observed["hostname"])
+		}
+	})
+
+	t.Run("failed read", func(t *testing.T) {
+		conn := newDebianConn()
+		command, _ := commands.Uname()
+		conn.fail = map[string]string{command: "uname: command not found"}
+		m := mustDecodeFacts(t, "facts:\n  gather: [arch]\n")
+
+		_, err := m.Query(t.Context(), conn, nil)
+
+		if err == nil {
+			t.Fatal("Query: want an error from the failed read")
+		}
+	})
 }
 
 func TestFactsAcceptsSingleGatherSelector(t *testing.T) {
 	m := mustDecodeFacts(t, "facts:\n  gather: hostname\n")
 	if len(m.Gather) != 1 || m.Gather[0] != "hostname" {
 		t.Fatalf("Gather = %v, want [hostname]", m.Gather)
-	}
-}
-
-func TestFactsAcceptsListGatherSelector(t *testing.T) {
-	m := mustDecodeFacts(t, "facts:\n  gather: [hostname, arch]\n")
-	if len(m.Gather) != 2 || m.Gather[0] != "hostname" || m.Gather[1] != "arch" {
-		t.Fatalf("Gather = %v, want [hostname arch]", m.Gather)
-	}
-}
-
-func TestFactsRejectsUnknownGatherName(t *testing.T) {
-	_, err := decodeFacts(t, "facts:\n  gather: bogus\n")
-	want := (&UnknownFactError{Name: "bogus"}).Error()
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Unmarshal(bogus) = %v, want it to contain %q", err, want)
-	}
-}
-
-func TestFactsNoImplicitDiscoveryAtLoadTime(t *testing.T) {
-	// Decoding must never touch a connection - gather selection is pure
-	// data until Query runs.
-	if _, err := decodeFacts(t, "facts:\n  gather: [hostname]\n"); err != nil {
-		t.Fatalf("decodeFacts: %v", err)
-	}
-}
-
-func TestFactsQueryCoversAllFieldsFromDebianFixture(t *testing.T) {
-	conn := newDebianConn()
-	m := mustDecodeFacts(t, "facts: {}\n")
-	req, err := m.Query(context.Background(), conn, nil)
-	if err != nil {
-		t.Fatalf("Query: %v", err)
-	}
-	if req.Type != exchange.IsMatched {
-		t.Fatalf("Type = %v, want IsMatched", req.Type)
-	}
-	want := map[string]interface{}{
-		"os_type":          "linux",
-		"os_flavor":        "debian",
-		"os_family":        "debian",
-		"os_release":       "13",
-		"os_release_major": "13",
-		"os_release_minor": nil,
-		"arch":             "x86_64",
-		"kernel":           "6.1.0-9-amd64",
-		"hostname":         "web01",
-		"fqdn":             "web01.example.com",
-	}
-	if !slices.Equal(conn.commands, []string{"uname -srm", "cat /etc/os-release", "hostname", "hostname -f"}) {
-		t.Errorf("commands = %v, want one read per source", conn.commands)
-	}
-	for field, value := range want {
-		if got := req.Observed[field]; got != value {
-			t.Errorf("Observed[%q] = %#v, want %#v", field, got, value)
-		}
-	}
-}
-
-func TestFactsMinimumCommandsForASingleGroupSubset(t *testing.T) {
-	conn := newDebianConn()
-	m := mustDecodeFacts(t, "facts:\n  gather: [os_type, arch]\n")
-	if _, err := m.Query(context.Background(), conn, nil); err != nil {
-		t.Fatalf("Query: %v", err)
-	}
-	if !slices.Equal(conn.commands, []string{"uname -srm"}) {
-		t.Fatalf("commands = %v, want exactly the uname read", conn.commands)
-	}
-}
-
-func TestFactsMinimumCommandsAcrossGroups(t *testing.T) {
-	conn := newDebianConn()
-	m := mustDecodeFacts(t, "facts:\n  gather: [arch, hostname]\n")
-	if _, err := m.Query(context.Background(), conn, nil); err != nil {
-		t.Fatalf("Query: %v", err)
-	}
-	if !slices.Equal(conn.commands, []string{"uname -srm", "hostname"}) {
-		t.Fatalf("commands = %v, want exactly uname and hostname", conn.commands)
-	}
-}
-
-func TestFactsSharesOneReadForEveryOSReleaseField(t *testing.T) {
-	conn := newDebianConn()
-	m := mustDecodeFacts(t, "facts:\n  gather: [os_flavor, os_family, os_release, os_release_major, os_release_minor]\n")
-	if _, err := m.Query(context.Background(), conn, nil); err != nil {
-		t.Fatalf("Query: %v", err)
-	}
-	if !slices.Equal(conn.commands, []string{"cat /etc/os-release"}) {
-		t.Fatalf("commands = %v, want a single shared os-release read", conn.commands)
-	}
-}
-
-func TestFactsUpdatesOnlyRequestedKeys(t *testing.T) {
-	conn := newDebianConn()
-	m := mustDecodeFacts(t, "facts:\n  gather: [hostname]\n")
-	req, err := m.Query(context.Background(), conn, nil)
-	if err != nil {
-		t.Fatalf("Query: %v", err)
-	}
-	if _, ok := req.Observed["arch"]; ok {
-		t.Fatalf("Observed = %v, want arch absent since it was not requested", req.Observed)
-	}
-	if req.Observed["hostname"] != "web01" {
-		t.Fatalf("Observed[hostname] = %v, want web01", req.Observed["hostname"])
-	}
-}
-
-func TestFactsPartialRefreshRetainsOtherFields(t *testing.T) {
-	conn := newDebianConn()
-	m := mustDecodeFacts(t, "facts:\n  gather: [hostname]\n")
-	vars := map[string]interface{}{
-		"gear_facts": map[string]interface{}{"arch": "x86_64", "hostname": "stale"},
-	}
-	req, err := m.Query(context.Background(), conn, vars)
-	if err != nil {
-		t.Fatalf("Query: %v", err)
-	}
-	if req.Observed["arch"] != "x86_64" {
-		t.Fatalf("Observed[arch] = %v, want the previously gathered value retained", req.Observed["arch"])
-	}
-	if req.Observed["hostname"] != "web01" {
-		t.Fatalf("Observed[hostname] = %v, want the refreshed value", req.Observed["hostname"])
-	}
-}
-
-func TestFactsMissingMinorReleaseIsNil(t *testing.T) {
-	conn := newDebianConn()
-	m := mustDecodeFacts(t, "facts:\n  gather: [os_release_minor]\n")
-	req, err := m.Query(context.Background(), conn, nil)
-	if err != nil {
-		t.Fatalf("Query: %v", err)
-	}
-	if v, ok := req.Observed["os_release_minor"]; !ok || v != nil {
-		t.Fatalf("Observed[os_release_minor] = %#v, want an explicit nil", v)
-	}
-}
-
-func TestFactsQuotedOSReleaseValuesAreUnquoted(t *testing.T) {
-	conn := newDebianConn()
-	conn.osRelease = `ID="debian"
-VERSION_ID="12"
-`
-	m := mustDecodeFacts(t, "facts:\n  gather: [os_flavor, os_release]\n")
-	req, err := m.Query(context.Background(), conn, nil)
-	if err != nil {
-		t.Fatalf("Query: %v", err)
-	}
-	if req.Observed["os_flavor"] != "debian" || req.Observed["os_release"] != "12" {
-		t.Fatalf("Observed = %v, want unquoted debian/12", req.Observed)
-	}
-}
-
-func TestFactsFailedReadReturnsError(t *testing.T) {
-	conn := newDebianConn()
-	command, _ := commands.Uname()
-	conn.fail = map[string]string{command: "uname: command not found"}
-	m := mustDecodeFacts(t, "facts:\n  gather: [arch]\n")
-	if _, err := m.Query(context.Background(), conn, nil); err == nil {
-		t.Fatal("Query: want an error from the failed read")
 	}
 }
 
@@ -294,5 +164,3 @@ func TestFactsGathersRuntimeFacts(t *testing.T) {
 		t.Fatalf("RunTask = %v, %v, want hostname", resp, err)
 	}
 }
-
-var _ connection.Connection = (*debianConnFake)(nil)

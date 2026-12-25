@@ -1,0 +1,45 @@
+package modules
+
+import (
+	"context"
+
+	"github.com/smahm006/gear/internal/commands"
+	"github.com/smahm006/gear/internal/exchange"
+)
+
+// debianConnFake answers the handful of discovery commands facts.go issues
+// against a Debian 13 fixture, tracking every command it is asked to run
+// so a test can assert exactly which ones a given gather subset triggers.
+type debianConnFake struct {
+	commands  []string
+	osRelease string
+	fail      map[string]string // command -> stderr, forces a nonzero exit
+}
+
+func (d *debianConnFake) Execute(ctx context.Context, command string) *exchange.TaskResponse {
+	d.commands = append(d.commands, command)
+	resp := exchange.NewTaskResponse()
+	if stderr, ok := d.fail[command]; ok {
+		resp.CommandResult = &exchange.CommandResult{RC: 1, Err: stderr}
+		return resp
+	}
+
+	uname, _ := commands.Uname()
+	hostname, _ := commands.Hostname()
+	fqdn, _ := commands.FQDN()
+	osRelease, _ := commands.OSRelease()
+
+	var out string
+	switch command {
+	case uname:
+		out = "Linux 6.1.0-9-amd64 x86_64\n"
+	case hostname:
+		out = "web01\n"
+	case fqdn:
+		out = "web01.example.com\n"
+	case osRelease:
+		out = d.osRelease
+	}
+	resp.CommandResult = &exchange.CommandResult{RC: 0, Out: out}
+	return resp
+}
