@@ -3,86 +3,47 @@
 package integration_test
 
 import (
+	"crypto/rand"
 	"fmt"
 	"net"
 	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/events"
 )
 
-// runSudoPlaybook runs testdata/sudo.yml against web01 and reports each
-// task's trimmed stdout, keyed by task name - whoami's real remote
-// identity under each precedence tier, and the marker file's real owner.
-func runSudoPlaybook(t *testing.T, cfg *cli.Config, hosts, marker string, args ...string) map[string]string {
-	t.Helper()
-	all := append([]string{"--extra-vars", "marker=" + marker}, args...)
-	got := runPlay(t, cfg, hosts, "testdata/sudo.yml", all...)
-	out := make(map[string]string, len(got.results))
-	for _, r := range got.results {
-		out[r.Task] = strings.TrimSpace(r.Stdout)
-	}
-	return out
-}
-
-func TestSudoCLIEscalatesDisablesAndRestores(t *testing.T) {
+func TestSudoPrecedence(t *testing.T) {
 	env := loadSuiteEnv(t)
-	web01 := env.find(t, "web01")
-	host, port, err := net.SplitHostPort(web01.Addr)
-	if err != nil {
-		t.Fatal(err)
+	cfg := &cli.Config{SSHUser: "gear", SSHKeyPath: env.KeyPath, KnownHostsPath: env.KnownHosts}
+	f := fixture{env: env}
+	// daemon cannot write below /home/gear.
+	marker := "/tmp/" + rand.Text()
+	// web01 takes --sudo, web02's gear_sudo must win over it.
+	users := map[string]string{"web01": "daemon", "web02": "root"}
+	inventory_vars := map[string]string{"web02": ", gear_sudo: root"}
+	var hosts strings.Builder
+	fmt.Fprintf(&hosts, "targets:\n  env: {MARKER: %q}\n  hosts:\n", marker)
+	for _, role := range sources {
+		host, port, err := net.SplitHostPort(env.find(t, role).Addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&hosts, "    %s:\n      vars: {gear_ssh_hostname: %q, gear_ssh_port: %q%s}\n", role, host, port, inventory_vars[role])
+		t.Cleanup(func() { f.exec(t, role, "rm", "-f", marker) })
 	}
-	cfg := &cli.Config{SSHUser: "gear", SSHPort: port, SSHKeyPath: env.KeyPath, KnownHostsPath: env.KnownHosts}
-	marker := "/home/gear/web01/cli-marker"
-	hosts := fmt.Sprintf("targets:\n  env: {MARKER: %q}\n  hosts: [%q]\n", marker, host)
 
-	out := runSudoPlaybook(t, cfg, hosts, marker, "--sudo", "root")
-	if out["default"] != "root" {
-		t.Errorf("default task whoami = %q, want root - --sudo must apply with no with.sudo", out["default"])
-	}
-	if out["disabled"] != "gear" {
-		t.Errorf("disabled task whoami = %q, want gear - with.sudo: false must cancel --sudo", out["disabled"])
-	}
-	if out["restored"] != "root" {
-		t.Errorf("restored task whoami = %q, want root - the next task must not inherit the disabled task's override", out["restored"])
-	}
-	if out["owner"] != "root" {
-		t.Errorf("marker owner reported by Gear's own task = %q, want root", out["owner"])
-	}
-	real, err := docker("exec", web01.ID, "stat", "-c", "%U", marker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if real != "root" {
-		t.Errorf("marker owner independently read from the container = %q, want root", real)
-	}
-}
+	got := runPlay(t, cfg, hosts.String(), "testdata/sudo/test_sudo_precedence.yaml", "--sudo", "daemon")
 
-func TestSudoInventoryFallbackBelowPlayAboveCLI(t *testing.T) {
-	env := loadSuiteEnv(t)
-	web01 := env.find(t, "web01")
-	host, port, err := net.SplitHostPort(web01.Addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := &cli.Config{SSHUser: "gear", SSHPort: port, SSHKeyPath: env.KeyPath, KnownHostsPath: env.KnownHosts}
-	marker := "/home/gear/web01/inventory-marker"
-	hosts := fmt.Sprintf("targets:\n  env: {MARKER: %q}\n  hosts:\n    %q:\n      vars: {gear_sudo: root}\n", marker, host)
-
-	// A real but unprivileged --sudo value proves the inventory tier
-	// actually wins the comparison rather than both happening to agree.
-	out := runSudoPlaybook(t, cfg, hosts, marker, "--sudo", "gear")
-	if out["default"] != "root" {
-		t.Errorf("default task whoami = %q, want root - gear_sudo must win over --sudo", out["default"])
-	}
-	if out["disabled"] != "gear" {
-		t.Errorf("disabled task whoami = %q, want gear - with.sudo: false must cancel gear_sudo too", out["disabled"])
-	}
-	real, err := docker("exec", web01.ID, "stat", "-c", "%U", marker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if real != "root" {
-		t.Errorf("marker owner independently read from the container = %q, want root", real)
+	for _, role := range sources {
+		user := users[role]
+		for task, want := range map[string]string{"default": user, "disabled": "gear", "restored": user, "owner": user} {
+			if out := strings.TrimSpace(one[events.TaskStatus](t, got, role, task).Stdout); out != want {
+				t.Errorf("%s %s = %q, want %q", role, task, out, want)
+			}
+		}
+		if owner := f.exec(t, role, "stat", "-c", "%U", marker); owner != user {
+			t.Errorf("%s marker owner read from the container = %q, want %q", role, owner, user)
+		}
 	}
 }
