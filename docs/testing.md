@@ -125,6 +125,20 @@ sharing, check consumers, dependencies, import cycles and build tags.
 Cross-package helpers need exported names in ordinary Go files. Keep them
 out of production imports.
 
+### Shared test support
+
+Check the owning package first. [Shared test support](../tests/)
+reserves `fixtures.go` for setup and cleanup, `helpers.go` for operations and
+`doubles.go` for substitutes used across Go packages. These ordinary Go files
+allow tests in other packages to import exported declarations.
+
+Before sharing code, name at least two consuming packages in the ticket,
+explain why they need the same behaviour and obtain owner approval. Keep
+single-package support in the local `*_test.go` files. Only tests may import
+the shared package.
+
+### Test data
+
 Keep simple inputs inline. Place external inputs in the nearest
 `testdata/<singular_feature>/`. Convert the full test function name, including
 `Test`, to snake_case. Use `.yaml` for YAML.

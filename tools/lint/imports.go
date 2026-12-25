@@ -35,7 +35,7 @@ func (c *checker) checkImports(filename string, file *ast.File, test bool) {
 		c.productionImports[pkg] = true
 		switch {
 		case pkg == "testing", strings.HasPrefix(pkg, "testing/"),
-			pkg == "net/http/httptest", own && strings.HasPrefix(local, "tests/"):
+			pkg == "net/http/httptest", own && (local == "tests" || strings.HasPrefix(local, "tests/")):
 			c.report(filename, "production code imports test code %s", pkg)
 		case own && strings.HasPrefix(local, "tools/"):
 			c.report(filename, "production code imports developer tool %s", pkg)
