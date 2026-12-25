@@ -37,22 +37,25 @@ The tests drive Gear's exported APIs against `integration/testdata`.
 Each module scenario runs in both execution orders on `web01` and
 `web02`, in a fresh directory per run, and checks remote state with
 `docker exec` rather than through Gear. Shell tests cover exit
-codes, bounded streams, retries, report overrides, escalation and
-preview. Control module tests combine real facts and command output
-with `set`, `assert`, `echo`, `debug` and `fail`.
+codes, bounded streams, retries, report overrides, escalation, terminal
+failure and preview. Control module tests combine real facts and command
+output with `set`, `assert`, `echo`, `debug` and `fail`, and check that
+each source keeps its own values after another play sets the same names.
 
 Coordination tests run both sources against `controller` in both orders.
 They cover shared-target exclusion, delegated result ownership, handler
-timing and role isolation, task and host order boundaries, values kept
-across plays, retries under one fork and cancellation. Tasks record order
+timing and role isolation, task and host order boundaries, retries under
+one fork and cancellation. Tasks record order
 on the targets. Where one host must overtake another, the first waits for
 a signal up to a fixed deadline, so task order runs take a few seconds per
 barrier by design. Further inventory names for `controller` hold separate
 target locks, which provides the control case for the exclusion test.
 
 The SSH tests verify marker creation, an unchanged repeat, drift and repair,
-distinct identities, host key and credential rejection, connection reuse
-and reconnect, and rollback after partial startup. The image test checks
+distinct host keys, host key and credential rejection, and connection reuse
+and reconnect. The startup test checks rollback after a partial failure.
+The sudo test runs one source under the CLI user and the other under its
+inventory override. The image test checks
 each saved layer for conventional SSH private key filenames, including
 files deleted by later layers.
 
