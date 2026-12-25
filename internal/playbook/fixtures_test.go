@@ -66,3 +66,55 @@ func writeRoleWithPrivateHandler(t *testing.T, base, name string) {
 		t.Fatal(err)
 	}
 }
+
+// buildInventory makes a small inventory with two groups - web: {a, b},
+// db: {c} - and a play scoped to just "web".
+func buildInventory() (*inventory.Inventory, *Play) {
+	inv := inventory.NewInventory()
+	inv.Hosts["a"] = inventory.NewHost("a")
+	inv.Hosts["b"] = inventory.NewHost("b")
+	inv.Hosts["c"] = inventory.NewHost("c")
+	inv.GroupHostsMembership.GroupToHosts["web"] = []string{"a", "b"}
+	inv.GroupHostsMembership.GroupToHosts["db"] = []string{"c"}
+	inv.GroupHostsMembership.HostsToGroup["a"] = []string{"web"}
+	inv.GroupHostsMembership.HostsToGroup["b"] = []string{"web"}
+	inv.GroupHostsMembership.HostsToGroup["c"] = []string{"db"}
+
+	play := &Play{Name: "test", Groups: []string{"web"}}
+	return inv, play
+}
+
+const threeHostInventoryYAML = `
+ga:
+  hosts:
+    a:
+      vars:
+        gear_connection: local
+        tag: alpha
+gb:
+  hosts:
+    b:
+      vars:
+        gear_connection: local
+        tag: beta
+gc:
+  hosts:
+    c:
+      vars:
+        gear_connection: local
+        tag: gamma
+`
+
+// buildThreeHostRunState loads three local hosts, one in each of ga, gb and gc.
+func buildThreeHostRunState(t *testing.T, playbook_path string, extra_vars []string) *state.RunState {
+	t.Helper()
+	inventory_path := writePlaybookFile(t, t.TempDir(), "inventory.yml", threeHostInventoryYAML)
+	inv := inventory.NewInventory()
+	if err := inv.Load(inventory_path); err != nil {
+		t.Fatalf("Inventory.Load: %v", err)
+	}
+	flags := &cli.Flags{PlaybookPath: playbook_path, Forks: 4, ExtraVars: extra_vars}
+	rs := state.NewRunState(flags, &cli.Config{}, inv)
+	t.Cleanup(rs.Stop)
+	return rs
+}

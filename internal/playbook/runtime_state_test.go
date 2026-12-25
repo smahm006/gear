@@ -12,43 +12,6 @@ import (
 	"github.com/smahm006/gear/internal/variables"
 )
 
-const threeHostInventoryYAML = `
-ga:
-  hosts:
-    a:
-      vars:
-        gear_connection: local
-        tag: alpha
-gb:
-  hosts:
-    b:
-      vars:
-        gear_connection: local
-        tag: beta
-gc:
-  hosts:
-    c:
-      vars:
-        gear_connection: local
-        tag: gamma
-`
-
-func buildThreeHostRunState(t *testing.T, playbook_path string, extra_vars []string) *state.RunState {
-	t.Helper()
-	inventory_path := filepath.Join(t.TempDir(), "inventory.yml")
-	if err := os.WriteFile(inventory_path, []byte(threeHostInventoryYAML), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	inv := inventory.NewInventory()
-	if err := inv.Load(inventory_path); err != nil {
-		t.Fatalf("Inventory.Load: %v", err)
-	}
-	flags := &cli.Flags{PlaybookPath: playbook_path, Forks: 4, ExtraVars: extra_vars}
-	rs := state.NewRunState(flags, &cli.Config{}, inv)
-	t.Cleanup(rs.Stop)
-	return rs
-}
-
 func TestRuntimePersistsAcrossPlaysWithAbsentHost(t *testing.T) {
 	base := t.TempDir()
 	path := filepath.Join(base, "site.yml")
