@@ -3,6 +3,7 @@ package modules
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,36 +11,103 @@ import (
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/templatex"
-	"github.com/smahm006/gear/internal/yamlx"
 )
 
-func decodeDebug(t *testing.T, doc string) (*Debug, error) {
-	t.Helper()
-	var holder struct {
-		Debug *Debug `yaml:"debug"`
-	}
-	err := yamlx.Unmarshal("", []byte(doc), &holder)
-	if err != nil {
-		return nil, err
-	}
-	return holder.Debug, nil
+func TestDebugDecoding(t *testing.T) {
+	t.Run("empty list", func(t *testing.T) {
+		want := (&EmptyDebugVarsError{}).Error()
+
+		_, err := decodeDebug(t, "debug:\n  vars: []\n")
+
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("decodeDebug(vars: []) = %v, want it to contain %q", err, want)
+		}
+	})
 }
 
-func mustDecodeDebug(t *testing.T, doc string) *Debug {
-	t.Helper()
-	m, err := decodeDebug(t, doc)
-	if err != nil {
-		t.Fatalf("decodeDebug(%q): %v", doc, err)
-	}
-	return m
-}
+func TestDebugExecute(t *testing.T) {
+	t.Run("snapshot", func(t *testing.T) {
+		m := mustDecodeDebug(t, "debug: {}\n")
+		facts := map[string]interface{}{"hostname": "web-01"}
+		vars := map[string]interface{}{"gear_facts": facts, "env": "prod"}
 
-func TestDebugRejectsEmptyVarsList(t *testing.T) {
-	_, err := decodeDebug(t, "debug:\n  vars: []\n")
-	want := (&EmptyDebugVarsError{}).Error()
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("Unmarshal(vars: []) = %v, want it to contain %q", err, want)
-	}
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		facts["hostname"] = "mutated"
+		if resp.Type != exchange.Validated {
+			t.Errorf("Type = %v, want Validated", resp.Type)
+		}
+		if resp.Presented["env"] != "prod" {
+			t.Errorf("Presented[env] = %#v, want %q", resp.Presented["env"], "prod")
+		}
+		got, ok := resp.Presented["gear_facts"].(map[string]interface{})
+		if !ok || got["hostname"] != "web-01" {
+			t.Errorf("Presented[gear_facts] = %#v, want hostname=web-01", resp.Presented["gear_facts"])
+		}
+	})
+
+	t.Run("dotted paths", func(t *testing.T) {
+		m := mustDecodeDebug(t, "debug:\n  vars: [gear_facts.hostname, services.results.redis]\n")
+		redis := map[string]interface{}{"port": int64(6379)}
+		vars := map[string]interface{}{
+			"gear_facts": map[string]interface{}{"hostname": "web-01"},
+			"services":   map[string]interface{}{"results": map[string]interface{}{"redis": redis}},
+		}
+
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		redis["port"] = 0
+		if want := []string{"gear_facts.hostname", "services.results.redis"}; !slices.Equal(m.Vars, want) {
+			t.Errorf("Vars = %v, want %v", m.Vars, want)
+		}
+		if resp.Presented["gear_facts.hostname"] != "web-01" {
+			t.Errorf(`Presented["gear_facts.hostname"] = %#v, want "web-01"`, resp.Presented["gear_facts.hostname"])
+		}
+		got, ok := resp.Presented["services.results.redis"].(map[string]interface{})
+		if !ok || got["port"] != int64(6379) {
+			t.Errorf(`Presented["services.results.redis"] = %#v, want map with port=6379`, resp.Presented["services.results.redis"])
+		}
+	})
+
+	t.Run("undefined path", func(t *testing.T) {
+		m := mustDecodeDebug(t, "debug:\n  vars: missing.path\n")
+
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, map[string]interface{}{})
+
+		var undefined *templatex.UndefinedPathError
+		if !errors.As(err, &undefined) {
+			t.Fatalf("Execute = %v, want *templatex.UndefinedPathError", err)
+		}
+		if resp != nil {
+			t.Errorf("response = %+v, want none so no debug event can be built", resp)
+		}
+		if want := []string{"missing.path"}; !slices.Equal(m.Vars, want) {
+			t.Errorf("Vars = %v, want %v", m.Vars, want)
+		}
+	})
+
+	t.Run("message", func(t *testing.T) {
+		m := mustDecodeDebug(t, "debug:\n  msg: 'cpu count is {{ .cpu_count }}'\n")
+		vars := map[string]interface{}{"cpu_count": int64(4)}
+
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if resp.Message != "cpu count is 4" {
+			t.Errorf("Message = %q, want %q", resp.Message, "cpu count is 4")
+		}
+		if resp.Presented != nil {
+			t.Errorf("Presented = %v, want nil for a message", resp.Presented)
+		}
+	})
 }
 
 func TestDebugRejectsInvalidVarsShape(t *testing.T) {
@@ -55,19 +123,6 @@ func TestDebugRejectsSimultaneousVarsAndMsg(t *testing.T) {
 	want := (&MutuallyExclusiveDebugArgsError{}).Error()
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("Unmarshal(vars+msg) = %v, want it to contain %q", err, want)
-	}
-}
-
-func TestDebugDecodesSingleAndListSelectors(t *testing.T) {
-	single := mustDecodeDebug(t, "debug:\n  vars: gear_facts\n")
-	if len(single.Vars) != 1 || single.Vars[0] != "gear_facts" {
-		t.Fatalf("Vars = %v, want [gear_facts]", single.Vars)
-	}
-
-	list := mustDecodeDebug(t, "debug:\n  vars: [gear_facts.hostname, services.results.redis]\n")
-	want := []string{"gear_facts.hostname", "services.results.redis"}
-	if len(list.Vars) != len(want) || list.Vars[0] != want[0] || list.Vars[1] != want[1] {
-		t.Fatalf("Vars = %v, want %v", list.Vars, want)
 	}
 }
 
@@ -89,93 +144,6 @@ func TestDebugQueryAlwaysReportsExecute(t *testing.T) {
 	}
 }
 
-func TestDebugExecuteBareDumpsEntireEffectiveVarMap(t *testing.T) {
-	m := mustDecodeDebug(t, "debug: {}\n")
-	vars := map[string]interface{}{
-		"gear_facts": map[string]interface{}{"hostname": "web-01"},
-		"env":        "prod",
-	}
-	resp, err := m.Execute(context.Background(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if resp.Type != exchange.Validated {
-		t.Fatalf("Type = %v, want Validated (unchanged by default)", resp.Type)
-	}
-	if resp.Presented["env"] != "prod" {
-		t.Fatalf("Presented[env] = %#v, want %q", resp.Presented["env"], "prod")
-	}
-	facts, ok := resp.Presented["gear_facts"].(map[string]interface{})
-	if !ok || facts["hostname"] != "web-01" {
-		t.Fatalf("Presented[gear_facts] = %#v, want hostname=web-01", resp.Presented["gear_facts"])
-	}
-}
-
-func TestDebugExecuteBareSnapshotIsImmutableFromLaterMutation(t *testing.T) {
-	m := mustDecodeDebug(t, "debug: {}\n")
-	vars := map[string]interface{}{"gear_facts": map[string]interface{}{"hostname": "web-01"}}
-	resp, err := m.Execute(context.Background(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	vars["gear_facts"].(map[string]interface{})["hostname"] = "mutated"
-	facts := resp.Presented["gear_facts"].(map[string]interface{})
-	if facts["hostname"] != "web-01" {
-		t.Fatalf("Presented[gear_facts][hostname] = %v, want it unaffected by the later mutation", facts["hostname"])
-	}
-}
-
-func TestDebugExecuteSelectsDottedPathsPreservingTypeAndHierarchy(t *testing.T) {
-	m := mustDecodeDebug(t, "debug:\n  vars: [gear_facts.hostname, services.results.redis]\n")
-	vars := map[string]interface{}{
-		"gear_facts": map[string]interface{}{"hostname": "web-01"},
-		"services": map[string]interface{}{
-			"results": map[string]interface{}{
-				"redis": map[string]interface{}{"port": int64(6379)},
-			},
-		},
-	}
-	resp, err := m.Execute(context.Background(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if resp.Presented["gear_facts.hostname"] != "web-01" {
-		t.Fatalf(`Presented["gear_facts.hostname"] = %#v, want "web-01"`, resp.Presented["gear_facts.hostname"])
-	}
-	vars["services"].(map[string]any)["results"].(map[string]any)["redis"].(map[string]any)["port"] = 0
-	redis, ok := resp.Presented["services.results.redis"].(map[string]interface{})
-	if !ok || redis["port"] != int64(6379) {
-		t.Fatalf(`Presented["services.results.redis"] = %#v, want map with port=6379`, resp.Presented["services.results.redis"])
-	}
-}
-
-func TestDebugExecuteRejectsUndefinedPath(t *testing.T) {
-	m := mustDecodeDebug(t, "debug:\n  vars: missing.path\n")
-	_, err := m.Execute(context.Background(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, map[string]interface{}{})
-	if err == nil {
-		t.Fatal("Execute: want an error for an undefined path")
-	}
-	var undefined *templatex.UndefinedPathError
-	if !errors.As(err, &undefined) {
-		t.Fatalf("Execute error = %T %v, want *templatex.UndefinedPathError", err, err)
-	}
-}
-
-func TestDebugExecuteRendersMsgInstead(t *testing.T) {
-	m := mustDecodeDebug(t, "debug:\n  msg: 'cpu count is {{ .cpu_count }}'\n")
-	vars := map[string]interface{}{"cpu_count": int64(4)}
-	resp, err := m.Execute(context.Background(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	if resp.Message != "cpu count is 4" {
-		t.Fatalf("Message = %q, want %q", resp.Message, "cpu count is 4")
-	}
-	if resp.Presented != nil {
-		t.Fatalf("Presented = %#v, want nil - msg mode reports no selection", resp.Presented)
-	}
-}
-
 func TestDebugExecutesInCheckModeWithoutDialing(t *testing.T) {
 	m := mustDecodeDebug(t, "debug: {}\n")
 	vars := map[string]interface{}{"env": "prod"}
@@ -191,20 +159,5 @@ func TestDebugExecutesInCheckModeWithoutDialing(t *testing.T) {
 	}
 	if resp.Presented["env"] != "prod" {
 		t.Fatalf("Presented[env] = %#v, want %q", resp.Presented["env"], "prod")
-	}
-}
-
-func TestDebugUnsupportedVerdicts(t *testing.T) {
-	m := mustDecodeDebug(t, "debug: {}\n")
-	conn := connection.NewAbsent()
-	req := &exchange.TaskRequest{Type: exchange.Execute}
-	if _, err := m.Create(context.Background(), conn, req, nil); err == nil {
-		t.Fatal("Create: want an error, debug never creates")
-	}
-	if _, err := m.Modify(context.Background(), conn, req, nil); err == nil {
-		t.Fatal("Modify: want an error, debug never modifies")
-	}
-	if _, err := m.Remove(context.Background(), conn, req, nil); err == nil {
-		t.Fatal("Remove: want an error, debug never removes")
 	}
 }

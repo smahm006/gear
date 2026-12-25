@@ -38,3 +38,24 @@ func execAssert(t *testing.T, m *Assert, vars map[string]interface{}) *exchange.
 	}
 	return resp
 }
+
+func decodeDebug(t *testing.T, doc string) (*Debug, error) {
+	t.Helper()
+	var holder struct {
+		Debug *Debug `yaml:"debug"`
+	}
+	err := yamlx.Unmarshal("", []byte(doc), &holder)
+	if err != nil {
+		return nil, err
+	}
+	return holder.Debug, nil
+}
+
+func mustDecodeDebug(t *testing.T, doc string) *Debug {
+	t.Helper()
+	m, err := decodeDebug(t, doc)
+	if err != nil {
+		t.Fatalf("decodeDebug(%q): %v", doc, err)
+	}
+	return m
+}
