@@ -89,7 +89,7 @@ func TestRetryWithNoAndRetryNeverSetsAttempts(t *testing.T) {
 }
 
 func TestRetrySkippedPreviewReportsNoAttempts(t *testing.T) {
-	m := &fakeModule{verdict: exchange.Execute}
+	m := &verdictModuleSpy{verdict: exchange.Execute}
 	tasks := []Task{{Name: "t", Module: m, Retries: 5}}
 
 	var outcome TaskOutcome

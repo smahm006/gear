@@ -216,3 +216,76 @@ func (m *orderModuleSpy) Remove(ctx context.Context, conn connection.Connection,
 func (m *orderModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	return m.act()
 }
+
+// verdictModuleSpy answers a fixed verdict from Query, logs every method invoked so tests
+// can assert exactly which one the engine dispatched to, and can be told
+// to fail a write call to exercise failure propagation.
+type verdictModuleSpy struct {
+	mu       sync.Mutex
+	calls    []string
+	verdict  exchange.Request
+	changes  []string
+	observed map[string]interface{}
+	respType exchange.Response
+	failWith error
+	onQuery  func(ctx context.Context) error
+}
+
+func (m *verdictModuleSpy) record(method string) {
+	m.mu.Lock()
+	m.calls = append(m.calls, method)
+	m.mu.Unlock()
+}
+
+func (m *verdictModuleSpy) Calls() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]string, len(m.calls))
+	copy(out, m.calls)
+	return out
+}
+
+func (m *verdictModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+	m.record("Query")
+	if m.onQuery != nil {
+		if err := m.onQuery(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return &exchange.TaskRequest{Type: m.verdict, Changes: m.changes, Observed: m.observed}, nil
+}
+
+func (m *verdictModuleSpy) act(method string) (*exchange.TaskResponse, error) {
+	m.record(method)
+	if m.failWith != nil {
+		return nil, m.failWith
+	}
+	resp := exchange.NewTaskResponse()
+	resp.Type = m.respType
+	return resp, nil
+}
+
+func (m *verdictModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act("Create")
+}
+
+func (m *verdictModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act("Modify")
+}
+
+func (m *verdictModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act("Remove")
+}
+
+func (m *verdictModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+	return m.act("Execute")
+}
+
+// passiveModuleSpy is a verdictModuleSpy that also opts into PassiveModule, so a
+// test can prove the engine dispatches it in full under --check instead of
+// short-circuiting the way an ordinary connection-requiring module would.
+type passiveModuleSpy struct {
+	verdictModuleSpy
+}
+
+func (m *passiveModuleSpy) Passive() bool { return true }

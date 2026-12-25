@@ -146,8 +146,8 @@ func TestHandlerStartsOnFastHostWhileSlowHostStillBlocked(t *testing.T) {
 
 func TestHandlerFailureDropsHostAndSkipsOutstandingWork(t *testing.T) {
 	hosts := newHosts("solo")
-	trigger := &fakeModule{verdict: exchange.Execute, respType: exchange.Executed}
-	brokenHandler := &fakeModule{verdict: exchange.Execute, failWith: errAlways}
+	trigger := &verdictModuleSpy{verdict: exchange.Execute, respType: exchange.Executed}
+	brokenHandler := &verdictModuleSpy{verdict: exchange.Execute, failWith: errAlways}
 	next := &recordingHandlerModule{}
 
 	triggerTask := Task{
@@ -171,7 +171,7 @@ func TestHandlerFailureDropsHostAndSkipsOutstandingWork(t *testing.T) {
 
 func TestHandlerOneForkSameTargetReentryNeverDeadlocks(t *testing.T) {
 	hosts := newHosts("solo")
-	trigger := &fakeModule{verdict: exchange.Execute, respType: exchange.Executed}
+	trigger := &verdictModuleSpy{verdict: exchange.Execute, respType: exchange.Executed}
 	handler := &recordingHandlerModule{}
 
 	var target connection.Target

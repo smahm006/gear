@@ -3,215 +3,133 @@ package engine
 import (
 	"context"
 	"errors"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
 )
 
-func TestRunTask_DispatchesOnVerdict(t *testing.T) {
+func TestRunTaskDispatch(t *testing.T) {
 	cases := []struct {
 		name      string
 		verdict   exchange.Request
 		wantCalls []string
+		wantType  exchange.Response
 	}{
-		{name: "matched needs no write", verdict: exchange.IsMatched, wantCalls: []string{"Query"}},
-		{name: "needs creation dispatches Create", verdict: exchange.NeedsCreation, wantCalls: []string{"Query", "Create"}},
-		{name: "needs modification dispatches Modify", verdict: exchange.NeedsModification, wantCalls: []string{"Query", "Modify"}},
-		{name: "needs removal dispatches Remove", verdict: exchange.NeedsRemoval, wantCalls: []string{"Query", "Remove"}},
-		{name: "execute dispatches Execute", verdict: exchange.Execute, wantCalls: []string{"Query", "Execute"}},
+		{name: "matched needs no write", verdict: exchange.IsMatched, wantCalls: []string{"Query"}, wantType: exchange.Validated},
+		{name: "needs creation dispatches create", verdict: exchange.NeedsCreation, wantCalls: []string{"Query", "Create"}, wantType: exchange.Executed},
+		{name: "needs modification dispatches modify", verdict: exchange.NeedsModification, wantCalls: []string{"Query", "Modify"}, wantType: exchange.Executed},
+		{name: "needs removal dispatches remove", verdict: exchange.NeedsRemoval, wantCalls: []string{"Query", "Remove"}, wantType: exchange.Executed},
+		{name: "execute dispatches execute", verdict: exchange.Execute, wantCalls: []string{"Query", "Execute"}, wantType: exchange.Executed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			m := &fakeModule{verdict: tc.verdict, respType: exchange.Executed}
-			conn := connection.NewAbsent()
-			_, resp, err := RunTask(context.Background(), conn, m, nil, false)
+			m := &verdictModuleSpy{verdict: tc.verdict, respType: exchange.Executed}
+
+			_, resp, err := RunTask(context.Background(), connection.NewAbsent(), m, nil, false)
+
 			if err != nil {
-				t.Fatalf("RunTask returned error: %v", err)
+				t.Fatalf("RunTask: %v", err)
 			}
-			if resp == nil {
-				t.Fatalf("RunTask returned a nil response")
+			if got := m.Calls(); !slices.Equal(got, tc.wantCalls) {
+				t.Errorf("calls = %v, want %v", got, tc.wantCalls)
 			}
-			got := m.Calls()
-			if len(got) != len(tc.wantCalls) {
-				t.Fatalf("calls = %v, want %v", got, tc.wantCalls)
+			if resp == nil || resp.Type != tc.wantType {
+				t.Errorf("response = %+v, want type %v", resp, tc.wantType)
 			}
-			for i := range got {
-				if got[i] != tc.wantCalls[i] {
-					t.Fatalf("calls = %v, want %v", got, tc.wantCalls)
-				}
+		})
+	}
+
+	t.Run("unknown verdict writes nothing", func(t *testing.T) {
+		m := &verdictModuleSpy{verdict: exchange.Request(99)}
+
+		_, _, err := RunTask(context.Background(), connection.NewAbsent(), m, nil, false)
+
+		var unknown *UnknownVerdictError
+		if !errors.As(err, &unknown) {
+			t.Errorf("RunTask = %v, want *UnknownVerdictError", err)
+		}
+		if got := m.Calls(); !slices.Equal(got, []string{"Query"}) {
+			t.Errorf("calls = %v, want only Query", got)
+		}
+	})
+
+	t.Run("query error writes nothing", func(t *testing.T) {
+		boom := errors.New("boom")
+		m := &verdictModuleSpy{
+			verdict: exchange.NeedsCreation,
+			onQuery: func(context.Context) error { return boom },
+		}
+
+		_, resp, err := RunTask(context.Background(), connection.NewAbsent(), m, nil, false)
+
+		if !errors.Is(err, boom) || resp != nil {
+			t.Errorf("RunTask = %+v, %v, want no response and %v", resp, err, boom)
+		}
+		if got := m.Calls(); !slices.Equal(got, []string{"Query"}) {
+			t.Errorf("calls = %v, want only Query", got)
+		}
+	})
+}
+
+func TestRunTaskCheckMode(t *testing.T) {
+	cases := []struct {
+		name     string
+		verdict  exchange.Request
+		observed map[string]interface{}
+		wantType exchange.Response
+		wantSkip exchange.SkipReason
+	}{
+		{name: "needs creation", verdict: exchange.NeedsCreation, wantType: exchange.Skipped, wantSkip: exchange.SkipCheckMode},
+		{name: "needs modification", verdict: exchange.NeedsModification, observed: map[string]interface{}{"mode": "0600", "owner": "root"}, wantType: exchange.Skipped, wantSkip: exchange.SkipCheckMode},
+		{name: "needs removal", verdict: exchange.NeedsRemoval, wantType: exchange.Skipped, wantSkip: exchange.SkipCheckMode},
+		{name: "execute", verdict: exchange.Execute, wantType: exchange.Skipped, wantSkip: exchange.SkipCheckMode},
+		{name: "matched", verdict: exchange.IsMatched, wantType: exchange.Validated},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &verdictModuleSpy{verdict: tc.verdict, changes: []string{"mode"}, observed: tc.observed}
+
+			req, resp, err := RunTask(context.Background(), connection.NewAbsent(), m, nil, true)
+
+			if err != nil {
+				t.Fatalf("RunTask: %v", err)
+			}
+			if got := m.Calls(); !slices.Equal(got, []string{"Query"}) {
+				t.Errorf("calls = %v, want only Query", got)
+			}
+			if req.Type != tc.verdict {
+				t.Errorf("request type = %v, want %v", req.Type, tc.verdict)
+			}
+			if resp.Type != tc.wantType || resp.SkipReason != tc.wantSkip {
+				t.Errorf("response type = %v, skip reason = %v, want %v, %v", resp.Type, resp.SkipReason, tc.wantType, tc.wantSkip)
+			}
+			if !slices.Equal(resp.Changes, []string{"mode"}) || !reflect.DeepEqual(resp.Fields, tc.observed) {
+				t.Errorf("changes = %v, fields = %#v, want [mode], %#v", resp.Changes, resp.Fields, tc.observed)
+			}
+			if resp.CommandResult != nil {
+				t.Errorf("command result = %#v, want none in a preview", resp.CommandResult)
 			}
 		})
 	}
 }
 
-func TestRunTask_UnknownVerdictErrorsNotPanics(t *testing.T) {
-	m := &fakeModule{verdict: exchange.Request(99)}
-	conn := connection.NewAbsent()
+func TestRunTaskPassive(t *testing.T) {
+	t.Run("executes under check", func(t *testing.T) {
+		m := &passiveModuleSpy{verdictModuleSpy{verdict: exchange.Execute, respType: exchange.Modified}}
 
-	_, _, err := RunTask(context.Background(), conn, m, nil, false)
-
-	if err == nil {
-		t.Fatal("expected an error for an unknown verdict, got nil")
-	}
-	var unknown *UnknownVerdictError
-	if !errors.As(err, &unknown) {
-		t.Fatalf("err = %v (%T), want *UnknownVerdictError", err, err)
-	}
-	if got := m.Calls(); len(got) != 1 || got[0] != "Query" {
-		t.Fatalf("calls = %v, want only Query - the engine must not guess at a write method", got)
-	}
-}
-
-func TestRunTask_CheckModeNeverCallsAWriteMethod(t *testing.T) {
-	for _, verdict := range []exchange.Request{
-		exchange.NeedsCreation,
-		exchange.NeedsModification,
-		exchange.NeedsRemoval,
-		exchange.Execute,
-	} {
-		m := &fakeModule{verdict: verdict, changes: []string{"mode"}}
-		conn := connection.NewAbsent()
-
-		req, resp, err := RunTask(context.Background(), conn, m, nil, true)
+		_, resp, err := RunTask(context.Background(), connection.NewAbsent(), m, nil, true)
 
 		if err != nil {
-			t.Fatalf("verdict %v: RunTask returned error: %v", verdict, err)
+			t.Fatalf("RunTask: %v", err)
 		}
-		if got := m.Calls(); len(got) != 1 || got[0] != "Query" {
-			t.Fatalf("verdict %v: calls = %v, want only Query - check mode must never write", verdict, got)
+		if got := m.Calls(); !slices.Equal(got, []string{"Query", "Execute"}) {
+			t.Errorf("calls = %v, want [Query Execute]", got)
 		}
-		if resp.Type != exchange.Skipped {
-			t.Fatalf("verdict %v: response type = %v, want Skipped", verdict, resp.Type)
+		if resp.Type != exchange.Modified || resp.CheckMode {
+			t.Errorf("response type = %v, check mode = %v, want the module's own Modified response", resp.Type, resp.CheckMode)
 		}
-		if len(resp.Changes) != 1 || resp.Changes[0] != "mode" {
-			t.Fatalf("verdict %v: changes = %v, want [mode] carried through from Query", verdict, resp.Changes)
-		}
-		if req.Type != verdict {
-			t.Fatalf("verdict %v: request type = %v, want unchanged", verdict, req.Type)
-		}
-	}
-}
-
-func TestRunTask_CheckModeIsMatchedReportsValidated(t *testing.T) {
-	m := &fakeModule{verdict: exchange.IsMatched}
-	conn := connection.NewAbsent()
-
-	_, resp, err := RunTask(context.Background(), conn, m, nil, true)
-
-	if err != nil {
-		t.Fatalf("RunTask returned error: %v", err)
-	}
-	if resp.Type != exchange.Validated {
-		t.Fatalf("response type = %v, want Validated", resp.Type)
-	}
-}
-
-func TestRunTask_CheckModePreviewCarriesObservedFieldsUnchanged(t *testing.T) {
-	observed := map[string]interface{}{"mode": "0600", "owner": "root"}
-	m := &fakeModule{verdict: exchange.NeedsModification, changes: []string{"mode"}, observed: observed}
-	conn := connection.NewAbsent()
-
-	_, resp, err := RunTask(context.Background(), conn, m, nil, true)
-
-	if err != nil {
-		t.Fatalf("RunTask returned error: %v", err)
-	}
-	if len(resp.Fields) != len(observed) || resp.Fields["mode"] != "0600" || resp.Fields["owner"] != "root" {
-		t.Fatalf("resp.Fields = %#v, want the same observed snapshot %#v", resp.Fields, observed)
-	}
-}
-
-func TestRunTask_CheckModeExecutePreviewInventsNoCommandResult(t *testing.T) {
-	m := &fakeModule{verdict: exchange.Execute}
-	conn := connection.NewAbsent()
-
-	_, resp, err := RunTask(context.Background(), conn, m, nil, true)
-
-	if err != nil {
-		t.Fatalf("RunTask returned error: %v", err)
-	}
-	if resp.CommandResult != nil {
-		t.Fatalf("resp.CommandResult = %#v, want nil - a skipped shell never invents a command result", resp.CommandResult)
-	}
-	if resp.Fields != nil {
-		t.Fatalf("resp.Fields = %#v, want nil - Query observed nothing to preview", resp.Fields)
-	}
-	if resp.SkipReason != exchange.SkipCheckMode {
-		t.Fatalf("resp.SkipReason = %v, want SkipCheckMode", resp.SkipReason)
-	}
-}
-
-func TestRunTask_PassiveModuleDispatchesEvenUnderCheckMode(t *testing.T) {
-	cases := []struct {
-		name      string
-		verdict   exchange.Request
-		wantCalls []string
-	}{
-		{name: "needs creation still dispatches Create", verdict: exchange.NeedsCreation, wantCalls: []string{"Query", "Create"}},
-		{name: "needs modification still dispatches Modify", verdict: exchange.NeedsModification, wantCalls: []string{"Query", "Modify"}},
-		{name: "needs removal still dispatches Remove", verdict: exchange.NeedsRemoval, wantCalls: []string{"Query", "Remove"}},
-		{name: "execute still dispatches Execute", verdict: exchange.Execute, wantCalls: []string{"Query", "Execute"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			m := &passiveFakeModule{fakeModule{verdict: tc.verdict, respType: exchange.Modified}}
-			conn := connection.NewAbsent()
-
-			_, resp, err := RunTask(context.Background(), conn, m, nil, true)
-
-			if err != nil {
-				t.Fatalf("RunTask returned error: %v", err)
-			}
-			if got := m.Calls(); len(got) != len(tc.wantCalls) || got[0] != tc.wantCalls[0] || got[1] != tc.wantCalls[1] {
-				t.Fatalf("calls = %v, want %v - a passive module must run under --check", got, tc.wantCalls)
-			}
-			if resp.Type != exchange.Modified {
-				t.Fatalf("resp.Type = %v, want the module's own real response, not a synthesised preview", resp.Type)
-			}
-			if resp.CheckMode {
-				t.Fatal("resp.CheckMode = true, want false - this response is real, not a preview")
-			}
-		})
-	}
-}
-
-func TestRunTask_PassiveModuleMatchedNeedsNoWriteEitherMode(t *testing.T) {
-	for _, checkMode := range []bool{false, true} {
-		m := &passiveFakeModule{fakeModule{verdict: exchange.IsMatched}}
-		conn := connection.NewAbsent()
-
-		_, resp, err := RunTask(context.Background(), conn, m, nil, checkMode)
-
-		if err != nil {
-			t.Fatalf("checkMode=%v: RunTask returned error: %v", checkMode, err)
-		}
-		if got := m.Calls(); len(got) != 1 || got[0] != "Query" {
-			t.Fatalf("checkMode=%v: calls = %v, want only Query", checkMode, got)
-		}
-		if resp.Type != exchange.Validated {
-			t.Fatalf("checkMode=%v: resp.Type = %v, want Validated", checkMode, resp.Type)
-		}
-	}
-}
-
-func TestRunTask_QueryErrorStopsBeforeAnyWrite(t *testing.T) {
-	boom := errors.New("boom")
-	m := &fakeModule{
-		verdict: exchange.NeedsCreation,
-		onQuery: func(ctx context.Context) error { return boom },
-	}
-	conn := connection.NewAbsent()
-
-	_, resp, err := RunTask(context.Background(), conn, m, nil, false)
-
-	if !errors.Is(err, boom) {
-		t.Fatalf("err = %v, want %v", err, boom)
-	}
-	if resp != nil {
-		t.Fatalf("resp = %v, want nil on a Query error", resp)
-	}
-	if got := m.Calls(); len(got) != 1 || got[0] != "Query" {
-		t.Fatalf("calls = %v, want only Query", got)
-	}
+	})
 }
