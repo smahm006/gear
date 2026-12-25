@@ -282,6 +282,7 @@ servers:
 		runtime map[string]interface{}
 		want    string
 	}{
+		{name: "host without files", want: "host-value"},
 		{name: "extra", sources: variables.Sources{Files: files, Inline: play, Extra: extra}, runtime: runtime, want: "extra-value"},
 		{name: "runtime without extra", sources: variables.Sources{Files: files, Inline: play}, runtime: runtime, want: "runtime-value"},
 		{name: "play without runtime", sources: variables.Sources{Files: files, Inline: play}, want: "play-value"},
@@ -297,4 +298,27 @@ servers:
 			}
 		})
 	}
+
+	t.Run("group reset masks defaults", func(t *testing.T) {
+		path := writeInventory(t, `
+outer:
+  vars: {service: {port: 80}}
+  inner:
+    vars: {service: disabled}
+    hosts:
+      web:
+        vars: {service: {port: 443}}
+`)
+		inv := NewInventory()
+		if err := inv.Load(path); err != nil {
+			t.Fatalf("Inventory.Load: %v", err)
+		}
+		defaults := map[string]any{"service": map[string]any{"timeout": 30}}
+
+		got := (variables.Sources{}).ScopedDefaults(inv.Hosts["web"].VariableInput(), defaults)
+
+		if _, ok := got["service"]; ok {
+			t.Errorf("ScopedDefaults = %v, want service defaults removed by the inner group", got)
+		}
+	})
 }

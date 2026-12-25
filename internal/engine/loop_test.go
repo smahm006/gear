@@ -35,6 +35,9 @@ func TestLoopAggregation(t *testing.T) {
 		saved := map[string][]string{}
 		for _, out := range results {
 			if !out.Aggregate {
+				if out.Save != "" {
+					t.Errorf("host %s item Save = %q, want empty", out.Host, out.Save)
+				}
 				continue
 			}
 			if _, ok := saved[out.Host]; ok {

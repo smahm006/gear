@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -124,6 +125,29 @@ func TestSSHHostKeys(t *testing.T) {
 					t.Errorf("Connect() error = %v", err)
 				}
 			})
+		}
+	})
+
+	t.Run("recorded rsa prefers sha2", func(t *testing.T) {
+		host, cfg := newTestSSHHostWithKey(t, srv, srv.hostKeyLine(rsa_signer))
+		callback, err := hostKeyCallback(host, cfg)
+		if err != nil {
+			t.Fatalf("hostKeyCallback: %v", err)
+		}
+
+		algorithms := hostKeyAlgorithms(callback, srv.addr, srv.listener.Addr())
+
+		// Certificates have their own priority. Compare only plain keys.
+		var plain []string
+		for _, algorithm := range algorithms {
+			if !strings.Contains(algorithm, "-cert") {
+				plain = append(plain, algorithm)
+			}
+		}
+		for _, algorithm := range []string{ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSASHA512} {
+			if i := slices.Index(plain, algorithm); i < 0 || i > 1 {
+				t.Errorf("plain host keys = %v, want %s in the first two", plain, algorithm)
+			}
 		}
 	})
 
