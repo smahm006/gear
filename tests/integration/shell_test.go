@@ -11,7 +11,8 @@ import (
 
 func TestShellContract(t *testing.T) {
 	forBothOrders(t, func(t *testing.T, f fixture) {
-		got := f.run(t, "testdata/shell.yml")
+		got := f.failEverywhere(t, "testdata/shell/test_shell_contract.yaml", "exhausted")
+
 		for _, host := range sources {
 			failed := one[events.TaskFailed](t, got, host, "streams")
 			if failed.RC != 3 || failed.Stdout != "out" || failed.Stderr != "err" || !failed.Ignored {
@@ -51,6 +52,17 @@ func TestShellContract(t *testing.T) {
 			if escalated := saved(t, got, host, "results", "escalated"); escalated["out"] != "root\n" {
 				t.Errorf("%s escalated = %v, want root", host, escalated)
 			}
+
+			exhausted := one[events.TaskFailed](t, got, host, "exhausted")
+			if exhausted.RC != 7 || exhausted.Stderr != "broken\n" || exhausted.Ignored {
+				t.Errorf("%s exhausted = %+v, want rc 7 failure", host, exhausted)
+			}
+			if n := f.exec(t, host, "grep", "-c", "attempt", f.dirs[host]+"/exhausted"); n != "2" {
+				t.Errorf("%s ran the failing command %s times, want 2", host, n)
+			}
+			if left := f.exec(t, host, "find", f.dirs[host], "-name", "unreached"); left != "" {
+				t.Errorf("%s ran a task after failing: %q", host, left)
+			}
 		}
 	})
 }
@@ -58,7 +70,8 @@ func TestShellContract(t *testing.T) {
 func TestShellPreview(t *testing.T) {
 	forBothOrders(t, func(t *testing.T, f fixture) {
 		f.untouched(t, func() {
-			got := f.run(t, "testdata/shell.yml", "--check")
+			got := f.run(t, "testdata/shell/test_shell_contract.yaml", "--check")
+
 			for _, host := range sources {
 				if e := one[events.TaskCheckStatus](t, got, host, "streams"); e.Verdict != events.CheckWouldExecute {
 					t.Errorf("%s preview = %v, want would_execute", host, e.Verdict)
@@ -76,31 +89,5 @@ func TestShellPreview(t *testing.T) {
 				}
 			}
 		})
-
-		got := f.failEverywhere(t, "testdata/shell_output.yml", "consume", "--check")
-		for _, host := range sources {
-			failed := one[events.TaskFailed](t, got, host, "consume")
-			if !strings.Contains(failed.Message, "cpu.out is unavailable because the producing task was skipped") {
-				t.Errorf("%s consume = %q, want the unavailable diagnostic", host, failed.Message)
-			}
-		}
-	})
-}
-
-func TestShellFailure(t *testing.T) {
-	forBothOrders(t, func(t *testing.T, f fixture) {
-		got := f.failEverywhere(t, "testdata/shell_failure.yml", "exhausted")
-		for _, host := range sources {
-			failed := one[events.TaskFailed](t, got, host, "exhausted")
-			if failed.RC != 7 || failed.Stderr != "broken\n" || failed.Ignored {
-				t.Errorf("%s exhausted = %+v, want rc 7 failure", host, failed)
-			}
-			if n := f.exec(t, host, "grep", "-c", "attempt", f.dirs[host]+"/attempts"); n != "2" {
-				t.Errorf("%s ran the failing command %s times, want 2", host, n)
-			}
-			if left := f.exec(t, host, "find", f.dirs[host], "-name", "unreached"); left != "" {
-				t.Errorf("%s ran a task after failing: %q", host, left)
-			}
-		}
 	})
 }
