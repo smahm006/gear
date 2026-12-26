@@ -4,6 +4,7 @@ package secrets
 
 import (
 	"cmp"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -32,6 +33,19 @@ func (r *Registry) Register(value string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.values[value] = struct{}{}
+}
+
+// MaskError preserves the error chain unless the message contains a registered
+// value. In that case only the masked message is safe to pass on.
+func (r *Registry) MaskError(err error) error {
+	if err == nil {
+		return nil
+	}
+	message := err.Error()
+	if masked := r.Mask(message); masked != message {
+		return errors.New(masked)
+	}
+	return err
 }
 
 type span struct{ start, end int }

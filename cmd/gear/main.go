@@ -35,7 +35,7 @@ func main() {
 	}
 }
 
-// run returns the process exit status.
+// run handles one CLI invocation and leaves exit status selection to main.
 func run(args []string) error {
 	flags, err := cli.Parse(args)
 	if err != nil {
@@ -65,7 +65,7 @@ func run(args []string) error {
 	cfg := cli.NewConfig(flags)
 	book := playbook.NewPlaybook()
 	if err := book.Load(flags, cfg, inv); err != nil {
-		return maskError(registry, err)
+		return registry.MaskError(err)
 	}
 	if flags.SyntaxCheck {
 		_, err := fmt.Println("syntax check passed:", registry.Mask(flags.PlaybookPath))
@@ -83,18 +83,7 @@ func run(args []string) error {
 
 	rs := state.NewRunState(flags, cfg, inv, registry, sinks...)
 	defer rs.Stop()
-	return maskError(registry, book.Run(ctx, rs))
-}
-
-// maskError keeps the error chain unless its text holds a registered value.
-func maskError(registry *secrets.Registry, err error) error {
-	if err == nil {
-		return nil
-	}
-	if masked := registry.Mask(err.Error()); masked != err.Error() {
-		return errors.New(masked)
-	}
-	return err
+	return registry.MaskError(book.Run(ctx, rs))
 }
 
 // logSink opens the JSON-lines sink for --log/GEAR_LOG, or returns nil if

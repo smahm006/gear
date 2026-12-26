@@ -6,7 +6,6 @@ package events
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -61,10 +60,7 @@ func (b *Bus) sanitize(e Event) Event {
 		return v
 	case HostConnectFailed:
 		v.Role, v.Task, v.Host = mask(v.Role), mask(v.Task), mask(v.Host)
-		// The chain survives only if its text is safe to show.
-		if v.Err != nil && mask(v.Err.Error()) != v.Err.Error() {
-			v.Err = errors.New(mask(v.Err.Error()))
-		}
+		v.Err = b.secrets.MaskError(v.Err)
 		return v
 	case Warning:
 		v.Message = mask(v.Message)
