@@ -128,15 +128,12 @@ func TestBlockExecution(t *testing.T) {
 		}
 	})
 
-	t.Run("aggregates carry check mode only for previews", func(t *testing.T) {
+	t.Run("aggregates carry check mode in a preview", func(t *testing.T) {
 		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 		rs.ParsedFlags.CheckMode = true
 		ts := mustDecodeTasks(t, `
-- !shell {cmd: "true", with: {items: [1]}, save: loop}
 - !block {save: block, tasks: [!shell {cmd: "true", save: child}]}
-- !shell {cmd: "true", with: {items: []}, save: empty}
 - !block {save: bypassed, with: {condition: "false"}, tasks: [!shell {cmd: "true"}]}
-- !echo {msg: hi, with: {items: [1]}, save: passive}
 `)
 
 		err := ts.Run(t.Context(), rs)
@@ -144,7 +141,7 @@ func TestBlockExecution(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Run: %v", err)
 		}
-		for name, want := range map[string]any{"loop": true, "block": true, "child": true, "empty": true, "bypassed": true, "passive": nil} {
+		for name, want := range map[string]any{"block": true, "child": true, "bypassed": true} {
 			result, ok := rs.Status.HostVariables["localhost"][name].(map[string]any)
 			if !ok {
 				t.Errorf("%s = %#v, want a saved map", name, rs.Status.HostVariables["localhost"][name])

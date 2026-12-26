@@ -116,6 +116,32 @@ func TestLoopResults(t *testing.T) {
 			t.Errorf("results = %v, want only the changed field mode", results)
 		}
 	})
+
+	t.Run("aggregates carry check mode only for previews", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+		rs.ParsedFlags.CheckMode = true
+		ts := mustDecodeTasks(t, `
+- !shell {cmd: "true", with: {items: [1]}, save: loop}
+- !shell {cmd: "true", with: {items: []}, save: empty}
+- !echo {msg: hi, with: {items: [1]}, save: passive}
+`)
+
+		err := ts.Run(t.Context(), rs)
+
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		for name, want := range map[string]any{"loop": true, "empty": true, "passive": nil} {
+			result, ok := rs.Status.HostVariables["localhost"][name].(map[string]any)
+			if !ok {
+				t.Errorf("%s = %#v, want a saved map", name, rs.Status.HostVariables["localhost"][name])
+				continue
+			}
+			if got := result["check_mode"]; got != want {
+				t.Errorf("%s.check_mode = %v, want %v", name, got, want)
+			}
+		}
+	})
 }
 
 func TestLoopScope(t *testing.T) {

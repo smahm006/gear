@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +12,6 @@ import (
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/events/render"
-	"github.com/smahm006/gear/internal/secrets"
 	"github.com/smahm006/gear/internal/templatex"
 )
 
@@ -37,23 +36,6 @@ func TestTaskEvents(t *testing.T) {
 		}
 		if len(banners) != 1 || banners[0] != "deploy {{ .version }}" {
 			t.Fatalf("banners = %v, want exactly one unrendered %q", banners, "deploy {{ .version }}")
-		}
-	})
-
-	t.Run("wrapped connection failure", func(t *testing.T) {
-		sink := &eventSinkSpy{}
-		bus := events.New(secrets.NewRegistry())
-		bus.Subscribe(sink)
-		cause := errors.New("dial")
-		var failure error = &connectError{cause}
-
-		publishOutcome(bus, engine.TaskOutcome{Err: fmt.Errorf("prepare: %w", failure)})
-		bus.Close()
-		bus.Run()
-
-		got := sink.events()
-		if len(got) != 1 || got[0] != (events.HostConnectFailed{Err: cause}) {
-			t.Errorf("events = %#v, want one HostConnectFailed with dial error", got)
 		}
 	})
 }
@@ -148,6 +130,40 @@ func TestTaskRun(t *testing.T) {
 			t.Fatal("merging into vars mutated the scope's own defaults map")
 		}
 	})
+
+	for _, tc := range []struct {
+		name, doc string
+		failures  []string
+	}{
+		{
+			name:     "invalid parameter never dials",
+			doc:      "- !shell {cmd: 'echo hunter2 {{ .missing }}'}",
+			failures: []string{`shell: failed to resolve parameter "cmd": undefined variable "missing"`},
+		},
+		{name: "false condition never evaluates", doc: "- !shell {cmd: '{{ .missing }}', with: {condition: 'false'}}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &eventSinkSpy{}
+			rs := unreachableRunState(t, sink)
+			ts := mustDecodeTasks(t, tc.doc)
+
+			_ = ts.Run(t.Context(), rs)
+			rs.Stop()
+
+			var failures []string
+			for _, event := range sink.events() {
+				switch e := event.(type) {
+				case events.HostConnectFailed:
+					t.Errorf("dialled the target: %v", e.Err)
+				case events.TaskFailed:
+					failures = append(failures, e.Message)
+				}
+			}
+			if !slices.Equal(failures, tc.failures) {
+				t.Errorf("failures = %q, want %q", failures, tc.failures)
+			}
+		})
+	}
 }
 
 func TestPlayScheduling(t *testing.T) {

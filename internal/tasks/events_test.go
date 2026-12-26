@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/secrets"
 )
 
 func TestPresentationEvents(t *testing.T) {
@@ -126,6 +128,23 @@ func TestPresentationEvents(t *testing.T) {
 			if got := debugged[host]; !slices.Equal(got, []any{1, 2}) {
 				t.Errorf("debugged[%q] = %v, want [1 2]", host, got)
 			}
+		}
+	})
+
+	t.Run("wrapped connection failure", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		bus := events.New(secrets.NewRegistry())
+		bus.Subscribe(sink)
+		cause := errors.New("dial")
+		var failure error = &connectError{cause}
+
+		publishOutcome(bus, engine.TaskOutcome{Err: fmt.Errorf("prepare: %w", failure)})
+		bus.Close()
+		bus.Run()
+
+		got := sink.events()
+		if len(got) != 1 || got[0] != (events.HostConnectFailed{Err: cause}) {
+			t.Errorf("events = %#v, want one HostConnectFailed with dial error", got)
 		}
 	})
 }

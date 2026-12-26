@@ -300,6 +300,29 @@ func TestReportOutcome(t *testing.T) {
 			t.Error("Task.Run ignored a missing report field")
 		}
 	})
+
+	t.Run("report hides failure", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "solo")
+		ts := mustDecodeTasks(t, `- !shell {cmd: exit 7, report: {failed: false}, save: result}`)
+
+		err := ts.Run(t.Context(), rs)
+		rs.Stop()
+
+		if err != nil {
+			t.Errorf("Run = %v, want nil", err)
+		}
+		if len(rs.Status.FailedHosts) != 0 {
+			t.Errorf("failed hosts = %v, want none", rs.Status.FailedHosts)
+		}
+		result, _ := rs.Status.HostVariables["solo"]["result"].(map[string]any)
+		if result["failed"] != false || result["rc"] != 7 {
+			t.Errorf("result = %v, want exit code 7 accepted", result)
+		}
+		if failed := taskFailedEventsFor(sink, "solo"); len(failed) != 0 {
+			t.Errorf("failures = %+v, want none", failed)
+		}
+	})
 }
 
 func TestReportPreview(t *testing.T) {
