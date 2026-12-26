@@ -1,8 +1,10 @@
 package tasks
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
 	"github.com/smahm006/gear/internal/variables"
@@ -132,4 +134,48 @@ func TestFactsRegistration(t *testing.T) {
 			t.Errorf("facts = %v, result = %v, want unchanged discovery of web01", facts, result)
 		}
 	})
+}
+
+func TestSensitiveRegistration(t *testing.T) {
+	sink := &eventSinkSpy{}
+	rs := newTestRunState(t, sink, "localhost")
+	first := mustDecodeTasks(t, `
+- !set
+  vars:
+    password: demo-token
+    nested: {label: [deep-token], count: 8080, enabled: true}
+    typed: '{{ split "typed-token,other-token" "," }}'
+  output: {sensitive: true}
+  save: credentials
+- !set {vars: {copy: "{{ .password }}"}}
+- !set {vars: {password: replaced}}
+`).Scoped("", nil, nil, nil, nil)
+	later := mustDecodeTasks(t, `
+- !echo {msg: "{{ .copy }} {{ .credentials.password }} {{ index .nested.label 0 }} {{ index .typed 0 }}", save: said}
+- !echo {msg: "label {{ .nested.count }} {{ .nested.enabled }}"}
+`).Scoped("", nil, nil, nil, nil)
+
+	err := first.Run(t.Context(), rs)
+	if err == nil {
+		err = later.Run(t.Context(), rs)
+	}
+	rs.Stop()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	var messages []string
+	for _, event := range sink.events() {
+		if e, ok := event.(events.TaskEcho); ok {
+			messages = append(messages, e.Message)
+		}
+	}
+	want := []string{"******** ******** ******** ********", "label 8080 true"}
+	if !slices.Equal(messages, want) {
+		t.Errorf("messages = %q, want %q", messages, want)
+	}
+	said, _ := rs.Runtime["localhost"]["said"].(map[string]any)
+	if got := said["msg"]; got != "demo-token demo-token deep-token typed-token" {
+		t.Errorf("saved msg = %v, want the real values", got)
+	}
 }

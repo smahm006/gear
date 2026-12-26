@@ -24,7 +24,7 @@ func (t Task) deliver(ctx context.Context, h Host, check bool, sem capacity, pub
 	steps, err := t.Handlers(ctx, &h, out)
 	if err != nil {
 		if publish != nil {
-			publish(TaskOutcome{Task: t.Name, Role: t.Role, Host: h.Name, Diagnostic: true, Err: err})
+			publish(TaskOutcome{Task: t.Name, Role: t.Role, Host: h.Name, Diagnostic: true, Sensitive: t.Sensitive, Err: err})
 		}
 		out.Err = err
 		return out

@@ -1,12 +1,14 @@
 package tasks
 
 import (
+	"context"
 	"errors"
 
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
 // publishOutcome turns one engine.TaskOutcome into the event it describes -
@@ -100,6 +102,80 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 
 		Truncation: truncation,
 	})
+}
+
+// hidden stands in for a payload a sensitive task must not show.
+const hidden = "(hidden)"
+
+var errWithheld = errors.New("sensitive task failed, details hidden")
+
+// withheld returns out with a sensitive task's payloads replaced, leaving the
+// original for saving. It keeps names, status, attempts, exit codes and child
+// stderr.
+func withheld(out engine.TaskOutcome) engine.TaskOutcome {
+	if !out.Sensitive {
+		return out
+	}
+	if out.Err != nil && !safeError(out.Err) {
+		out.Err = errWithheld
+	}
+	if out.Request != nil {
+		request := *out.Request
+		request.Changes = nil
+		out.Request = &request
+	}
+	if out.Response == nil {
+		return out
+	}
+	resp := *out.Response
+	resp.Changes, resp.Error = nil, nil
+	// An aggregate's message is Gear's own and repeats no payload.
+	if !out.Aggregate {
+		switch {
+		case resp.Type == exchange.Failed:
+			resp.Message = safeFailure(out.Module)
+		case resp.Message != "":
+			resp.Message = hidden
+		}
+	}
+	if resp.Presented != nil {
+		names := make(map[string]any, len(resp.Presented))
+		for name := range resp.Presented {
+			names[name] = hidden
+		}
+		resp.Presented = names
+	}
+	if resp.CommandResult != nil {
+		command := *resp.CommandResult
+		// A nonempty command is what makes renderers show the exit code.
+		command.Cmd, command.Out, command.OutDiscarded = hidden, "", 0
+		resp.CommandResult = &command
+	}
+	out.Response = &resp
+	return out
+}
+
+// safeError reports whether err's text cannot repeat a payload: parameter
+// resolution omits values, and connection and cancellation failures hold none.
+func safeError(err error) bool {
+	var (
+		unresolved *templatex.ResolveError
+		unreached  *connectError
+	)
+	return errors.As(err, &unresolved) || errors.As(err, &unreached) ||
+		err == context.Canceled || err == context.DeadlineExceeded
+}
+
+// safeFailure explains a failed response without its custom or gathered text.
+func safeFailure(module engine.Module) string {
+	switch module.(type) {
+	case *modules.Assert:
+		return "assert: condition failed"
+	case *modules.Fail:
+		return "fail: explicit failure"
+	default:
+		return "task failed"
+	}
 }
 
 // publishDiagnostic reports a failure of structural work: an error, or a

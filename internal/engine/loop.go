@@ -18,7 +18,7 @@ type LoopItem struct {
 // results on early failure.
 func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, publish func(TaskOutcome)) TaskOutcome {
 	items, keyed, err := t.Items(ctx, &h)
-	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module, Aggregate: true}
+	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module, Aggregate: true, Sensitive: t.Sensitive}
 	if err != nil {
 		out.Diagnostic = true
 		out.Err = err
@@ -47,6 +47,7 @@ func (t Task) runLoop(ctx context.Context, h Host, check bool, sem capacity, pub
 		}
 		one.Iteration = i + 1
 		one.Save = ""
+		out.Sensitive = out.Sensitive || one.Sensitive
 		// An item's block already published its leaves. Only a failure the
 		// block itself reported still needs announcing.
 		if publish != nil && (!one.Aggregate || (one.Diagnostic && one.Err == nil)) {

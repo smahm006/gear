@@ -30,6 +30,8 @@ type Task struct {
 	Kind string
 	// Secrets receives the sensitive values that evaluation resolves.
 	Secrets *secrets.Registry
+	// Sensitive asks the caller to withhold this task's payloads from output.
+	Sensitive bool
 	// Report classifies the raw result before retry and failure policy.
 	Report func(*TaskOutcome, map[string]any) error
 	// Save names the host variable the caller binds to the final outcome.
@@ -88,6 +90,9 @@ type TaskOutcome struct {
 	// Aggregate marks a loop or block result. Its leaves already
 	// contributed their own events and summary counts.
 	Aggregate bool
+	// Sensitive is set for a sensitive task, and for an aggregate that holds
+	// the result of one.
+	Sensitive bool
 	// Diagnostic identifies a failure in structural work (loop resolution,
 	// block evaluation or reporting, notification routing) without
 	// counting a leaf.

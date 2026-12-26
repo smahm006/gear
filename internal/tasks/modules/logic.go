@@ -157,6 +157,16 @@ func (a *And) EffectiveDelay() time.Duration {
 // Output holds a task's output modifiers.
 type Output struct {
 	Capture CaptureSetting `yaml:"capture"`
+	// Sensitive withholds the task's payloads from output. A block applies it
+	// to every task inside, and no child can turn it off.
+	Sensitive bool `yaml:"sensitive"`
+}
+
+// InvalidSensitiveError reports a sensitivity setting that is not a boolean.
+type InvalidSensitiveError struct{}
+
+func (e *InvalidSensitiveError) Error() string {
+	return "output.sensitive must be true or false"
 }
 
 // InvalidOutputError reports output given as something other than a mapping.
@@ -170,6 +180,10 @@ func (e *InvalidOutputError) Error() string {
 func (o *Output) UnmarshalYAML(value *yamlx.Node) error {
 	if value.Kind != yamlx.MappingNode {
 		return &InvalidOutputError{}
+	}
+	// Decoding alone would accept null and leave the task unprotected.
+	if node := findMappingValue(value, "sensitive"); node != nil && node.Tag != "!!bool" {
+		return &InvalidSensitiveError{}
 	}
 	type rawOutput Output
 	var decoded rawOutput

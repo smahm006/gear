@@ -296,7 +296,9 @@ func TestOutputDecoding(t *testing.T) {
 		{name: "mapping capture", doc: "output: {capture: {bytes: 1}}", want: (&InvalidCaptureError{}).Error()},
 		{name: "templated capture", doc: "output: {capture: '{{ .size }}'}", want: (&InvalidCaptureError{}).Error()},
 		{name: "unknown key", doc: "output: {captur: full}", want: "captur"},
-		{name: "reserved sensitivity", doc: "output: {sensitive: true}", want: "sensitive"},
+		{name: "null sensitivity", doc: "output: {sensitive: null}", want: (&InvalidSensitiveError{}).Error()},
+		{name: "quoted sensitivity", doc: "output: {sensitive: 'true'}", want: (&InvalidSensitiveError{}).Error()},
+		{name: "templated sensitivity", doc: "output: {sensitive: '{{ .hide }}'}", want: (&InvalidSensitiveError{}).Error()},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := decode(tt.doc)

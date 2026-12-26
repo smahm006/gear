@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"sync"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/secrets"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/variables"
@@ -63,6 +65,8 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	var lastFailure string
 	var aborted bool
 	failed := engine.Run(ctx, hosts, steps, opts, func(out engine.TaskOutcome) {
+		// Registration comes first, so no later reader can show the value.
+		registerStdout(rs.Secrets, out)
 		if out.Save != "" && out.Result != nil {
 			rs.Save(out.Host, map[string]interface{}{out.Save: out.Result})
 		}
@@ -79,9 +83,9 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 		// Only leaf events contribute to the summary. Publishing the aggregate
 		// would count each item twice.
 		if out.Diagnostic {
-			publishDiagnostic(rs.Bus, out)
+			publishDiagnostic(rs.Bus, withheld(out))
 		} else if !out.Aggregate {
-			publishOutcome(rs.Bus, out)
+			publishOutcome(rs.Bus, withheld(out))
 		}
 	})
 	for name := range failed {
@@ -117,6 +121,35 @@ func commitUpdates(rs *state.RunState, out engine.TaskOutcome) {
 	}
 }
 
+// registerStdout remembers what a sensitive command wrote. It sees only an
+// attempt's final outcome, so output discarded by a retry is never registered.
+func registerStdout(registry *secrets.Registry, out engine.TaskOutcome) {
+	if _, shell := out.Module.(*modules.Shell); !shell || !out.Sensitive {
+		return
+	}
+	if out.Response != nil && out.Response.CommandResult != nil {
+		registry.Register(out.Response.CommandResult.Out)
+	}
+}
+
+// registerStrings remembers every string in an assigned value. Map keys, numbers
+// and booleans are left out. Expression helpers can produce typed lists and
+// maps as well as the YAML shapes.
+func registerStrings(registry *secrets.Registry, value any) {
+	switch v := reflect.ValueOf(value); v.Kind() {
+	case reflect.String:
+		registry.Register(v.String())
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			registerStrings(registry, v.Index(i).Interface())
+		}
+	case reflect.Map:
+		for iter := v.MapRange(); iter.Next(); {
+			registerStrings(registry, iter.Value().Interface())
+		}
+	}
+}
+
 // steps keeps loops intact. entered is the role or section already
 // announced, nil at the start of a play. Only a shell that can affect a
 // notification needs to distinguish a potential change from an ordinary
@@ -146,11 +179,17 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 		if shell, ok := module.(*modules.Shell); ok {
 			module = shell.WithCapture(t.effectiveCapture())
 		}
+		sensitive := t.sensitive()
 		step := engine.Task{
 			Name: t.Name, Role: role, Module: module, Save: t.Save,
 			Handlers: t.handlerDispatcher(rs, targets),
-			Kind:     t.kind, Secrets: rs.Secrets,
+			Kind:     t.kind, Secrets: rs.Secrets, Sensitive: sensitive,
 			Report: func(out *engine.TaskOutcome, vars map[string]any) error {
+				// Assignments are registered before a report expression can
+				// repeat them in a diagnostic.
+				if sensitive {
+					registerStrings(rs.Secrets, out.Response.Assignments)
+				}
 				return t.Report.apply(out, vars, notifies)
 			},
 		}

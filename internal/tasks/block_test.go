@@ -466,6 +466,29 @@ func TestBlockScope(t *testing.T) {
 		}
 	})
 
+	t.Run("sensitivity", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
+- !block
+  output: {sensitive: true}
+  tasks:
+    - !block
+      output: {sensitive: false}
+      tasks:
+        - !echo {name: nested, msg: hi, output: {sensitive: false}}
+- !echo {name: own, msg: hi, output: {sensitive: true}}
+- !echo {name: sibling, msg: hi}
+`)
+
+		scoped := ts.Scoped("", nil, nil, nil, nil)
+
+		nested := scoped[0].Block.Tasks[0].Block.Tasks[0]
+		for task, want := range map[*Task]bool{nested: true, scoped[1]: true, scoped[2]: false} {
+			if got := task.sensitive(); got != want {
+				t.Errorf("sensitive of %q = %v, want %v", task.Name, got, want)
+			}
+		}
+	})
+
 	t.Run("delegation", func(t *testing.T) {
 		ts := mustDecodeTasks(t, `
 - !block

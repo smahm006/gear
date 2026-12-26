@@ -1,9 +1,11 @@
 package tasks
 
 import (
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
@@ -50,4 +52,48 @@ func TestTaskRetry(t *testing.T) {
 			t.Errorf("delay = %v, want 10s", delay)
 		}
 	})
+}
+
+func TestSensitiveRetries(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		// succeeds is the attempt that exits zero.
+		succeeds int
+	}{
+		{name: "final success", succeeds: 2},
+		{name: "exhausted", succeeds: 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sink := &eventSinkSpy{}
+			rs := newTestRunState(t, sink, "localhost")
+			rs.Status.HostVariables["localhost"]["dir"] = t.TempDir()
+			rs.Status.HostVariables["localhost"]["succeeds"] = tt.succeeds
+			// Each attempt prints a different value and exits by its number.
+			ts := mustDecodeTasks(t, `
+- !shell
+  cmd: 'echo x >> {{ .dir }}/n; n=$(wc -l < {{ .dir }}/n); echo attempt-$n; test $n -ge {{ .succeeds }}'
+  output: {sensitive: true}
+  and: {retry: 1, delay: 0, errors: ignore}
+  save: result
+- !echo {msg: "attempt-1 then {{ .result.out }}"}
+`).Scoped("", nil, nil, nil, nil)
+
+			err := ts.Run(t.Context(), rs)
+			rs.Stop()
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			var messages []string
+			for _, event := range sink.events() {
+				if e, ok := event.(events.TaskEcho); ok {
+					messages = append(messages, e.Message)
+				}
+			}
+			// The first attempt's value was discarded, so it stays unmasked.
+			if want := []string{"attempt-1 then ********\n"}; !slices.Equal(messages, want) {
+				t.Errorf("messages = %q, want %q", messages, want)
+			}
+		})
+	}
 }

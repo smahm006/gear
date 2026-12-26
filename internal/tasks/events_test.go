@@ -129,3 +129,136 @@ func TestPresentationEvents(t *testing.T) {
 		}
 	})
 }
+
+// Nothing below registers a "leak" string as a secret, so only suppression can
+// keep one out of the events.
+func TestSensitiveOutput(t *testing.T) {
+	t.Run("module payloads", func(t *testing.T) {
+		stubDiscovery(t)
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "localhost")
+		ts := mustDecodeTasks(t, `
+- !block
+  output: {sensitive: true}
+  tasks:
+    - !shell {cmd: ": leak-command; echo leak-stdout; echo shown-stderr >&2"}
+    - !shell {cmd: ": leak-command; echo shown-ignored >&2; exit 3", and: {errors: ignore}}
+    - !echo {msg: leak-echo}
+    - !debug {msg: leak-debug}
+    - !set {vars: {chosen: 4242}}
+    - !debug {vars: chosen}
+    - !facts {gather: hostname}
+    - !assert {that: 'eq "a" "leak-condition"', msg: leak-assert, and: {errors: ignore}}
+    - !fail {msg: leak-fail, and: {errors: ignore}}
+    - !echo {msg: leak-rejected, report: {failed: true}, and: {errors: ignore}}
+`).Scoped("", nil, nil, nil, nil)
+
+		err := ts.Run(t.Context(), rs)
+		rs.Stop()
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown := fmt.Sprintf("%+v", sink.events())
+		for _, payload := range []string{"leak", "4242", "web01"} {
+			if strings.Contains(shown, payload) {
+				t.Errorf("events show %q: %s", payload, shown)
+			}
+		}
+		var stderr []string
+		var codes []int
+		var named bool
+		for _, event := range sink.events() {
+			switch e := event.(type) {
+			case events.TaskStatus:
+				if e.Stderr != "" {
+					stderr, codes = append(stderr, e.Stderr), append(codes, e.RC)
+				}
+			case events.TaskFailed:
+				if e.Stderr != "" {
+					stderr, codes = append(stderr, e.Stderr), append(codes, e.RC)
+					if e.Command == "" {
+						t.Error("failed shell has no command marker, so renderers omit its exit code")
+					}
+				}
+			case events.TaskDebug:
+				_, chosen := e.Vars["chosen"]
+				named = named || chosen
+			}
+		}
+		if !slices.Equal(stderr, []string{"shown-stderr\n", "shown-ignored\n"}) || !slices.Equal(codes, []int{0, 3}) {
+			t.Errorf("stderr = %q with codes %v, want both streams with codes [0 3]", stderr, codes)
+		}
+		if !named {
+			t.Error("debug lost the selected variable name")
+		}
+	})
+
+	t.Run("previews and handlers", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "localhost")
+		rs.ParsedFlags.CheckMode = true
+		handlers := mustDecodeTasks(t, `
+- !block
+  with: {subscribe: update}
+  output: {sensitive: true}
+  tasks:
+    - !shell {cmd: ": leak-handler"}
+    - !echo {msg: leak-handler}
+`).Scoped("", nil, nil, nil, nil)
+		ts := mustDecodeTasks(t, `
+- !shell {cmd: ": shown-trigger", and: {notify: update}}
+- !shell {cmd: ": leak-preview", output: {sensitive: true}}
+`).Scoped("", nil, nil, nil, handlers)
+
+		err := ts.Run(t.Context(), rs)
+		rs.Stop()
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown := fmt.Sprintf("%+v", sink.events())
+		if strings.Contains(shown, "leak") || !strings.Contains(shown, "shown-trigger") {
+			t.Errorf("events = %s, want only the ordinary trigger's command", shown)
+		}
+	})
+
+	for _, tt := range []struct{ name, doc string }{
+		{name: "report error", doc: `
+- !echo {msg: leak-value, output: {sensitive: true}, report: {failed: 'eq (int .msg) 1'}}
+`},
+		{name: "block report error", doc: `
+- !block
+  save: outer
+  report: {failed: 'eq (int .results.inner.msg) 1'}
+  tasks:
+    - !echo {msg: leak-value, output: {sensitive: true}, save: inner}
+`},
+		{name: "loop error", doc: `
+- !set {vars: {entries: [leak-key, leak-key]}, output: {sensitive: true}}
+- !echo {msg: hi, with: {items: entries, key: item}, output: {sensitive: true}}
+`},
+		{name: "notification error", doc: `
+- !shell {cmd: "true", and: {notify: "{{ .target }}"}, output: {sensitive: true}}
+`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sink := &eventSinkSpy{}
+			rs := newTestRunState(t, sink, "localhost")
+			rs.Status.HostVariables["localhost"]["target"] = "leak-target"
+			ts := mustDecodeTasks(t, tt.doc).Scoped("", nil, nil, nil, nil)
+
+			err := ts.Run(t.Context(), rs)
+			rs.Stop()
+
+			if err == nil {
+				t.Fatal("Run succeeded, want the task to fail")
+			}
+			shown := fmt.Sprintf("%+v", sink.events())
+			// The loop case registers its keys, so look for the marker too.
+			if strings.Contains(shown, "leak") || strings.Contains(shown, "********") || !strings.Contains(shown, errWithheld.Error()) {
+				t.Errorf("events = %s, want the error withheld", shown)
+			}
+		})
+	}
+}

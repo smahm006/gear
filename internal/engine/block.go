@@ -10,7 +10,7 @@ import (
 // Both schedulers use the same failure and reporting rules at block exit.
 type blockResult struct {
 	changed, failed, executed, potential bool
-	previewed                            bool
+	previewed, sensitive                 bool
 	stopped                              bool
 	disposition                          exchange.Disposition
 	err                                  error
@@ -18,6 +18,7 @@ type blockResult struct {
 }
 
 func (b *blockResult) add(out TaskOutcome, save bool) {
+	b.sensitive = b.sensitive || out.Sensitive
 	if out.Err != nil {
 		b.err = out.Err
 		b.stopped = true
@@ -39,7 +40,7 @@ func (b *blockResult) add(out TaskOutcome, save bool) {
 }
 
 func blockOutcome(t Task, host string) TaskOutcome {
-	return TaskOutcome{Host: host, Task: t.Name, Role: t.Role, Save: t.Save, Aggregate: true}
+	return TaskOutcome{Host: host, Task: t.Name, Role: t.Role, Save: t.Save, Aggregate: true, Sensitive: t.Sensitive}
 }
 
 // markPreview distinguishes predicted aggregate changes from applied ones.
@@ -51,6 +52,7 @@ func markPreview(result exchange.Result, previewed bool) {
 
 func (b *blockResult) finalize(t Task, h Host, check bool) TaskOutcome {
 	out := blockOutcome(t, h.Name)
+	out.Sensitive = out.Sensitive || b.sensitive
 	if b.err != nil {
 		out.Err = b.err
 		return out

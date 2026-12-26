@@ -202,6 +202,20 @@ func (t *Task) effectiveCapture() connection.Capture {
 	return connection.Capture{}
 }
 
+// sensitive reports whether the task or any enclosing block asks for its
+// payloads to be withheld.
+func (t *Task) sensitive() bool {
+	if t.Output != nil && t.Output.Sensitive {
+		return true
+	}
+	for s := t.scope; s != nil; s = s.parent {
+		if s.sensitive {
+			return true
+		}
+	}
+	return false
+}
+
 // A scope holds the settings inherited by a role invocation, play section or nested
 // block.
 type scope struct {
@@ -214,6 +228,8 @@ type scope struct {
 	delegateTo string
 	// capture is a block's default stdout policy.
 	capture modules.CaptureSetting
+	// sensitive is a block's request to withhold its tasks' payloads.
+	sensitive bool
 
 	// Only tasks in a role invocation see its private handlers.
 	roleHandlers Tasks
@@ -311,6 +327,7 @@ func (t *Task) blockScope(parent *scope) *scope {
 	child := &scope{parent: parent}
 	if t.Output != nil {
 		child.capture = t.Output.Capture
+		child.sensitive = t.Output.Sensitive
 	}
 	if t.With == nil {
 		return child
