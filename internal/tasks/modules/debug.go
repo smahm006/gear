@@ -1,11 +1,11 @@
 package modules
 
 import (
-	"github.com/smahm006/gear/internal/engine"
-	"github.com/smahm006/gear/internal/secrets"
 	"regexp"
 
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/secrets"
 	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/variables"
 	"github.com/smahm006/gear/internal/yamlx"

@@ -4,17 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/smahm006/gear/internal/engine"
-	"github.com/smahm006/gear/internal/secrets"
-	"github.com/smahm006/gear/internal/templatex"
-	"github.com/smahm006/gear/internal/variables"
 	"maps"
 	"slices"
 	"strings"
 
 	"github.com/smahm006/gear/internal/commands"
 	"github.com/smahm006/gear/internal/connection"
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/secrets"
+	"github.com/smahm006/gear/internal/templatex"
+	"github.com/smahm006/gear/internal/variables"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 

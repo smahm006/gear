@@ -3,11 +3,11 @@ package modules
 import (
 	"context"
 	"errors"
-	"github.com/smahm006/gear/internal/engine"
-	"github.com/smahm006/gear/internal/secrets"
 
 	"github.com/smahm006/gear/internal/connection"
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/secrets"
 	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/yamlx"
 )
