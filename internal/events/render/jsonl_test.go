@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/secrets"
 )
 
 func TestJSONLRecords(t *testing.T) {
@@ -125,6 +126,22 @@ func TestJSONLRecords(t *testing.T) {
 		}
 	})
 
+	t.Run("masking keeps field names", func(t *testing.T) {
+		registry := secrets.NewRegistry()
+		registry.Register("host")
+		bus := events.New(registry)
+		var buf bytes.Buffer
+		bus.Subscribe(NewJSONL(&buf, "run", time.Now(), 1))
+
+		bus.Publish(events.TaskEcho{Host: "host", Message: "host"})
+		bus.Close()
+		bus.Run()
+
+		if raw := buf.String(); !strings.Contains(raw, `"host":"********"`) || !strings.Contains(raw, `"message":"********"`) {
+			t.Errorf("record = %s, want masked values under intact field names", raw)
+		}
+	})
+
 	t.Run("values JSON cannot represent", func(t *testing.T) {
 		var buf bytes.Buffer
 		sink := NewJSONL(&buf, "run", time.Now(), 1)
@@ -155,6 +172,29 @@ func TestControlOutput(t *testing.T) {
 		events.TaskDebug{Host: "slow", Role: "web", Task: "inspect", Iteration: 2, Vars: map[string]any{"enabled": true, "env": "prod"}},
 		events.TaskDebug{Host: "slow", Role: "web", Task: "inspect", Iteration: 3, Message: "cpu count is 4"},
 	}
+	t.Run("masked debug", func(t *testing.T) {
+		registry := secrets.NewRegistry()
+		registry.Register("demo-token")
+		bus := events.New(registry)
+		var plain, log bytes.Buffer
+		bus.Subscribe(NewPlain(&plain, &plain, 1))
+		bus.Subscribe(NewJSONL(&log, "review", time.Time{}, 1))
+		saved := map[string]any{"password": "demo-token"}
+
+		bus.Publish(events.TaskDebug{Host: "h1", Vars: saved})
+		bus.Close()
+		bus.Run()
+
+		if want := "  h1: DEBUG\n    password: ********\n"; plain.String() != want {
+			t.Errorf("plain output = %q, want %q", plain.String(), want)
+		}
+		if got := parseLines(t, &log)[0].Vars["password"]; got != "********" {
+			t.Errorf("JSONL password = %v, want it masked", got)
+		}
+		if saved["password"] != "demo-token" {
+			t.Errorf("publisher value = %v, want the original", saved["password"])
+		}
+	})
 	for _, tc := range []struct {
 		name  string
 		level int

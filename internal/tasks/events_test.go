@@ -1,7 +1,9 @@
 package tasks
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/engine"
@@ -39,6 +41,34 @@ func TestPresentationEvents(t *testing.T) {
 		}
 		if got.Message != "env is prod" {
 			t.Errorf("Message = %q, want %q", got.Message, "env is prod")
+		}
+	})
+
+	t.Run("masked copies", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "localhost")
+		rs.Secrets.Register("demo-token")
+		ts := mustDecodeTasks(t, `
+- !set {vars: {nested: {list: [demo-token]}}}
+- !debug {vars: nested}
+- !echo {msg: "{{ index .nested.list 0 }}", save: said}
+`)
+
+		err := ts.Run(t.Context(), rs)
+		rs.Stop()
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shown := fmt.Sprintf("%+v", sink.events()); strings.Contains(shown, "demo-token") {
+			t.Errorf("events leak: %s", shown)
+		}
+		saved := rs.Runtime["localhost"]
+		if got := saved["nested"].(map[string]any)["list"].([]any)[0]; got != "demo-token" {
+			t.Errorf("saved list entry = %v, want the original", got)
+		}
+		if got := saved["said"].(map[string]any)["msg"]; got != "demo-token" {
+			t.Errorf("saved msg = %v, want the original", got)
 		}
 	})
 

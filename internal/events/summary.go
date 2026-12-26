@@ -57,20 +57,26 @@ func (t *Tally) Summary() Summary {
 
 // Handle counts predicted changes in check mode and actual changes otherwise.
 func (t *Tally) Handle(env Envelope) {
-	switch e := env.Event.(type) {
+	t.count(env.Event, eventHost(env.Event))
+}
+
+// count records an outcome against host, which may differ from the name the
+// event displays.
+func (t *Tally) count(event Event, host string) {
+	switch e := event.(type) {
 	case TaskEcho:
-		t.Record(e.Host, e.Verdict)
+		t.Record(host, e.Verdict)
 	case TaskDebug:
-		t.Record(e.Host, e.Verdict)
+		t.Record(host, e.Verdict)
 	case TaskStatus:
-		t.Record(e.Host, e.Verdict)
+		t.Record(host, e.Verdict)
 	case TaskFailed:
 		if !e.Diagnostic {
-			t.Record(e.Host, VerdictFailed)
+			t.Record(host, VerdictFailed)
 		}
 	case HostConnectFailed:
-		t.Record(e.Host, VerdictFailed)
+		t.Record(host, VerdictFailed)
 	case TaskCheckStatus:
-		t.Record(e.Host, e.Outcome())
+		t.Record(host, e.Outcome())
 	}
 }

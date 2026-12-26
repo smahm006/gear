@@ -10,11 +10,23 @@ import (
 	"net"
 	"os"
 
-	"github.com/smahm006/gear/internal/cli"
-	"github.com/smahm006/gear/internal/inventory"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/smahm006/gear/internal/cli"
+	"github.com/smahm006/gear/internal/inventory"
+	"github.com/smahm006/gear/internal/secrets"
 )
+
+// RegisterCredentials records every password authentication could use, whether
+// or not a host is ever dialed. A private key setting is a path, not a secret.
+func RegisterCredentials(registry *secrets.Registry, inv *inventory.Inventory) {
+	for _, host := range inv.Hosts {
+		if password, ok := host.Variables["gear_ssh_password"].(string); ok {
+			registry.Register(password)
+		}
+	}
+}
 
 // sshUser resolves the username for host: the host's own gear_ssh_user if
 // set, else cfg.SSHUser.

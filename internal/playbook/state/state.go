@@ -9,6 +9,7 @@ import (
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/inventory"
+	"github.com/smahm006/gear/internal/secrets"
 	"github.com/smahm006/gear/internal/variables"
 )
 
@@ -22,12 +23,16 @@ type RunState struct {
 	// Runtime persists assignments by original host across plays. Its keys
 	// are fixed before workers start. Each worker owns one inner map.
 	Runtime map[string]variables.Runtime
+	// Secrets holds every value this invocation must not display.
+	Secrets *secrets.Registry
 	done    chan struct{}
 	stop    sync.Once
 }
 
-// NewRunState starts event delivery. Call Stop after all publishers finish.
-func NewRunState(p *cli.Flags, cfg *cli.Config, inv *inventory.Inventory, sinks ...events.Sink) *RunState {
+// NewRunState registers the inventory's credentials and starts event delivery.
+// Call Stop after all publishers finish.
+func NewRunState(p *cli.Flags, cfg *cli.Config, inv *inventory.Inventory, registry *secrets.Registry, sinks ...events.Sink) *RunState {
+	connection.RegisterCredentials(registry, inv)
 	runtime := make(map[string]variables.Runtime, len(inv.Hosts))
 	for name := range inv.Hosts {
 		runtime[name] = make(variables.Runtime)
@@ -36,7 +41,8 @@ func NewRunState(p *cli.Flags, cfg *cli.Config, inv *inventory.Inventory, sinks 
 		ParsedFlags:     p,
 		Inventory:       inv,
 		ConnectionCache: connection.NewCache(cfg),
-		Bus:             events.New(),
+		Bus:             events.New(registry),
+		Secrets:         registry,
 		Runtime:         runtime,
 		done:            make(chan struct{}),
 	}

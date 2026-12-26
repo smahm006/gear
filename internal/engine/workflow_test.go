@@ -16,6 +16,7 @@ import (
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/secrets"
 	"github.com/smahm006/gear/internal/tasks"
 )
 
@@ -72,7 +73,7 @@ func tryPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) 
 		t.Fatal(err)
 	}
 	var got transcript
-	rs := state.NewRunState(flags, cfg, inv, &got)
+	rs := state.NewRunState(flags, cfg, inv, secrets.NewRegistry(), &got)
 	err = p.Run(t.Context(), rs)
 	rs.Stop()
 	return got, err

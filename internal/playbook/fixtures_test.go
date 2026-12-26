@@ -9,6 +9,7 @@ import (
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/secrets"
 )
 
 // writePlaybookFile writes a private file under dir and returns its path.
@@ -35,7 +36,7 @@ func buildRunState(t *testing.T, playbookPath string, sinks ...events.Sink) *sta
 		t.Fatalf("Inventory.Load: %v", err)
 	}
 	flags := &cli.Flags{PlaybookPath: playbookPath, Forks: 4}
-	rs := state.NewRunState(flags, &cli.Config{}, inv, sinks...)
+	rs := state.NewRunState(flags, &cli.Config{}, inv, secrets.NewRegistry(), sinks...)
 	t.Cleanup(rs.Stop)
 	return rs
 }
@@ -114,7 +115,7 @@ func buildThreeHostRunState(t *testing.T, playbook_path string, extra_vars []str
 		t.Fatalf("Inventory.Load: %v", err)
 	}
 	flags := &cli.Flags{PlaybookPath: playbook_path, Forks: 4, ExtraVars: extra_vars}
-	rs := state.NewRunState(flags, &cli.Config{}, inv)
+	rs := state.NewRunState(flags, &cli.Config{}, inv, secrets.NewRegistry())
 	t.Cleanup(rs.Stop)
 	return rs
 }

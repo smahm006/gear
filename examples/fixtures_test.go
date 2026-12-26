@@ -10,6 +10,7 @@ import (
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/secrets"
 )
 
 // newExampleRunner isolates HOME and the working directory, stubs the host
@@ -54,7 +55,7 @@ func newExampleRunner(t *testing.T) func(check bool, extra_vars ...string) examp
 		}
 		var result exampleRun
 		tally := events.NewTally()
-		rs := state.NewRunState(flags, cfg, inv, tally, &result)
+		rs := state.NewRunState(flags, cfg, inv, secrets.NewRegistry(), tally, &result)
 		result.err = book.Run(t.Context(), rs)
 		rs.Stop()
 		result.counts = tally.Counts()["localhost"]

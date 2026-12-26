@@ -9,6 +9,7 @@ import (
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/secrets"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/variables"
 )
@@ -27,7 +28,7 @@ func newTestRunState(t *testing.T, sink events.Sink, hostNames ...string) *state
 		inv.Hosts[name] = h
 	}
 	// Delegates may be outside the current play.
-	rs := state.NewRunState(&cli.Flags{Forks: 10}, &cli.Config{}, inv, sink)
+	rs := state.NewRunState(&cli.Flags{Forks: 10}, &cli.Config{}, inv, secrets.NewRegistry(), sink)
 	t.Cleanup(rs.Stop)
 
 	for _, name := range hostNames {

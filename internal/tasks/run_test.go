@@ -12,6 +12,7 @@ import (
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/events/render"
+	"github.com/smahm006/gear/internal/secrets"
 	"github.com/smahm006/gear/internal/templatex"
 )
 
@@ -41,7 +42,7 @@ func TestTaskEvents(t *testing.T) {
 
 	t.Run("wrapped connection failure", func(t *testing.T) {
 		sink := &eventSinkSpy{}
-		bus := events.New()
+		bus := events.New(secrets.NewRegistry())
 		bus.Subscribe(sink)
 		cause := errors.New("dial")
 		var failure error = &connectError{cause}

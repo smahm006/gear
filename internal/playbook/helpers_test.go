@@ -12,6 +12,7 @@ import (
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/secrets"
 )
 
 // testPlayBarrier runs two adjacent plays, the first in the given order, and
@@ -53,7 +54,7 @@ func testPlayBarrier(t *testing.T, order string) {
 	if p[0].executionOrder.String() != order || p[1].executionOrder != engine.TaskOrder {
 		t.Fatalf("orders = %v, %v, want %s, task", p[0].executionOrder, p[1].executionOrder, order)
 	}
-	rs := state.NewRunState(flags, &cli.Config{}, inv)
+	rs := state.NewRunState(flags, &cli.Config{}, inv, secrets.NewRegistry())
 	defer rs.Stop()
 
 	if err := p.Run(t.Context(), rs); err != nil {

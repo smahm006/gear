@@ -22,6 +22,7 @@ import (
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/secrets"
 )
 
 // forBothOrders runs scenario once per execution order, each with its own
@@ -68,7 +69,7 @@ func tryPlayContext(ctx context.Context, t *testing.T, cfg *cli.Config, hosts, b
 		t.Fatal(err)
 	}
 	var got transcript
-	rs := state.NewRunState(flags, cfg, inv, &got)
+	rs := state.NewRunState(flags, cfg, inv, secrets.NewRegistry(), &got)
 	err = p.Run(ctx, rs)
 	rs.Stop()
 	return got, err

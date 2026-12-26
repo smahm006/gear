@@ -1,13 +1,17 @@
 package playbook
 
 import (
+	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/secrets"
 	"github.com/smahm006/gear/internal/variables"
 )
 
@@ -100,7 +104,100 @@ func TestRuntimeAcrossPlays(t *testing.T) {
 	})
 }
 
+func TestCredentialRegistration(t *testing.T) {
+	const inventory_yaml = `
+web:
+  hosts:
+    local:
+      vars: {gear_connection: local, gear_ssh_password: unused-pass, gear_ssh_private_key: /keys/id_test}
+db:
+  hosts:
+    bastion:
+      vars: {gear_ssh_password: delegate-pass}
+`
+	const site = `
+- name: first
+  groups: [web]
+  vars: {seen: "unused-pass delegate-pass dynamic-pass"}
+  pre:
+    - !debug {}
+    - !echo {msg: "{{ .seen }} {{ .gear_ssh_private_key }}", save: said}
+- name: second
+  groups: [web]
+  pre:
+    - !shell {name: retried, cmd: "echo delegate-pass; false", and: {retry: 1, errors: ignore}}
+    - !echo {name: trigger, msg: go, report: {changed: true}, and: {notify: announce}}
+  handlers:
+    - !echo {msg: "handled delegate-pass", with: {subscribe: announce}}
+`
+	run := func(t *testing.T, hosts string, dynamic ...string) (*collectSink, *state.RunState) {
+		t.Helper()
+		dir := t.TempDir()
+		inv := inventory.NewInventory()
+		if err := inv.Load(writePlaybookFile(t, dir, "inventory.yml", hosts)); err != nil {
+			t.Fatal(err)
+		}
+		flags := &cli.Flags{PlaybookPath: writePlaybookFile(t, dir, "site.yml", site), Forks: 2}
+		var p Playbook
+		if err := p.Load(flags, &cli.Config{}, inv); err != nil {
+			t.Fatal(err)
+		}
+		sink := &collectSink{}
+		rs := state.NewRunState(flags, &cli.Config{}, inv, secrets.NewRegistry(), sink)
+		t.Cleanup(rs.Stop)
+		for _, value := range dynamic {
+			rs.Secrets.Register(value)
+		}
+		if err := p.Run(t.Context(), rs); err != nil {
+			t.Fatal(err)
+		}
+		rs.Stop()
+		return sink, rs
+	}
+
+	t.Run("known before use", func(t *testing.T) {
+		sink, rs := run(t, inventory_yaml, "dynamic-pass")
+
+		shown := fmt.Sprintf("%+v", sink.events)
+		for _, secret := range []string{"unused-pass", "delegate-pass", "dynamic-pass"} {
+			if strings.Contains(shown, secret) {
+				t.Errorf("events leak %q: %s", secret, shown)
+			}
+		}
+		want := []string{"******** ******** ******** /keys/id_test", "go", "handled ********"}
+		if got := sink.echoMessages(); !slices.Equal(got, want) {
+			t.Errorf("echoes = %q, want %q", got, want)
+		}
+		said := rs.Runtime["local"]["said"].(map[string]any)["msg"]
+		if want := "unused-pass delegate-pass dynamic-pass /keys/id_test"; said != want {
+			t.Errorf("saved msg = %v, want %q", said, want)
+		}
+	})
+
+	t.Run("second invocation", func(t *testing.T) {
+		run(t, inventory_yaml, "dynamic-pass")
+
+		sink, _ := run(t, "web:\n  hosts:\n    local:\n      vars: {gear_connection: local, gear_ssh_private_key: /keys/id_test}\n")
+
+		if got, want := sink.echoMessages()[0], "unused-pass delegate-pass dynamic-pass /keys/id_test"; got != want {
+			t.Errorf("echo = %q, want %q", got, want)
+		}
+	})
+}
+
 func TestRunStateIsolation(t *testing.T) {
+	t.Run("fresh secrets", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "unused.yml")
+		first := buildThreeHostRunState(t, path, nil)
+		first.Secrets.Register("leftover")
+
+		second := buildThreeHostRunState(t, path, nil)
+
+		if got := second.Secrets.Mask("leftover"); got != "leftover" {
+			t.Errorf("fresh RunState masks %q", got)
+		}
+	})
+
 	t.Run("failures reset", func(t *testing.T) {
 		rs := buildThreeHostRunState(t, filepath.Join(t.TempDir(), "unused.yml"), nil)
 		rs.Runtime["a"]["trail"] = "from-play-one"
