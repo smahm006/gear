@@ -268,11 +268,14 @@ func TestSSHKeepaliveShutdown(t *testing.T) {
 
 	t.Run("cancellation is not a lost peer", func(t *testing.T) {
 		cache, target, probed, _ := connect(t)
-		ctx, cancel := context.WithCancel(t.Context())
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		go func() {
-			<-probed
-			cancel()
+			select {
+			case <-probed:
+				cancel()
+			case <-ctx.Done():
+			}
 		}()
 
 		resp := target.Execute(ctx, "hang", "", Capture{})
@@ -287,7 +290,11 @@ func TestSSHKeepaliveShutdown(t *testing.T) {
 
 	t.Run("close releases a blocked probe", func(t *testing.T) {
 		cache, target, probed, _ := connect(t)
-		<-probed
+		select {
+		case <-probed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("no keepalive probe before close")
+		}
 
 		cache.Close(t.Context())
 

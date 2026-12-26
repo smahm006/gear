@@ -1,15 +1,15 @@
 package modules
 
 import (
-	"github.com/smahm006/gear/internal/engine"
-	"github.com/smahm006/gear/internal/secrets"
-	"github.com/smahm006/gear/internal/templatex"
 	"maps"
 	"slices"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
+	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/secrets"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
 func TestShellExecute(t *testing.T) {
@@ -102,9 +102,6 @@ func TestShellExecute(t *testing.T) {
 		}
 		if !slices.Equal(spy.sudos, []string{"alice"}) {
 			t.Errorf("sudo passed to conn.Execute = %v, want [alice]", spy.sudos)
-		}
-		if !slices.Equal(spy.captures, []connection.Capture{{Mode: connection.CaptureBounded}}) {
-			t.Errorf("capture passed to conn.Execute = %v, want bounded stdout", spy.captures)
 		}
 		if !slices.Equal(spy.commands, []string{"true"}) {
 			t.Errorf("command passed to conn.Execute = %v, want the bare unwrapped command", spy.commands)

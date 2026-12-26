@@ -146,6 +146,7 @@ func TestSensitiveRegistration(t *testing.T) {
     nested: {label: [deep-token], count: 8080, enabled: true}
     typed: '{{ split "typed-token,other-token" "," }}'
   output: {sensitive: true}
+  report: {failed: 'ne .password "demo-token"'}
   save: credentials
 - !set {vars: {copy: "{{ .password }}"}}
 - !set {vars: {password: replaced}}

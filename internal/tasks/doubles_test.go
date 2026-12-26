@@ -2,8 +2,6 @@ package tasks
 
 import (
 	"context"
-	"github.com/smahm006/gear/internal/secrets"
-	"github.com/smahm006/gear/internal/templatex"
 	"os"
 	"path/filepath"
 	"sync"
@@ -14,6 +12,8 @@ import (
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/secrets"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
 // eventSinkSpy records every event published to it, safe for the
@@ -47,16 +47,12 @@ type failingModuleStub struct {
 func (m *failingModuleStub) NeedsConnection() bool { return true }
 
 func (m *failingModuleStub) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
-	return m.action(nil), nil
-}
-
-func (m *failingModuleStub) action(_ map[string]any) engine.Action {
 	return actionStub{
 		query: verdictQuery(exchange.NeedsExecution),
 		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
 			return nil, m.failErr
 		},
-	}
+	}, nil
 }
 
 // flakyModuleStub fails its first fails Execute calls, then succeeds. A real
@@ -69,10 +65,6 @@ type flakyModuleStub struct {
 func (m *flakyModuleStub) NeedsConnection() bool { return true }
 
 func (m *flakyModuleStub) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
-	return m.action(nil), nil
-}
-
-func (m *flakyModuleStub) action(_ map[string]any) engine.Action {
 	return actionStub{
 		query: verdictQuery(exchange.NeedsExecution),
 		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
@@ -86,39 +78,19 @@ func (m *flakyModuleStub) action(_ map[string]any) engine.Action {
 			resp.Type = exchange.Executed
 			return resp, nil
 		},
-	}
+	}, nil
 }
 
-// matchedModuleStub always reports IsMatched - a no-op task, used where the
+// matchedModuleStub always reports NeedsNothing - a no-op task, used where the
 // test only cares about the banner or the host fan-out, not the verdict.
 type matchedModuleStub struct{}
 
 func (m matchedModuleStub) NeedsConnection() bool { return true }
 
 func (m matchedModuleStub) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
-	return m.action(nil), nil
-}
-
-func (m matchedModuleStub) action(_ map[string]any) engine.Action {
 	return actionStub{
 		query: verdictQuery(exchange.NeedsNothing),
-	}
-}
-
-func (matchedModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), nil
-}
-func (matchedModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (matchedModuleStub) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (matchedModuleStub) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (matchedModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
+	}, nil
 }
 
 // recordingModuleSpy captures the vars it was queried with, so a test can
@@ -133,10 +105,6 @@ func (m *recordingModuleSpy) NeedsConnection() bool { return true }
 
 func (m *recordingModuleSpy) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
 	vars, _ := r.Value("vars", "{{.}}").(map[string]any)
-	return m.action(vars), nil
-}
-
-func (m *recordingModuleSpy) action(vars map[string]any) engine.Action {
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
 			m.mu.Lock()
@@ -144,7 +112,7 @@ func (m *recordingModuleSpy) action(vars map[string]any) engine.Action {
 			m.mu.Unlock()
 			return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), nil
 		},
-	}
+	}, r.Err()
 }
 
 // previewModuleStub predicts changes without touching the filesystem.
@@ -155,10 +123,6 @@ type previewModuleStub struct {
 func (m *previewModuleStub) NeedsConnection() bool { return true }
 
 func (m *previewModuleStub) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
-	return m.action(nil), nil
-}
-
-func (m *previewModuleStub) action(_ map[string]any) engine.Action {
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
 			return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict, Changes: []string{"mode"}}), nil
@@ -166,13 +130,12 @@ func (m *previewModuleStub) action(_ map[string]any) engine.Action {
 		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
 			panic("mutating dispatch under --check")
 		},
-	}
+	}, nil
 }
 
 // concurrencyModuleSpy measures peak concurrent executions. Run it inside
 // synctest, where its delay ends only once every other host is blocked.
 type concurrencyModuleSpy struct {
-	matchedModuleStub
 	mu        sync.Mutex
 	inside    int
 	maxInside int
@@ -181,10 +144,6 @@ type concurrencyModuleSpy struct {
 func (m *concurrencyModuleSpy) NeedsConnection() bool { return true }
 
 func (m *concurrencyModuleSpy) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
-	return m.action(nil), nil
-}
-
-func (m *concurrencyModuleSpy) action(_ map[string]any) engine.Action {
 	return actionStub{
 		query: verdictQuery(exchange.NeedsExecution),
 		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
@@ -200,7 +159,7 @@ func (m *concurrencyModuleSpy) action(_ map[string]any) engine.Action {
 			resp.Type = exchange.Executed
 			return resp, nil
 		},
-	}
+	}, nil
 }
 
 // installSudoSpy puts a sudo on PATH that prints its arguments, one per line,
@@ -226,10 +185,6 @@ type passiveModule struct {
 func (m *passiveModule) NeedsConnection() bool { return false }
 
 func (m *passiveModule) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
-	return m.action(nil), nil
-}
-
-func (m *passiveModule) action(_ map[string]any) engine.Action {
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
 			m.conns = append(m.conns, conn)
@@ -241,7 +196,7 @@ func (m *passiveModule) action(_ map[string]any) engine.Action {
 			resp.Type = m.resp
 			return resp, nil
 		},
-	}
+	}, nil
 }
 
 // queryStub returns a fixed verdict with an observed original state, or the
@@ -254,10 +209,6 @@ type queryStub struct {
 func (m queryStub) NeedsConnection() bool { return true }
 
 func (m queryStub) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
-	return m.action(nil), nil
-}
-
-func (m queryStub) action(_ map[string]any) engine.Action {
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
 			if m.failure != nil {
@@ -265,12 +216,11 @@ func (m queryStub) action(_ map[string]any) engine.Action {
 			}
 			return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict, Observed: map[string]any{"state": "original"}}), nil
 		},
-	}
+	}, nil
 }
 
 // A slow host waits for a different host to enter the following task.
 type barrierModule struct {
-	matchedModuleStub
 	query func(context.Context, map[string]any) error
 }
 
@@ -278,15 +228,11 @@ func (m barrierModule) NeedsConnection() bool { return true }
 
 func (m barrierModule) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
 	vars, _ := r.Value("vars", "{{.}}").(map[string]any)
-	return m.action(vars), nil
-}
-
-func (m barrierModule) action(vars map[string]any) engine.Action {
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
 			return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), m.query(ctx, vars)
 		},
-	}
+	}, r.Err()
 }
 
 // actionStub adapts a module double to one attempt. Every mutating and passive

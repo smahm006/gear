@@ -262,8 +262,13 @@ func TestSSHEstablishmentTimeout(t *testing.T) {
 		if elapsed < time.Second || elapsed > 3*time.Second {
 			t.Errorf("Connect took %v, want about 1s", elapsed)
 		}
-		if err := <-closed; err != nil {
-			t.Errorf("peer read = %v, want the socket closed", err)
+		select {
+		case err := <-closed:
+			if err != nil {
+				t.Errorf("peer read = %v, want the socket closed", err)
+			}
+		case <-ctx.Done():
+			t.Fatal("silent peer did not observe a closed connection")
 		}
 		var withdrawn *WithdrawnError
 		if !errors.As(second, &withdrawn) || withdrawn.Cause != first {
@@ -333,8 +338,13 @@ func TestSSHEstablishmentTimeout(t *testing.T) {
 		if elapsed < 2*time.Second || elapsed > 3*time.Second {
 			t.Errorf("Connect took %v, want one 2s budget", elapsed)
 		}
-		if got := <-asked; got.bytes == 0 || got.err != nil {
-			t.Errorf("agent read %d bytes then %v, want a request followed by the socket closing", got.bytes, got.err)
+		select {
+		case got := <-asked:
+			if got.bytes == 0 || got.err != nil {
+				t.Errorf("agent read %d bytes then %v, want a request followed by the socket closing", got.bytes, got.err)
+			}
+		case <-ctx.Done():
+			t.Fatal("agent did not observe a closed connection")
 		}
 	})
 }

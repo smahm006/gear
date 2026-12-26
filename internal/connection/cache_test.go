@@ -170,21 +170,23 @@ func TestTargetWithdrawal(t *testing.T) {
 		}
 		client := target.conn.(*SSH).Client
 		// A later task for the same target waits its turn while this one runs.
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
 		queued := make(chan error, 1)
 		go func() {
-			release, err := target.Admit(t.Context())
+			release, err := target.Admit(ctx)
 			if err != nil {
 				queued <- err
 				return
 			}
 			defer release()
-			_, err = target.Connect(t.Context(), "")
+			_, err = target.Connect(ctx, "")
 			queued <- err
 		}()
 		marker := filepath.Join(t.TempDir(), "submissions")
 		running := make(chan *exchange.TaskResponse, 1)
 		go func() {
-			running <- conn.Execute(t.Context(), "echo run >> "+marker+"; sleep 1", Capture{})
+			running <- conn.Execute(ctx, "echo run >> "+marker+"; sleep 1", Capture{})
 		}()
 		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
 			if data, _ := os.ReadFile(marker); len(data) > 0 {
@@ -225,7 +227,9 @@ func TestTargetWithdrawal(t *testing.T) {
 
 	t.Run("dead idle client", func(t *testing.T) {
 		host, cfg := newTestSSHHost(t, startTestSSHServer(t, testSSHPassword))
-		target := NewCache(cfg).For(host)
+		cache := NewCache(cfg)
+		t.Cleanup(func() { cache.Close(context.Background()) })
+		target := cache.For(host)
 		conn, err := target.Connect(t.Context(), "")
 		if err != nil {
 			t.Fatalf("Connect: %v", err)
@@ -260,7 +264,9 @@ func TestTargetWithdrawal(t *testing.T) {
 	t.Run("failed establishment", func(t *testing.T) {
 		host, cfg := newTestSSHHost(t, startTestSSHServer(t, testSSHPassword))
 		host.Variables["gear_ssh_password"] = "wrong"
-		target := NewCache(cfg).For(host)
+		cache := NewCache(cfg)
+		t.Cleanup(func() { cache.Close(context.Background()) })
+		target := cache.For(host)
 
 		_, first := target.Connect(t.Context(), "")
 		host.Variables["gear_ssh_password"] = testSSHPassword
@@ -301,9 +307,15 @@ func TestTargetWithdrawal(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		defer cancel()
 
-		conn.Execute(t.Context(), "exit 42", Capture{})
-		conn.Execute(ctx, "exec sleep 5", Capture{})
+		exited := conn.Execute(t.Context(), "exit 42", Capture{})
+		cancelled := conn.Execute(ctx, "exec sleep 5", Capture{})
 
+		if exited.Error != nil || exited.CommandResult == nil || exited.CommandResult.RC != 42 {
+			t.Errorf("exit 42 = %+v, want a nonzero status on a healthy connection", exited)
+		}
+		if !errors.Is(cancelled.Error, context.DeadlineExceeded) {
+			t.Errorf("cancelled command error = %v, want the caller's deadline", cancelled.Error)
+		}
 		if err := cache.For(host).Err(); err != nil {
 			t.Errorf("Err() = %v after a nonzero exit and a cancellation, want nil", err)
 		}

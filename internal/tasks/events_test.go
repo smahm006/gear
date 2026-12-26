@@ -239,13 +239,12 @@ func TestSensitiveOutput(t *testing.T) {
 - !echo {msg: hi, with: {items: entries, key: item}, output: {sensitive: true}}
 `},
 		{name: "notification error", doc: `
-- !shell {cmd: "true", and: {notify: "{{ .target }}"}, output: {sensitive: true}}
+- !shell {cmd: "true", and: {notify: '{{ "leak-target" }}'}, output: {sensitive: true}}
 `},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			sink := &eventSinkSpy{}
 			rs := newTestRunState(t, sink, "localhost")
-			rs.Status.HostVariables["localhost"]["target"] = "leak-target"
 			ts := mustDecodeTasks(t, tt.doc).Scoped("", nil, nil, nil, nil)
 
 			err := ts.Run(t.Context(), rs)

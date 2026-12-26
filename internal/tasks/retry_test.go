@@ -84,11 +84,30 @@ func TestSensitiveRetries(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			result, _ := rs.Runtime["localhost"]["result"].(map[string]any)
+			if result["failed"] != (tt.succeeds > 2) || result["out"] != "attempt-2\n" || result["attempts"] != 2 {
+				t.Errorf("saved result = %v, want the second attempt with failed=%t", result, tt.succeeds > 2)
+			}
 			var messages []string
+			var commands int
 			for _, event := range sink.events() {
-				if e, ok := event.(events.TaskEcho); ok {
+				switch e := event.(type) {
+				case events.TaskEcho:
 					messages = append(messages, e.Message)
+				case events.TaskStatus:
+					commands++
+					if e.Stdout != "" {
+						t.Error("successful attempt published sensitive stdout")
+					}
+				case events.TaskFailed:
+					commands++
+					if e.Stdout != "" || !e.Ignored {
+						t.Error("failed attempt exposed stdout or lost its ignored status")
+					}
 				}
+			}
+			if commands != 1 {
+				t.Errorf("published %d command outcomes, want only the final attempt", commands)
 			}
 			// The first attempt's value was discarded, so it stays unmasked.
 			if want := []string{"attempt-1 then ********\n"}; !slices.Equal(messages, want) {

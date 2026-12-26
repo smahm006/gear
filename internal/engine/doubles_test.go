@@ -3,8 +3,6 @@ package engine
 import (
 	"context"
 	"fmt"
-	"github.com/smahm006/gear/internal/secrets"
-	"github.com/smahm006/gear/internal/templatex"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -13,6 +11,8 @@ import (
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/secrets"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
 // dispositionModuleStub fails one host. survivorDelay lets cancellation reach its peers
@@ -27,10 +27,6 @@ func (m *dispositionModuleStub) NeedsConnection() bool { return true }
 
 func (m *dispositionModuleStub) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (Action, error) {
 	vars, _ := r.Value("vars", "{{.}}").(map[string]any)
-	return m.action(vars), nil
-}
-
-func (m *dispositionModuleStub) action(vars map[string]any) Action {
 	return actionStub{
 		query: verdictQuery(exchange.NeedsExecution),
 		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
@@ -48,7 +44,7 @@ func (m *dispositionModuleStub) action(vars map[string]any) Action {
 			resp.Type = exchange.Executed
 			return resp, nil
 		},
-	}
+	}, r.Err()
 }
 
 // countingModuleSpy records how many times each of its methods was called,
@@ -63,10 +59,6 @@ type countingModuleSpy struct {
 func (m *countingModuleSpy) NeedsConnection() bool { return true }
 
 func (m *countingModuleSpy) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (Action, error) {
-	return m.action(nil), nil
-}
-
-func (m *countingModuleSpy) action(_ map[string]any) Action {
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
 			m.mu.Lock()
@@ -79,7 +71,7 @@ func (m *countingModuleSpy) action(_ map[string]any) Action {
 			resp.Type = map[string]exchange.Response{"Create": exchange.Created, "Modify": exchange.Modified, "Remove": exchange.Removed, "Execute": exchange.Executed}[operation]
 			return resp, nil
 		},
-	}
+	}, nil
 }
 
 func (m *countingModuleSpy) Count() int {
@@ -100,10 +92,6 @@ type concurrencyModuleSpy struct {
 func (m *concurrencyModuleSpy) NeedsConnection() bool { return true }
 
 func (m *concurrencyModuleSpy) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (Action, error) {
-	return m.action(nil), nil
-}
-
-func (m *concurrencyModuleSpy) action(_ map[string]any) Action {
 	return actionStub{
 		query: verdictQuery(exchange.NeedsExecution),
 		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
@@ -114,7 +102,7 @@ func (m *concurrencyModuleSpy) action(_ map[string]any) Action {
 			resp.Type = exchange.Executed
 			return resp, nil
 		},
-	}
+	}, nil
 }
 
 // failNTimesModuleSpy fails its Query the first queryFails times and its
@@ -132,10 +120,6 @@ type failNTimesModuleSpy struct {
 func (m *failNTimesModuleSpy) NeedsConnection() bool { return true }
 
 func (m *failNTimesModuleSpy) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (Action, error) {
-	return m.action(nil), nil
-}
-
-func (m *failNTimesModuleSpy) action(_ map[string]any) Action {
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
 			m.mu.Lock()
@@ -161,7 +145,7 @@ func (m *failNTimesModuleSpy) action(_ map[string]any) Action {
 			resp.Type = exchange.Executed
 			return resp, nil
 		},
-	}
+	}, nil
 }
 
 func (m *failNTimesModuleSpy) Counts() (queries, dispatches int) {
@@ -182,10 +166,6 @@ type orderModuleSpy struct {
 func (m *orderModuleSpy) NeedsConnection() bool { return true }
 
 func (m *orderModuleSpy) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (Action, error) {
-	return m.action(nil), nil
-}
-
-func (m *orderModuleSpy) action(_ map[string]any) Action {
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
 			m.mu.Lock()
@@ -198,7 +178,7 @@ func (m *orderModuleSpy) action(_ map[string]any) Action {
 			resp.Type = exchange.Executed
 			return resp, nil
 		},
-	}
+	}, nil
 }
 
 // verdictModuleSpy answers a fixed verdict from Query, logs every method invoked so tests
@@ -220,10 +200,10 @@ type verdictModuleSpy struct {
 func (m *verdictModuleSpy) NeedsConnection() bool { return true }
 
 func (m *verdictModuleSpy) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (Action, error) {
-	return m.action(nil), nil
+	return m.action(), nil
 }
 
-func (m *verdictModuleSpy) action(_ map[string]any) Action {
+func (m *verdictModuleSpy) action() Action {
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
 			m.record("Query")
@@ -277,10 +257,6 @@ func (m *perHostModuleSpy) NeedsConnection() bool { return true }
 
 func (m *perHostModuleSpy) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (Action, error) {
 	vars, _ := r.Value("vars", "{{.}}").(map[string]any)
-	return m.action(vars), nil
-}
-
-func (m *perHostModuleSpy) action(vars map[string]any) Action {
 	host, _ := vars["host"].(string)
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
@@ -296,7 +272,7 @@ func (m *perHostModuleSpy) action(vars map[string]any) Action {
 			resp.Type = m.succeeded
 			return resp, nil
 		},
-	}
+	}, r.Err()
 }
 
 func (m *perHostModuleSpy) record(host, method string) {
@@ -325,10 +301,6 @@ type blockingModuleStub struct {
 func (m *blockingModuleStub) NeedsConnection() bool { return true }
 
 func (m *blockingModuleStub) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (Action, error) {
-	return m.action(nil), nil
-}
-
-func (m *blockingModuleStub) action(_ map[string]any) Action {
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
 			atomic.AddInt64(&m.blocked, 1)
@@ -340,7 +312,7 @@ func (m *blockingModuleStub) action(_ map[string]any) Action {
 				return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), nil
 			}
 		},
-	}
+	}, nil
 }
 
 func (m *blockingModuleStub) waitUntilAllBlocked(t *testing.T, n int) {
@@ -367,10 +339,6 @@ func (m *handlerModuleSpy) NeedsConnection() bool { return true }
 
 func (m *handlerModuleSpy) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (Action, error) {
 	vars, _ := r.Value("vars", "{{.}}").(map[string]any)
-	return m.action(vars), nil
-}
-
-func (m *handlerModuleSpy) action(vars map[string]any) Action {
 	return actionStub{
 		query: verdictQuery(exchange.NeedsExecution),
 		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
@@ -380,7 +348,7 @@ func (m *handlerModuleSpy) action(vars map[string]any) Action {
 			resp.Type = exchange.Executed
 			return resp, nil
 		},
-	}
+	}, r.Err()
 }
 
 func (m *handlerModuleSpy) record(host string) {
@@ -446,10 +414,6 @@ func (m *itemModuleSpy) NeedsConnection() bool { return true }
 
 func (m *itemModuleSpy) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (Action, error) {
 	vars, _ := r.Value("vars", "{{.}}").(map[string]any)
-	return m.action(vars), nil
-}
-
-func (m *itemModuleSpy) action(vars map[string]any) Action {
 	return actionStub{
 		query: verdictQuery(exchange.NeedsExecution),
 		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
@@ -470,7 +434,7 @@ func (m *itemModuleSpy) action(vars map[string]any) Action {
 			resp.Type = exchange.Executed
 			return resp, nil
 		},
-	}
+	}, r.Err()
 }
 
 func (m *itemModuleSpy) record(vars map[string]interface{}) {
@@ -499,10 +463,6 @@ type partialChangeModuleSpy struct {
 func (m *partialChangeModuleSpy) NeedsConnection() bool { return true }
 
 func (m *partialChangeModuleSpy) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (Action, error) {
-	return m.action(nil), nil
-}
-
-func (m *partialChangeModuleSpy) action(_ map[string]any) Action {
 	return actionStub{
 		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
 			m.mu.Lock()
@@ -523,7 +483,7 @@ func (m *partialChangeModuleSpy) action(_ map[string]any) Action {
 			resp.Message = "partial"
 			return resp, nil
 		},
-	}
+	}, nil
 }
 
 func (m *partialChangeModuleSpy) Counts() (queries, creates int) {
