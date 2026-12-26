@@ -21,6 +21,7 @@ func TestEventSanitization(t *testing.T) {
 			"demo-token": map[any]any{80: []string{"demo-token"}, "demo-token": "x"},
 			"********":   "kept",
 			"port":       22,
+			"saved":      map[string]any{"demo-token": "demo-token", "rc": 0},
 		}
 		dial := errors.New("dial demo-token")
 		stream := []Event{
@@ -61,6 +62,7 @@ func TestEventSanitization(t *testing.T) {
 					"********":     "kept",
 					"******** (2)": map[any]any{80: []any{"********"}, "********": "x"},
 					"port":         22,
+					"saved":        map[string]any{"********": "********", "rc": 0},
 				}
 				if !reflect.DeepEqual(e.Vars, want) {
 					t.Errorf("vars = %#v, want %#v", e.Vars, want)
@@ -74,7 +76,8 @@ func TestEventSanitization(t *testing.T) {
 			t.Fatalf("queued %d events, want %d", queued, len(stream))
 		}
 		nested := vars["demo-token"].(map[any]any)
-		if changes[0] != "set demo-token" || !predicted || nested["demo-token"] != "x" || nested[80].([]string)[0] != "demo-token" {
+		saved := vars["saved"].(map[string]any)
+		if changes[0] != "set demo-token" || !predicted || nested["demo-token"] != "x" || nested[80].([]string)[0] != "demo-token" || saved["demo-token"] != "demo-token" {
 			t.Errorf("publisher data mutated: %v %v %v", changes, predicted, vars)
 		}
 	})
