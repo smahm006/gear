@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
+	"time"
 )
 
 type ValidationError struct {
@@ -66,6 +68,21 @@ func validateGearSudo(path string, i *Inventory) error {
 		}
 		if value != false {
 			return &ValidationError{Path: path, Err: fmt.Errorf("host %q: gear_sudo must be a username or false, got %v", name, value)}
+		}
+	}
+	return nil
+}
+
+// validateSSHTimeout accepts whole seconds that fit in a time.Duration.
+func validateSSHTimeout(path string, i *Inventory) error {
+	for _, name := range slices.Sorted(maps.Keys(i.Hosts)) {
+		value, ok := i.Hosts[name].Variables["gear_ssh_timeout"]
+		if !ok {
+			continue
+		}
+		seconds, ok := value.(int)
+		if !ok || seconds <= 0 || int64(seconds) > int64(math.MaxInt64/time.Second) {
+			return &ValidationError{Path: path, Err: fmt.Errorf("host %q: gear_ssh_timeout must be a positive integer number of seconds, got %v", name, value)}
 		}
 	}
 	return nil

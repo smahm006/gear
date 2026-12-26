@@ -40,7 +40,33 @@ func NewSSH(host *inventory.Host, cfg *cli.Config) *SSH {
 	return &SSH{Host: host, Config: cfg}
 }
 
+// Connect establishes the client within one time budget for the host, covering
+// every step from name resolution to authentication. The budget ends with
+// setup and never limits the established session.
 func (s *SSH) Connect(ctx context.Context) error {
+	timeout := sshTimeout(s.Host)
+	setup, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	err := s.establish(setup)
+	if err == nil {
+		return nil
+	}
+	// The dialer can report a deadline moments before the context does.
+	if deadline, _ := setup.Deadline(); !time.Now().Before(deadline) {
+		<-setup.Done()
+	}
+	switch {
+	case ctx.Err() != nil:
+		err = ctx.Err()
+	case setup.Err() != nil:
+		err = fmt.Errorf("gear_ssh_timeout of %s expired: %w", timeout, context.DeadlineExceeded)
+	}
+	return fmt.Errorf("failed to connect to host %s: %w", s.Host.Name, err)
+}
+
+// establish sets s.Client, abandoning the attempt when ctx ends.
+func (s *SSH) establish(ctx context.Context) error {
 	auth, socket, err := sshAuth(ctx, s.Host, s.Config)
 	if err != nil {
 		return err
@@ -62,7 +88,7 @@ func (s *SSH) Connect(ctx context.Context) error {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return fmt.Errorf("failed to connect to host %s: %w", s.Host.Name, err)
+		return err
 	}
 	clientConfig.HostKeyAlgorithms = hostKeyAlgorithms(callback, addr, conn.RemoteAddr())
 	// The handshake takes no context. Closing the socket is the only way to
@@ -80,7 +106,7 @@ func (s *SSH) Connect(ctx context.Context) error {
 	}
 	if err != nil {
 		conn.Close()
-		return fmt.Errorf("failed to connect to host %s: %w", s.Host.Name, err)
+		return err
 	}
 	s.Client = ssh.NewClient(sshConn, chans, reqs)
 	return nil

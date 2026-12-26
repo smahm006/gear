@@ -193,6 +193,31 @@ explicit:
 		}
 	})
 
+	t.Run("ssh timeout", func(t *testing.T) {
+		path := writeInventory(t, `
+servers:
+  vars: {gear_ssh_timeout: 30}
+  hosts:
+    inherited:
+    overridden:
+      vars:
+        gear_ssh_timeout: 60
+`)
+		inv := NewInventory()
+
+		err := inv.Load(path)
+
+		if err != nil {
+			t.Fatalf("Inventory.Load: %v", err)
+		}
+		for name, want := range map[string]int{"inherited": 30, "overridden": 60} {
+			host, _ := inv.LookupHost(name)
+			if got, _ := host.Var("gear_ssh_timeout"); got != want {
+				t.Errorf("%s gear_ssh_timeout = %v, want %d", name, got, want)
+			}
+		}
+	})
+
 	t.Run("sudo", func(t *testing.T) {
 		path := writeInventory(t, `
 servers:
@@ -238,6 +263,11 @@ func TestLoadRejectsInvalidSettings(t *testing.T) {
 		{name: "sudo true", doc: "servers: {hosts: {10.0.0.1: {vars: {gear_sudo: true}}}}\n"},
 		{name: "sudo not a username", doc: "servers: {hosts: {10.0.0.1: {vars: {gear_sudo: 5}}}}\n"},
 		{name: "sudo empty username", doc: "targets:\n  vars: {gear_sudo: ''}\n  hosts: [localhost]\n"},
+		{name: "timeout zero", doc: "servers: {hosts: {10.0.0.1: {vars: {gear_ssh_timeout: 0}}}}\n", want: "gear_ssh_timeout"},
+		{name: "timeout negative", doc: "servers: {hosts: {10.0.0.1: {vars: {gear_ssh_timeout: -1}}}}\n", want: "gear_ssh_timeout"},
+		{name: "timeout fraction", doc: "servers: {hosts: {10.0.0.1: {vars: {gear_ssh_timeout: 1.5}}}}\n", want: "gear_ssh_timeout"},
+		{name: "timeout string", doc: "servers: {hosts: {10.0.0.1: {vars: {gear_ssh_timeout: '30'}}}}\n", want: "gear_ssh_timeout"},
+		{name: "timeout overflow", doc: "servers: {hosts: {10.0.0.1: {vars: {gear_ssh_timeout: 9223372037}}}}\n", want: "gear_ssh_timeout"},
 		{name: "unknown key in host mapping", doc: "web:\n  hosts:\n    web01:\n      varz: {a: 1}\n", want: `host "web01": unknown key "varz"`},
 		{name: "unknown key in host list", doc: "web:\n  hosts:\n    - web01: {varz: {a: 1}}\n", want: `host "web01": unknown key "varz"`},
 	} {

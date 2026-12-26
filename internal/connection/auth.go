@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -17,6 +18,8 @@ import (
 	"github.com/smahm006/gear/internal/inventory"
 	"github.com/smahm006/gear/internal/secrets"
 )
+
+const defaultSSHTimeout = 15 * time.Second
 
 // RegisterCredentials records every password authentication could use, whether
 // or not a host is ever dialed. A private key setting is a path, not a secret.
@@ -53,6 +56,16 @@ func sshPort(host *inventory.Host, cfg *cli.Config) string {
 		return fmt.Sprint(v)
 	}
 	return cfg.SSHPort
+}
+
+// sshTimeout resolves the establishment budget for host: the host's own
+// gear_ssh_timeout in seconds if set, else defaultSSHTimeout. Inventory
+// loading has already validated the value.
+func sshTimeout(host *inventory.Host) time.Duration {
+	if seconds, ok := host.Variables["gear_ssh_timeout"].(int); ok {
+		return time.Duration(seconds) * time.Second
+	}
+	return defaultSSHTimeout
 }
 
 // sshAuth selects one authentication method. Agent-backed signers need

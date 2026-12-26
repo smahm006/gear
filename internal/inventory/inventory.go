@@ -68,7 +68,10 @@ func (i *Inventory) Load(path string) error {
 	if err := validateTransport(path, i); err != nil {
 		return err
 	}
-	return validateGearSudo(path, i)
+	if err := validateGearSudo(path, i); err != nil {
+		return err
+	}
+	return validateSSHTimeout(path, i)
 }
 
 func (i *Inventory) parseGroup(path, name string, raw any, parent *Group) (*Group, error) {
