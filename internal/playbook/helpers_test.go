@@ -92,10 +92,7 @@ func runPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) 
 // tryPlay returns the run's own error and fails the test only on bad setup.
 func tryPlay(t *testing.T, cfg *cli.Config, hosts, book string, args ...string) (transcript, error) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "inventory.yml")
-	if err := os.WriteFile(path, []byte(hosts), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := writePlaybookFile(t, t.TempDir(), "inventory.yml", hosts)
 	inv := inventory.NewInventory()
 	if err := inv.Load(path); err != nil {
 		t.Fatal(err)
