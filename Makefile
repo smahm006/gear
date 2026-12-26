@@ -44,8 +44,6 @@ test-unit:
 	go vet ./...
 	go test -race $(TEST_FLAGS) ./...
 
-# Remote suites run from their own directory. Given a package argument, go test
-# holds back output until the suite ends unless -v is set.
 test-integration:
 	go test -C tests/integration -count=1 -tags=integration -race $(TEST_FLAGS)
 
