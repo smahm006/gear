@@ -192,6 +192,10 @@ is not in the inventory fails the host, except `localhost`, which is always
 available. [`!facts`](./fact#gathering) reads the delegated host and stores the
 result for the original one.
 
+The delegate supplies `gear_ssh_timeout`. If its SSH connection dies,
+[withdrawal](./failure#ssh-withdrawal) follows the delegate across plays.
+The source keeps the failed task result.
+
 A handler does not inherit the delegation of the task that notified it.
 
 ### Local delegation

@@ -26,6 +26,12 @@
 | `out` | String, standard output | `!shell` | The command ran |
 | `err` | String, standard error | `!shell` | The command ran |
 
+`out` and `err` contain only retained bytes. A limit can split a line or a
+multibyte character. Gear displays truncation notices separately and adds
+no count fields to the result. With [`capture: none`](./modifiers#output),
+`out` is empty after execution. Sensitive tasks keep their real values for
+reports, templates and later tasks.
+
 [`!set`](../modules/set) results also carry the assigned names, and
 [`!facts`](../modules/facts) results carry the gathered facts. See each module
 page for exact values.

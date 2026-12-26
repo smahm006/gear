@@ -83,7 +83,8 @@ Set these in `vars` on a host or a group.
 | `gear_ssh_port` | SSH port | `--ssh-port`, `GEAR_SSH_PORT`, then `22` |
 | `gear_ssh_user` | Login name | `--user`, `GEAR_SSH_USER`, then your own |
 | `gear_ssh_private_key` | Unencrypted private key file | `--ssh-key`, then `GEAR_SSH_PRIVATE_KEY` |
-| `gear_ssh_password` | Password | None |
+| `gear_ssh_password` | Password as a quoted string | None |
+| `gear_ssh_timeout` | Total setup time in positive whole seconds | `15` |
 | `gear_ssh_host_key_checking` | `false` accepts any host key | Keys are checked |
 | `gear_sudo` | User to run tasks as, or `false` | `--sudo` |
 
@@ -101,6 +102,20 @@ file and cannot connect to an agent. See [SSH authentication](../reference/cli#s
 Turning off host key checking removes your protection against a machine
 posing as the host. Keep passwords out of inventories you commit.
 :::
+
+## SSH lifetime
+
+Set `gear_ssh_timeout: 60` in the target's inventory `vars` if login needs
+more time. DNS, TCP setup, handshake and authentication, including agent
+interaction, share one budget. An earlier cancellation still takes effect.
+
+After login Gear checks the SSH peer every 15 seconds, even when idle.
+A reply declining the request counts as a response. Three missed intervals
+(about 45 seconds waiting for a reply) cause [withdrawal](./failure#ssh-withdrawal).
+These intervals are fixed.
+
+Commands have **no time limit**. A quiet migration or a hung process can run
+indefinitely while the server responds. Interrupt the run to cancel it.
 
 ## Environment
 

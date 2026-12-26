@@ -86,4 +86,6 @@ It prints `http://localhost:8080 admin=8081`.
 
 - Saved results and facts have their own routes. You do not need `!set` to copy
   them. See [Variables](../guide/variable#runtime-values).
+- [Sensitive assignments](../guide/template#shell-commands-and-secrets)
+  register nested string values for masking across the run.
 - A skipped `!set` leaves earlier values in place.

@@ -39,6 +39,7 @@ a few modifiers that every task accepts.
 | Key | Effect |
 | --- | --- |
 | `name` | Label shown in the output |
+| [`output`](../reference/modifiers#output) | Limit stdout or hide sensitive task data |
 | `save` | Store the result in a variable for this host |
 | `report` | Set `changed` or `failed` from a condition |
 | `with.condition` | Run only when the expression is true |

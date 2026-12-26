@@ -72,8 +72,7 @@ It shows `limits.cpu: 2`.
 
 ## Notes
 
-- Showing every variable includes connection settings such as
-  `gear_ssh_password`, on the terminal and in a `--log` file. Name the paths
-  you need.
+- Select paths explicitly. [Masking](../guide/template#shell-commands-and-secrets)
+  covers known strings. Other variables can reach the terminal and JSONL.
 - A key that contains a dot cannot be selected. Use `msg` with `index`. See
   [Templates](../guide/template#reading-collections).

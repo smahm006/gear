@@ -8,7 +8,14 @@ Gear offers two checks to make before applying a playbook.
 | `--check` | Yes | What Gear can predict would change |
 | Neither | Yes | Makes the changes |
 
-The two flags cannot be combined.
+The two flags cannot be combined. Syntax checking validates `output` even
+on filtered tasks, roles and handlers. It leaves runtime variables unresolved
+and never queries an SSH agent or evaluates a module.
+
+A preview evaluates each eligible task and runs its read-only query. Gear
+can open a connection even when the command itself will be skipped. Passive
+operations run, including local controls that need no connection. A failed
+query follows the [failure policy](./failure) without dispatching an operation.
 
 ```sh
 gear -i inventory.yml -p playbook.yml --syntax-check

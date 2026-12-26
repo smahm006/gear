@@ -73,6 +73,7 @@ local:
       save: poll
     - !echo
       name: Report
+      with: {condition: not .poll.skipped}
       msg: Ready after {{ .poll.attempts }} attempts
 ```
 
@@ -93,8 +94,8 @@ the first attempt succeeds.
 | `ignore` | The host carries on. The result stays `failed` |
 | `abort` | Every host stops, and no later play starts |
 
-Under `fail`, other hosts carry on. The failed host **is included again in the
-next play** that targets it. If every host in a play has failed, the run stops
+Under `fail`, other hosts carry on. After an ordinary task failure the host
+can participate in the next play that targets it. If every host in a play has failed, the run stops
 there.
 
 Make later plays safe for a host that missed earlier work, or use `abort`
@@ -129,17 +130,32 @@ If filling fails, checking is skipped over and the play continues.
 
 ## Errors that cannot be ignored
 
-`retry` and `and.errors: ignore` apply to a task that ran and failed: a command
-with a non-zero status, `!fail` or `!assert`.
+A module can report a failure while inspecting the host, before any change
+runs. Gear skips the requested work and applies `report`, retries and then
+`and.errors`, just as for a failed command or assertion. This also applies
+during `--check`. Each retry evaluates the task and queries again.
 
-They do not apply when Gear cannot carry out the task at all. The host fails
-immediately on:
+Retries and ignore cannot recover from these errors.
 
 - a connection that cannot be opened or is lost
 - a template or condition that cannot be evaluated, such as a missing variable
 - a loop source that is missing or has bad keys
 - an unknown `delegate_to` host
 - a `notify` template that matches no handler
+
+## SSH withdrawal
+
+If setup fails, the transport dies or the peer stops answering
+[keepalives](./inventory#ssh-lifetime), Gear closes the connection and excludes
+the target for the rest of this invocation. Queued work cannot reconnect.
+Gear never replays a command after losing its reply. Check the actual state
+before starting a new run, which can connect again.
+
+If `web01` delegates to `builder` and the connection dies, `web01` fails for
+this play. `builder` is withdrawn for the run. Another source that needs
+`builder` fails without a new dial. Healthy sources can still do unrelated
+work in later plays if the playbook continues. A nonzero command exit alone
+does not withdraw a target.
 
 ## Skipped results
 

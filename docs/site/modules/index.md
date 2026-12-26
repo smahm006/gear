@@ -21,7 +21,7 @@ A module does the work of a task. You choose it with a YAML tag, such as
 ## What every task accepts
 
 Each page lists only the module's own parameters. `name`, `with`, `and`,
-`save` and `report` work with every module. See
+`save`, `report` and [`output.sensitive`](../reference/modifiers#output) work with every module. See
 [Tasks](../guide/task#modifiers). An unknown parameter is an error before any
 host is contacted.
 
@@ -54,3 +54,51 @@ missing variable, saves nothing. See
 
 [`report`](../guide/failure#deciding-the-outcome) can override `changed` and
 `failed`.
+
+## Writing a module
+
+Start with `internal/tasks/modules/shell.go` for an imperative command or
+`facts.go` for read-only discovery. Register the YAML tag in
+`internal/tasks/tag.go`. Decode strictly through `yamlx` and validate fields
+and template syntax at load time. Syntax checking must work offline.
+
+### One Action per attempt
+
+1. Keep the validated `engine.Module` immutable. Implement `NeedsConnection`
+   according to whether the module uses the target. A passive operation can
+   still need SSH. Local controls must work without it.
+2. After the condition passes, `Evaluate` builds a fresh Action for this
+   host, loop item and attempt. Resolve parameters through `templatex.Resolver`
+   and check `Err()` before returning. Use `Secret` for secret parameters.
+   Register generated secrets with the supplied registry as soon as known.
+   Keep observations and resolved arguments on the Action.
+3. Gear connects if required and calls `Query`. Inspect without changing
+   managed state. Return `exchange.NewQueryVerdict` with a `TaskRequest`.
+   Put observations in `Observed` and differences in `Changes`. Embed
+   `engine.BaseAction` and implement only operations the query can select.
+
+| Verdict | Apply | Check |
+| --- | --- | --- |
+| `NeedsNothing` | Return observations | Return observations |
+| `NeedsCreation`, `NeedsModification`, `NeedsRemoval` | Call `Create`, `Modify` or `Remove` | Preview differences |
+| `NeedsExecution` | Call `Execute` | Skip without command results |
+| `NeedsPassive` | Call `Passive` | Call `Passive` |
+
+Return `exchange.NewQueryFailure` with a failed response for a reportable
+discovery failure. Neither mode dispatches an operation or publishes partial
+assignments. Gear applies reports, retries with fresh evaluation, then applies
+failure policy. Return a Go error for terminal problems such as transport
+loss. Preserve the cause and let the engine decide whether work can continue.
+
+### Capturing command data
+
+Pass the capture policy explicitly to `conn.Execute`. Use `CaptureComplete`
+for observations that must parse in full, `CaptureDiscard` for exit-only
+checks and `CaptureBounded` for a prefix. Keep user capture choices local to
+the task. Stderr has an independent 64 KiB cap. Complete reads can exhaust
+memory, so narrow the query where possible.
+
+Keep process output separate from transport errors and display notices.
+Never write secrets to child stderr. Preserve real values in results and
+apply disclosure rules to event copies. A lost reply can follow a successful
+write. Never replay a command on transport loss.

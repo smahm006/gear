@@ -40,7 +40,7 @@ The common fields are described in the
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `rc` | Number | Exit status |
-| `out` | String | Standard output, including the final newline |
+| `out` | String | Retained stdout, including any captured final newline |
 | `err` | String | Standard error |
 
 | Result | `changed` | `failed` | `rc`, `out`, `err` | `changes` |
@@ -50,8 +50,11 @@ The common fields are described in the
 | Skipped by a condition | `false` | `false` | No | No |
 | Preview | `false` | `false` | No | The rendered command |
 
-Only the first 64 KiB of each stream is kept, followed by a note of how much
-was dropped.
+Gear keeps the first 64 KiB of each stream by default. Set
+[`output.capture`](../reference/modifiers#output) to change stdout retention.
+A shorter prefix can affect `report`. Truncation alone never fails or repeats
+the command. The terminal shows dropped byte counts separately from the data.
+A deliberate `none` discards stdout without a warning.
 
 ## Check mode
 
@@ -105,5 +108,6 @@ and counts none. With `--check` it prints `not run`.
 - Templates insert values **without quoting**. Read
   [Shell commands and secrets](../guide/template#shell-commands-and-secrets)
   before templating a command.
-- Commands and their output can appear on the terminal and in logs.
+- `output.sensitive: true` hides command text and stdout, including the
+  preview. The saved value remains usable. Keep secrets out of stderr.
 - A command that waits for input or never ends is not timed out.

@@ -44,6 +44,47 @@ A condition is evaluated for every element. An empty source skips the task with
 Errors in conditions, templates and connections are not ignored. See
 [Failures](../guide/failure).
 
+## `output`
+
+Put `output` beside `save`. The two settings are independent.
+
+| Key | Applies to | Default |
+| --- | --- | --- |
+| `capture` | `!shell` and `!block` | First 64 KiB of stdout |
+| `sensitive` | Every task and block | `false` |
+
+### Capture sizes
+
+| Value | Stdout retained |
+| --- | --- |
+| `none` | Empty string. Gear drains the stream |
+| `full` | All bytes, limited by available memory |
+| Positive decimal integer | That many bytes |
+| Integer with `K` or `KiB` | Count times 1,024 bytes |
+| Integer with `M` or `MiB` | Count times 1,048,576 bytes |
+| Integer with `G` or `GiB` | Count times 1,073,741,824 bytes |
+
+Suffixes ignore case. `10mib` and `10M` both allow 10,485,760 bytes.
+Use whole positive counts without signs, leading zeros or spaces. Gear rejects
+fractions, overflow and units such as `KB`, `MB` and `GB`. Stderr always keeps
+its own first 65,536 bytes. See [saved streams](./results#module-fields).
+
+The nearest explicit capture setting wins. A shell can override its block.
+Other modules ignore inherited capture and reject an explicit one.
+Fact gathering still reads complete observations.
+
+### Sensitive tasks
+
+Use a YAML boolean. `true` hides payloads, including command text and stdout,
+in previews, failures, terminal output and JSONL. Names, status and exit codes
+remain visible. **Child stderr can still contain secrets.** See
+[masking limits](../guide/template#shell-commands-and-secrets).
+
+Protection applies down through nested blocks even if a child sets `false`.
+A sensitive child also protects its payload in aggregate results. Handlers
+use their own settings and enclosing blocks for both preview and execution.
+Neither setting comes from the notifying task.
+
 ## `save`
 
 A variable name for the [result](./results), kept for this host. `item` and
@@ -77,6 +118,7 @@ A block's settings reach the tasks inside, including nested blocks.
 | `with.sudo` | Nearest setting wins: task, inner block, outer block |
 | `with.delegate_to` | Nearest setting wins, in the same way |
 | `with.subscribe` | Makes the whole block a handler |
+| `output` | [Nearest capture and inherited sensitivity](#output) |
 | `and.errors` | Applies when the block itself fails |
 | `and.notify` | Notifies once when the block reports a change |
 | `save`, `report` | Act on the block's combined result |

@@ -103,16 +103,44 @@ action do not help against a value that contains a quote. Only insert values
 you control. Treat `--extra-vars`, saved command output and facts from a host
 you do not trust as unsafe.
 
-**Gear does not redact credentials.** Values also reach output, saved results
-and logs, some of them at the lowest verbosity. Use synthetic data while trying
-things out, and protect log files.
+### Keeping a saved value private
 
-- `-v` shows shell commands. A `--log` file records commands and their output at
-  any verbosity.
-- `!debug` without `vars` prints **every** variable, including connection
-  settings such as `gear_ssh_password`. It prints only with `-v`, to the
-  terminal and the log. Name the variables you need instead.
-- An error message can quote the value that caused it, such as a secret passed
-  to `int`.
+Use [`output.sensitive`](../reference/modifiers#sensitive-tasks) on the task
+that produces a secret. This fragment uses a synthetic token.
+
+```yaml
+- !shell
+  cmd: printf demo-token
+  output: {capture: 1KiB, sensitive: true}
+  save: issued
+- !assert
+  with: {condition: not .issued.skipped}
+  that: eq .issued.out "demo-token"
+- !echo
+  with: {condition: not .issued.skipped}
+  msg: "Issued {{ .issued.out }}"
+```
+
+The assertion reads the original value. The message shows `Issued ********`.
+During preview the shell is skipped, so both consumers check `skipped`.
+
+Gear masks known strings across all hosts for one invocation, including in
+diagnostics and JSONL. It registers effective inventory password strings
+even for unused hosts. It also registers string values nested in sensitive
+`!set` assignments and the final captured stdout of a sensitive shell, even
+on failure. Earlier retries and discarded bytes do not supply values.
+
+- Matching strips outer CR and LF for comparison. Exact substrings count.
+  Overlapping or adjacent matches become one `********`. A short password can
+  obscure unrelated text. Encoded copies and fragments can still appear.
+- Quote `gear_ssh_password`. Numeric and boolean values can be used for login
+  but escape masking. Map keys, key file paths and names such as `db_password`
+  do not by themselves register a secret.
+- **Child stderr bypasses masking**, even for known strings. It can reach
+  the terminal and log. Keep credentials out of diagnostics, names and input
+  files. Invalid playbook excerpts can expose literals before a task runs.
+- Masking protects displayed copies. It cannot protect process arguments,
+  files, saved data or output already published. Limit `!debug` to the paths
+  you need and protect the log.
 
 Next: [Conditions](./condition).

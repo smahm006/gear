@@ -137,8 +137,10 @@ Levels add up: `-v -v` equals `-vv`, and levels above three add nothing.
 | `-vv` | Status lines of a `--check` preview |
 | `-vvv` | Standard output and error of commands |
 
-Under `--check`, per-host status lines therefore need `-vv`. A failed task
-always shows its command and output.
+Under `--check`, per-host status lines therefore need `-vv`. Failed commands show
+their retained streams even without `-v`. [Sensitive tasks](./modifiers#output)
+hide command text and stdout at every level. Child stderr is still visible
+on Gear's standard output. Gear writes its own errors to standard error.
 
 The summary counts `ok`, `changed`, `failed`, `skipped` and `potential` for
 each host. A preview counts predicted changes. `potential` counts previewed
@@ -166,8 +168,10 @@ In `task_check_status`, `verdict` is what Gear found on the host and
 change. A `notification_preview` with `potential: true` depends on a command
 that did not run.
 
-Empty fields are omitted. Commands and their output are recorded at every
-verbosity, while `!debug` needs `-v`. Treat the file as
+Empty fields are omitted. JSONL records permitted command data at every
+verbosity, subject to capture and masking. It includes child stderr even for
+sensitive tasks. Terminal truncation notices stay out of JSONL. `!debug`
+needs `-v`. Treat the file as
 [sensitive](../guide/template#shell-commands-and-secrets). If it cannot be
 created, Gear warns and runs without it.
 
