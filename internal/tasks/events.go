@@ -147,7 +147,7 @@ func checkVerdictFromRequest(r exchange.Request) events.CheckVerdict {
 		return events.CheckNeedsModification
 	case exchange.NeedsRemoval:
 		return events.CheckNeedsRemoval
-	case exchange.Execute:
+	case exchange.NeedsExecution:
 		return events.CheckWouldExecute
 	default:
 		return events.CheckMatched

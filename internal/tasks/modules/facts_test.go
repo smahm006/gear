@@ -39,16 +39,20 @@ func TestFactsQuery(t *testing.T) {
 			"fqdn":             "web01.example.com",
 		}
 
-		req, err := m.Query(t.Context(), conn, nil)
+		result, err := m.Query(t.Context(), conn, nil)
 
 		if err != nil {
 			t.Fatalf("Query: %v", err)
 		}
+		req, _, err := result.Resolve()
+		if err != nil {
+			t.Fatalf("Resolve: %v", err)
+		}
 		if len(m.Gather) != 10 {
 			t.Errorf("Gather = %v, want every field", m.Gather)
 		}
-		if req.Type != exchange.IsMatched {
-			t.Errorf("Type = %v, want IsMatched", req.Type)
+		if req.Type != exchange.NeedsNothing {
+			t.Errorf("Type = %v, want NeedsNothing", req.Type)
 		}
 		if !slices.Equal(conn.commands, []string{"uname -srm", "cat /etc/os-release", "hostname", "hostname -f"}) {
 			t.Errorf("commands = %v, want one read per source", conn.commands)
@@ -62,10 +66,14 @@ func TestFactsQuery(t *testing.T) {
 		conn := newDebianConn()
 		m := mustDecodeFacts(t, "facts:\n  gather: [arch, hostname]\n")
 
-		req, err := m.Query(t.Context(), conn, nil)
+		result, err := m.Query(t.Context(), conn, nil)
 
 		if err != nil {
 			t.Fatalf("Query: %v", err)
+		}
+		req, _, err := result.Resolve()
+		if err != nil {
+			t.Fatalf("Resolve: %v", err)
 		}
 		if !slices.Equal(m.Gather, []string{"arch", "hostname"}) {
 			t.Errorf("Gather = %v, want [arch hostname]", m.Gather)
@@ -85,10 +93,14 @@ func TestFactsQuery(t *testing.T) {
 			"gear_facts": map[string]interface{}{"arch": "x86_64", "hostname": "stale"},
 		}
 
-		req, err := m.Query(t.Context(), conn, vars)
+		result, err := m.Query(t.Context(), conn, vars)
 
 		if err != nil {
 			t.Fatalf("Query: %v", err)
+		}
+		req, _, err := result.Resolve()
+		if err != nil {
+			t.Fatalf("Resolve: %v", err)
 		}
 		if req.Observed["arch"] != "x86_64" {
 			t.Errorf("Observed[arch] = %v, want the previously gathered value retained", req.Observed["arch"])

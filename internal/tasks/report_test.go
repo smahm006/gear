@@ -207,7 +207,7 @@ func TestReportOutcome(t *testing.T) {
 	t.Run("matched task", func(t *testing.T) {
 		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
 		rs.Status.HostVariables["localhost"]["changed"] = true
-		task := &Task{Module: queryStub{verdict: exchange.IsMatched}, Report: &Report{Changed: mustCondition(t, "not .changed")}, Save: "result"}
+		task := &Task{Module: queryStub{verdict: exchange.NeedsNothing}, Report: &Report{Changed: mustCondition(t, "not .changed")}, Save: "result"}
 
 		err := task.Run(t.Context(), rs)
 
@@ -216,6 +216,52 @@ func TestReportOutcome(t *testing.T) {
 		}
 		if got := rs.Runtime["localhost"]["result"].(map[string]any)["changed"]; got != true {
 			t.Errorf("changed = %v, want true", got)
+		}
+	})
+
+	for _, tc := range []struct {
+		name  string
+		check bool
+	}{
+		{name: "cleared query failure"},
+		{name: "cleared query preview", check: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &eventSinkSpy{}
+			rs := newTestRunState(t, sink, "localhost")
+			rs.ParsedFlags.CheckMode = tc.check
+			failure := &exchange.TaskResponse{Type: exchange.Failed, Assignments: map[string]any{"partial": true}}
+			report := &Report{Failed: mustCondition(t, "false"), Changed: mustCondition(t, ".failed")}
+			task := &Task{Module: queryStub{failure: failure}, Report: report, Save: "result"}
+
+			err := task.Run(t.Context(), rs)
+			rs.Stop()
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := rs.Runtime["localhost"]["result"].(map[string]any)
+			if got["failed"] != false || got["changed"] != true {
+				t.Errorf("result = %v, want failure cleared and changed judged on the raw result", got)
+			}
+			if _, ok := rs.Runtime["localhost"]["partial"]; ok || got["partial"] != nil {
+				t.Errorf("result = %v, want no assignments from incomplete discovery", got)
+			}
+			if failed := taskFailedEventsFor(sink, "localhost"); len(failed) != 0 {
+				t.Errorf("failures = %+v, want none", failed)
+			}
+		})
+	}
+
+	t.Run("cleared failure keeps facts", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+		resp := &exchange.TaskResponse{Type: exchange.Validated, Fields: map[string]any{"arch": "partial"}}
+
+		commitUpdates(rs, engine.TaskOutcome{Host: "localhost", Module: &modules.Facts{}, Response: resp})
+		rs.Stop()
+
+		if got, ok := rs.Runtime["localhost"]["gear_facts"]; ok {
+			t.Errorf("gear_facts = %v, want untouched without a successful query", got)
 		}
 	})
 

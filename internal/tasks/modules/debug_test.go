@@ -29,7 +29,7 @@ func TestDebugExecute(t *testing.T) {
 		facts := map[string]interface{}{"hostname": "web-01"}
 		vars := map[string]interface{}{"gear_facts": facts, "env": "prod"}
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
@@ -55,7 +55,7 @@ func TestDebugExecute(t *testing.T) {
 			"services":   map[string]interface{}{"results": map[string]interface{}{"redis": redis}},
 		}
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
@@ -76,7 +76,7 @@ func TestDebugExecute(t *testing.T) {
 	t.Run("undefined path", func(t *testing.T) {
 		m := mustDecodeDebug(t, "debug:\n  vars: missing.path\n")
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, map[string]interface{}{})
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, map[string]interface{}{})
 
 		var undefined *templatex.UndefinedPathError
 		if !errors.As(err, &undefined) {
@@ -94,7 +94,7 @@ func TestDebugExecute(t *testing.T) {
 		m := mustDecodeDebug(t, "debug:\n  msg: 'cpu count is {{ .cpu_count }}'\n")
 		vars := map[string]interface{}{"cpu_count": int64(4)}
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)

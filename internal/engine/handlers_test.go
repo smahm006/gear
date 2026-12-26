@@ -17,7 +17,7 @@ func TestHandlerScheduling(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				hosts := newHosts("fast", "slow")
 				slowBlock := &blockingModuleStub{release: make(chan struct{})}
-				trigger := &perHostModuleSpy{verdict: exchange.Execute, succeeded: exchange.Executed}
+				trigger := &perHostModuleSpy{verdict: exchange.NeedsExecution, succeeded: exchange.Executed}
 				handler := &handlerModuleSpy{}
 				next := &handlerModuleSpy{}
 
@@ -68,7 +68,7 @@ func TestHandlerScheduling(t *testing.T) {
 
 	t.Run("one fork re-entry", func(t *testing.T) {
 		hosts := newHosts("solo")
-		trigger := &verdictModuleSpy{verdict: exchange.Execute, respType: exchange.Executed}
+		trigger := &verdictModuleSpy{verdict: exchange.NeedsExecution, respType: exchange.Executed}
 		handler := &handlerModuleSpy{}
 
 		var target connection.Target
@@ -115,7 +115,7 @@ func TestHandlerScheduling(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				handler := &rendezvousModuleSpy{}
 				handler.arrived.Add(2)
-				change := &perHostModuleSpy{verdict: exchange.Execute, succeeded: exchange.Executed}
+				change := &perHostModuleSpy{verdict: exchange.NeedsExecution, succeeded: exchange.Executed}
 				outer := Task{
 					Name:  "outer",
 					Enter: alwaysEnter,
@@ -150,8 +150,8 @@ func TestHandlerScheduling(t *testing.T) {
 func TestHandlerFailure(t *testing.T) {
 	t.Run("drops the host", func(t *testing.T) {
 		hosts := newHosts("solo")
-		trigger := &verdictModuleSpy{verdict: exchange.Execute, respType: exchange.Executed}
-		brokenHandler := &verdictModuleSpy{verdict: exchange.Execute, failWith: errors.New("handler always fails")}
+		trigger := &verdictModuleSpy{verdict: exchange.NeedsExecution, respType: exchange.Executed}
+		brokenHandler := &verdictModuleSpy{verdict: exchange.NeedsExecution, failWith: errors.New("handler always fails")}
 		next := &handlerModuleSpy{}
 
 		triggerTask := Task{

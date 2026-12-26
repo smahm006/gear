@@ -89,8 +89,8 @@ type persistentFailureModuleSpy struct {
 	active, peak int
 }
 
-func (m *persistentFailureModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (m *persistentFailureModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
 func (m *persistentFailureModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
@@ -239,8 +239,8 @@ func (m *scaleCountingModuleSpy) Count() int {
 	return total
 }
 
-func (m *scaleCountingModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (m *scaleCountingModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
 func (m *scaleCountingModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {

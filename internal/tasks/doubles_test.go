@@ -42,8 +42,8 @@ type failingModuleStub struct {
 	failErr error
 }
 
-func (m *failingModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (m *failingModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 func (m *failingModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	return nil, m.failErr
@@ -65,8 +65,8 @@ type flakyModuleStub struct {
 	calls int
 }
 
-func (m *flakyModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (m *flakyModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 func (m *flakyModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	return m.Execute(ctx, conn, req, vars)
@@ -93,8 +93,8 @@ func (m *flakyModuleStub) Execute(ctx context.Context, conn connection.Connectio
 // test only cares about the banner or the host fan-out, not the verdict.
 type matchedModuleStub struct{}
 
-func (matchedModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
+func (matchedModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), nil
 }
 func (matchedModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	panic("not used")
@@ -117,11 +117,11 @@ type recordingModuleSpy struct {
 	queried []map[string]interface{}
 }
 
-func (m *recordingModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *recordingModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	m.mu.Lock()
 	m.queried = append(m.queried, vars)
 	m.mu.Unlock()
-	return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), nil
 }
 func (m *recordingModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	panic("not used")
@@ -141,8 +141,8 @@ type previewModuleStub struct {
 	verdict exchange.Request
 }
 
-func (m *previewModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: m.verdict, Changes: []string{"mode"}}, nil
+func (m *previewModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict, Changes: []string{"mode"}}), nil
 }
 func (m *previewModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	panic("mutating dispatch under --check")
@@ -166,8 +166,8 @@ type concurrencyModuleSpy struct {
 	maxInside int
 }
 
-func (m *concurrencyModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (m *concurrencyModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 func (m *concurrencyModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	m.mu.Lock()
@@ -205,9 +205,9 @@ type passiveModule struct {
 
 func (m *passiveModule) Passive() bool { return true }
 
-func (m *passiveModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *passiveModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	m.conns = append(m.conns, conn)
-	return &exchange.TaskRequest{Type: m.verdict}, nil
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict}), nil
 }
 
 func (m *passiveModule) act(conn connection.Connection) (*exchange.TaskResponse, error) {
@@ -230,14 +230,19 @@ func (m *passiveModule) Execute(ctx context.Context, conn connection.Connection,
 	return m.act(conn)
 }
 
-// queryStub returns a fixed verdict with an observed original state.
+// queryStub returns a fixed verdict with an observed original state, or the
+// failure when one is set.
 type queryStub struct {
 	engine.Module
 	verdict exchange.Request
+	failure *exchange.TaskResponse
 }
 
-func (m queryStub) Query(context.Context, connection.Connection, map[string]any) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: m.verdict, Observed: map[string]any{"state": "original"}}, nil
+func (m queryStub) Query(context.Context, connection.Connection, map[string]any) (exchange.QueryResult, error) {
+	if m.failure != nil {
+		return exchange.NewQueryFailure(m.failure), nil
+	}
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict, Observed: map[string]any{"state": "original"}}), nil
 }
 
 // A slow host waits for a different host to enter the following task.
@@ -246,6 +251,6 @@ type barrierModule struct {
 	query func(context.Context, map[string]any) error
 }
 
-func (m barrierModule) Query(ctx context.Context, _ connection.Connection, vars map[string]any) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.IsMatched}, m.query(ctx, vars)
+func (m barrierModule) Query(ctx context.Context, _ connection.Connection, vars map[string]any) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), m.query(ctx, vars)
 }

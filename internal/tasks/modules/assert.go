@@ -148,8 +148,8 @@ func (a *Assert) UnmarshalYAML(value *yamlx.Node) error {
 func (a *Assert) Passive() bool { return true }
 
 // Query requests evaluation on every run.
-func (a *Assert) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (a *Assert) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
 func (a *Assert) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {

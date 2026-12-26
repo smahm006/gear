@@ -80,7 +80,7 @@ func (r *Report) apply(out *engine.TaskOutcome, vars map[string]any, notify bool
 		return nil
 	}
 	resp := out.Response
-	query_preview := resp.CheckMode && out.Request != nil && out.Request.Type != exchange.Execute
+	query_preview := resp.CheckMode && out.Request != nil && out.Request.Type != exchange.NeedsExecution
 	if resp.Error != nil || (resp.Type == exchange.Skipped && !query_preview) {
 		return nil
 	}
@@ -107,7 +107,7 @@ func (r *Report) apply(out *engine.TaskOutcome, vars map[string]any, notify bool
 	switch {
 	case failed:
 		resp.Type = exchange.Failed
-	case resp.CheckMode && !out.Aggregate:
+	case resp.CheckMode && !out.Aggregate && out.Request != nil:
 		// Keep the query verdict separate from the predicted change.
 	case changed:
 		resp.Type = exchange.Executed
@@ -127,7 +127,7 @@ func reportValue(condition *templatex.Condition, vars map[string]any, fallback b
 // shellPreview identifies a command skipped under check mode.
 func shellPreview(out *engine.TaskOutcome) bool {
 	resp := out.Response
-	return resp.Type == exchange.Skipped && resp.CheckMode && out.Request != nil && out.Request.Type == exchange.Execute
+	return resp.Type == exchange.Skipped && resp.CheckMode && out.Request != nil && out.Request.Type == exchange.NeedsExecution
 }
 
 // applyPotential preserves uncertainty unless the report rules out a

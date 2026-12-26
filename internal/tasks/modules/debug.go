@@ -85,8 +85,8 @@ func (d *Debug) UnmarshalYAML(value *yamlx.Node) error {
 func (d *Debug) Passive() bool { return true }
 
 // Query requests inspection on every run.
-func (d *Debug) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (d *Debug) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
 func (d *Debug) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {

@@ -15,12 +15,16 @@ func TestShellExecute(t *testing.T) {
 		m := mustShell(t, "echo {{ .greeting }}")
 		vars := map[string]interface{}{"greeting": "hi"}
 
-		req, err := m.Query(t.Context(), localTestConnection(), vars)
+		result, err := m.Query(t.Context(), localTestConnection(), vars)
 
 		if err != nil {
 			t.Fatalf("Query: %v", err)
 		}
-		if req.Type != exchange.Execute {
+		req, _, err := result.Resolve()
+		if err != nil {
+			t.Fatalf("Resolve: %v", err)
+		}
+		if req.Type != exchange.NeedsExecution {
 			t.Errorf("Type = %v, want Execute", req.Type)
 		}
 		if len(req.Changes) != 1 || req.Changes[0] != "echo hi" {
@@ -31,7 +35,7 @@ func TestShellExecute(t *testing.T) {
 	t.Run("failed command keeps output", func(t *testing.T) {
 		m := mustShell(t, "echo kept-on-failure; echo err-marker 1>&2; exit 42")
 
-		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
+		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, nil)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
@@ -52,7 +56,7 @@ func TestShellExecute(t *testing.T) {
 	t.Run("success is a change", func(t *testing.T) {
 		m := mustShell(t, "true")
 
-		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
+		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, nil)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
@@ -69,7 +73,7 @@ func TestShellExecute(t *testing.T) {
 		m := mustShell(t, "echo {{ .name }}")
 		vars := map[string]interface{}{"name": "templated-value"}
 
-		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
@@ -85,7 +89,7 @@ func TestShellExecute(t *testing.T) {
 		m := mustShell(t, "true")
 		vars := map[string]any{"gear_sudo": "ignored"}
 
-		_, err := m.Execute(t.Context(), conn, &exchange.TaskRequest{Type: exchange.Execute}, vars)
+		_, err := m.Execute(t.Context(), conn, &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)

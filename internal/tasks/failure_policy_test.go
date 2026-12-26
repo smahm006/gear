@@ -8,6 +8,7 @@ import (
 
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
+	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/tasks/modules"
 )
 
@@ -154,6 +155,27 @@ func TestFailurePolicy(t *testing.T) {
 		}
 		if failed := taskFailedEventsFor(sink, "unreachable"); len(failed) != 0 {
 			t.Errorf("task failures = %+v, want none", failed)
+		}
+	})
+
+	t.Run("ignored query failure", func(t *testing.T) {
+		sink := &eventSinkSpy{}
+		rs := newTestRunState(t, sink, "solo")
+		failure := &exchange.TaskResponse{Type: exchange.Failed, Message: "unreadable"}
+		task := &Task{Module: queryStub{failure: failure}, Save: "result", And: &modules.And{Errors: modules.ErrorsIgnore}}
+
+		err := task.Run(t.Context(), rs)
+		rs.Stop()
+
+		if err != nil || len(rs.Status.FailedHosts) != 0 {
+			t.Errorf("Run = %v, failed hosts = %v, want the host kept", err, rs.Status.FailedHosts)
+		}
+		result, _ := rs.Status.HostVariables["solo"]["result"].(map[string]any)
+		if result["failed"] != true {
+			t.Errorf("result = %v, want a saved failure", result)
+		}
+		if failed := taskFailedEventsFor(sink, "solo"); len(failed) != 1 || !failed[0].Ignored || failed[0].Message != "unreadable" {
+			t.Errorf("failures = %+v, want one ignored with the query's message", failed)
 		}
 	})
 

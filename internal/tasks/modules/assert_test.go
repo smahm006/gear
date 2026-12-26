@@ -109,16 +109,20 @@ func TestAssertExecute(t *testing.T) {
 			m := mustDecodeAssert(t, tt.doc)
 			passive := m.Passive()
 
-			req, err := m.Query(t.Context(), connection.NewAbsent(), nil)
+			result, err := m.Query(t.Context(), connection.NewAbsent(), nil)
 			if err != nil {
 				t.Fatalf("Query: %v", err)
+			}
+			req, _, err := result.Resolve()
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
 			}
 			resp := execAssert(t, m, tt.vars)
 
 			if !passive {
 				t.Error("Passive() = false, want true")
 			}
-			if req.Type != exchange.Execute {
+			if req.Type != exchange.NeedsExecution {
 				t.Errorf("request type = %v, want Execute", req.Type)
 			}
 			if m.Selector != tt.selector || len(m.Conditions) != tt.conditions {

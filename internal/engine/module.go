@@ -10,7 +10,7 @@ import (
 // Module describes a read-only query and the actions the engine can choose from its
 // verdict.
 type Module interface {
-	Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error)
+	Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error)
 	Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error)
 	Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error)
 	Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error)

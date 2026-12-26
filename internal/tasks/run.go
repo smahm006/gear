@@ -66,22 +66,7 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 		if out.Save != "" && out.Result != nil {
 			rs.Save(out.Host, map[string]interface{}{out.Save: out.Result})
 		}
-		// Ignoring a failure keeps the host alive but cannot commit its
-		// updates. A loop's own aggregate outcome never carries these
-		// fields itself - only each item's own outcome does - so this is
-		// a no-op for it, never an overwrite with nothing.
-		if resp := out.Response; out.Err == nil && resp != nil && resp.Type != exchange.Failed && resp.Type != exchange.Skipped {
-			switch out.Module.(type) {
-			case *modules.Set:
-				if resp.Assignments != nil {
-					rs.Save(out.Host, resp.Assignments)
-				}
-			case *modules.Facts:
-				if resp.Fields != nil {
-					rs.Save(out.Host, map[string]any{"gear_facts": resp.Fields})
-				}
-			}
-		}
+		commitUpdates(rs, out)
 		if out.Failed() {
 			mu.Lock()
 			// Tasks cancelled by an abort fail after it, but did not cause it.
@@ -109,6 +94,27 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 		return &NoLiveHostsError{Task: lastFailure}
 	}
 	return nil
+}
+
+// commitUpdates saves the variables a successful set or facts task produced.
+// Ignoring a failure keeps the host alive but cannot commit its updates, and
+// neither can clearing the failure of a query, which leaves no request. A
+// loop's own aggregate outcome carries none of these fields, only its items do.
+func commitUpdates(rs *state.RunState, out engine.TaskOutcome) {
+	resp := out.Response
+	if out.Err != nil || out.Request == nil || resp == nil || resp.Type == exchange.Failed || resp.Type == exchange.Skipped {
+		return
+	}
+	switch out.Module.(type) {
+	case *modules.Set:
+		if resp.Assignments != nil {
+			rs.Save(out.Host, resp.Assignments)
+		}
+	case *modules.Facts:
+		if resp.Fields != nil {
+			rs.Save(out.Host, map[string]any{"gear_facts": resp.Fields})
+		}
+	}
 }
 
 // steps keeps loops intact. entered is the role or section already

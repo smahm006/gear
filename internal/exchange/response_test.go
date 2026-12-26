@@ -39,7 +39,7 @@ func TestBuildResult(t *testing.T) {
 	}
 
 	t.Run("matched", func(t *testing.T) {
-		req, resp := &TaskRequest{Type: IsMatched}, &TaskResponse{Type: Validated}
+		req, resp := &TaskRequest{Type: NeedsNothing}, &TaskResponse{Type: Validated}
 
 		result, err := BuildResult(req, resp)
 
@@ -83,6 +83,22 @@ func TestBuildResult(t *testing.T) {
 		}
 	})
 
+	t.Run("failed discovery", func(t *testing.T) {
+		resp := &TaskResponse{Type: Failed, Message: "unreadable", Fields: map[string]interface{}{"state": "unknown"}}
+
+		result, err := BuildResult(nil, resp)
+
+		if err != nil {
+			t.Fatalf("BuildResult: %v", err)
+		}
+		if result["failed"] != true || result["changed"] != false || result["skipped"] != false {
+			t.Errorf("result = %v, want failed, unchanged and not skipped", result)
+		}
+		if result["msg"] != "unreadable" || result["state"] != "unknown" {
+			t.Errorf("result = %v, want the message and fields kept", result)
+		}
+	})
+
 	t.Run("condition skip", func(t *testing.T) {
 		resp := &TaskResponse{Type: Skipped, SkipReason: SkipCondition}
 
@@ -115,7 +131,7 @@ func TestBuildResult(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := &TaskResponse{Type: Executed, Fields: map[string]interface{}{tc.field: "oops"}}
 
-			_, err := BuildResult(&TaskRequest{Type: Execute}, resp)
+			_, err := BuildResult(&TaskRequest{Type: NeedsExecution}, resp)
 
 			var reserved *ReservedFieldError
 			if !errors.As(err, &reserved) {

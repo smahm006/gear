@@ -117,7 +117,7 @@ func (e *FactsParseError) Error() string {
 }
 
 // Query reads only the required sources. Discovery never requires a write.
-func (f *Facts) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (f *Facts) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	requested := make(map[string]bool, len(f.Gather))
 	for _, name := range f.Gather {
 		requested[name] = true
@@ -132,7 +132,7 @@ func (f *Facts) Query(ctx context.Context, conn connection.Connection, vars map[
 		}
 		values, err := group.read(ctx, conn)
 		if err != nil {
-			return nil, err
+			return exchange.QueryResult{}, err
 		}
 		for name, value := range values {
 			if requested[name] {
@@ -141,7 +141,7 @@ func (f *Facts) Query(ctx context.Context, conn connection.Connection, vars map[
 		}
 	}
 
-	return &exchange.TaskRequest{Type: exchange.IsMatched, Observed: merged}, nil
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing, Observed: merged}), nil
 }
 
 func anyRequested(fields []string, requested map[string]bool) bool {

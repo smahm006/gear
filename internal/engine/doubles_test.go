@@ -21,8 +21,8 @@ type dispositionModuleStub struct {
 	survivorDelay time.Duration
 }
 
-func (m *dispositionModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (m *dispositionModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
 func (m *dispositionModuleStub) act(vars map[string]interface{}) (*exchange.TaskResponse, error) {
@@ -69,11 +69,11 @@ func (m *countingModuleSpy) Count() int {
 	return m.calls
 }
 
-func (m *countingModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *countingModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	m.mu.Lock()
 	m.calls++
 	m.mu.Unlock()
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
 func (m *countingModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
@@ -109,8 +109,8 @@ type concurrencyModuleSpy struct {
 	delay time.Duration
 }
 
-func (m *concurrencyModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (m *concurrencyModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
 func (m *concurrencyModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
@@ -134,13 +134,14 @@ func (m *concurrencyModuleSpy) Execute(ctx context.Context, conn connection.Conn
 	return resp, nil
 }
 
-// failNTimesModuleSpy fails its Execute call the first n times, then
-// succeeds - it counts Query separately from Execute so a test can prove
+// failNTimesModuleSpy fails its Query the first queryFails times and its
+// Execute call the first fails times, then succeeds. It counts Query separately from Execute so a test can prove
 // the engine's retry loop re-queries on every attempt rather than reusing
 // the first attempt's verdict.
 type failNTimesModuleSpy struct {
 	mu         sync.Mutex
 	fails      int
+	queryFails int
 	queries    int
 	dispatches int
 }
@@ -151,11 +152,15 @@ func (m *failNTimesModuleSpy) Counts() (queries, dispatches int) {
 	return m.queries, m.dispatches
 }
 
-func (m *failNTimesModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *failNTimesModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	m.mu.Lock()
 	m.queries++
+	failed := m.queries <= m.queryFails
 	m.mu.Unlock()
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+	if failed {
+		return exchange.NewQueryFailure(&exchange.TaskResponse{Type: exchange.Failed, Message: "unreadable"}), nil
+	}
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
 func (m *failNTimesModuleSpy) act() *exchange.TaskResponse {
@@ -195,11 +200,11 @@ type orderModuleSpy struct {
 	order *[]string
 }
 
-func (m *orderModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *orderModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	m.mu.Lock()
 	*m.order = append(*m.order, m.label)
 	m.mu.Unlock()
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
 func (m *orderModuleSpy) act() (*exchange.TaskResponse, error) {
@@ -233,6 +238,8 @@ type verdictModuleSpy struct {
 	respType exchange.Response
 	failWith error
 	onQuery  func(ctx context.Context) error
+	// result, when set, replaces the verdict.
+	result *exchange.QueryResult
 }
 
 func (m *verdictModuleSpy) record(method string) {
@@ -249,14 +256,16 @@ func (m *verdictModuleSpy) Calls() []string {
 	return out
 }
 
-func (m *verdictModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *verdictModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	m.record("Query")
-	if m.onQuery != nil {
-		if err := m.onQuery(ctx); err != nil {
-			return nil, err
-		}
+	result := exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict, Changes: m.changes, Observed: m.observed})
+	if m.result != nil {
+		result = *m.result
 	}
-	return &exchange.TaskRequest{Type: m.verdict, Changes: m.changes, Observed: m.observed}, nil
+	if m.onQuery != nil {
+		return result, m.onQuery(ctx)
+	}
+	return result, nil
 }
 
 func (m *verdictModuleSpy) act(method string) (*exchange.TaskResponse, error) {
@@ -319,10 +328,10 @@ func (m *perHostModuleSpy) Calls() []string {
 	return out
 }
 
-func (m *perHostModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *perHostModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	host, _ := vars["host"].(string)
 	m.record(host, "Query")
-	return &exchange.TaskRequest{Type: m.verdict}, nil
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict}), nil
 }
 
 func (m *perHostModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
@@ -369,14 +378,14 @@ func (m *blockingModuleStub) waitUntilAllBlocked(t *testing.T, n int) {
 	t.Fatalf("timed out waiting for %d calls to block in Query", n)
 }
 
-func (m *blockingModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *blockingModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	atomic.AddInt64(&m.blocked, 1)
 	defer atomic.AddInt64(&m.blocked, -1)
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return exchange.QueryResult{}, ctx.Err()
 	case <-m.release:
-		return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
+		return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), nil
 	}
 }
 
@@ -416,8 +425,8 @@ func (m *handlerModuleSpy) Runs() []string {
 	return slices.Clone(m.runs)
 }
 
-func (m *handlerModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (m *handlerModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 func (m *handlerModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
 	panic("not used")
@@ -459,7 +468,7 @@ func (m *hostRoutedModuleStub) pick(vars map[string]interface{}) Module {
 	host, _ := vars["host"].(string)
 	return m.byHost[host]
 }
-func (m *hostRoutedModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *hostRoutedModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	return m.pick(vars).Query(ctx, conn, vars)
 }
 func (m *hostRoutedModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
@@ -498,8 +507,8 @@ func (m *itemModuleSpy) Calls() []string {
 	return slices.Clone(m.calls)
 }
 
-func (m *itemModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (m *itemModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
 func (m *itemModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
@@ -546,14 +555,14 @@ func (m *partialChangeModuleSpy) Counts() (queries, creates int) {
 	return m.queries, m.creates
 }
 
-func (m *partialChangeModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (m *partialChangeModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.queries++
 	if m.applied {
-		return &exchange.TaskRequest{Type: exchange.IsMatched}, nil
+		return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), nil
 	}
-	return &exchange.TaskRequest{Type: exchange.NeedsCreation}, nil
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsCreation}), nil
 }
 
 func (m *partialChangeModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {

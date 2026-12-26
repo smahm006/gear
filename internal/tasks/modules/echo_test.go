@@ -25,7 +25,7 @@ func TestEchoExecute(t *testing.T) {
 		m := mustDecodeEcho(t, "echo:\n  msg: 'hello {{ .name }}'\n")
 		vars := map[string]interface{}{"name": "world"}
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
@@ -41,7 +41,7 @@ func TestEchoExecute(t *testing.T) {
 	t.Run("undefined variable", func(t *testing.T) {
 		m := mustDecodeEcho(t, "echo:\n  msg: '{{ .missing }}'\n")
 
-		_, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
+		_, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, nil)
 
 		if err == nil {
 			t.Fatal("Execute: want an error for an undefined reference")

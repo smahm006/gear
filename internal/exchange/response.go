@@ -135,7 +135,7 @@ func changedVerdict(t Response) bool {
 // common fields.
 func BuildResult(req *TaskRequest, resp *TaskResponse) (Result, error) {
 	changed := changedVerdict(resp.Type)
-	if resp.Type == Skipped && req != nil && req.Type != IsMatched && req.Type != Execute {
+	if resp.Type == Skipped && req != nil && req.Type != NeedsNothing && req.Type != NeedsExecution {
 		changed = true
 	}
 

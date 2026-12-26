@@ -31,7 +31,7 @@ func mustDecodeAssert(t *testing.T, doc string) *Assert {
 
 func execAssert(t *testing.T, m *Assert, vars map[string]interface{}) *exchange.TaskResponse {
 	t.Helper()
-	resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+	resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}

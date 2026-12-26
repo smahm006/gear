@@ -11,7 +11,7 @@ func TestFailExecute(t *testing.T) {
 	t.Run("default message", func(t *testing.T) {
 		m := mustDecodeFail(t, "fail: {}\n")
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, nil)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
@@ -31,7 +31,7 @@ func TestFailExecute(t *testing.T) {
 		m := mustDecodeFail(t, "fail:\n  msg: 'deployment blocked: {{ .reason }}'\n")
 		vars := map[string]interface{}{"reason": "maintenance"}
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
@@ -44,7 +44,7 @@ func TestFailExecute(t *testing.T) {
 	t.Run("undefined variable", func(t *testing.T) {
 		m := mustDecodeFail(t, "fail:\n  msg: '{{ .missing }}'\n")
 
-		_, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, nil)
+		_, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, nil)
 
 		if err == nil {
 			t.Fatal("Execute: want an error for an undefined reference")

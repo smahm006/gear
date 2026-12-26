@@ -40,12 +40,12 @@ func (s *Shell) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-func (s *Shell) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
+func (s *Shell) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	cmd, err := templatex.Render(s.Cmd, vars)
 	if err != nil {
-		return nil, err
+		return exchange.QueryResult{}, err
 	}
-	return &exchange.TaskRequest{Type: exchange.Execute, Changes: []string{cmd}}, nil
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution, Changes: []string{cmd}}), nil
 }
 
 func (s *Shell) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {

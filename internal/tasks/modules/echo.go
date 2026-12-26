@@ -40,8 +40,8 @@ func (e *Echo) UnmarshalYAML(value *yamlx.Node) error {
 func (e *Echo) Passive() bool { return true }
 
 // Query requests presentation on every run.
-func (e *Echo) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (*exchange.TaskRequest, error) {
-	return &exchange.TaskRequest{Type: exchange.Execute}, nil
+func (e *Echo) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
 func (e *Echo) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {

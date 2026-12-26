@@ -32,8 +32,10 @@ func (t Task) runAttempts(ctx context.Context, h Host, check bool, sem capacity,
 		release()
 		if out.Err == nil {
 			// A command suppressed by check mode was never attempted.
-			previewed := out.Response.Type == exchange.Skipped && out.Request != nil && out.Request.Type == exchange.Execute
-			if t.Retries > 0 && out.Request != nil && !previewed {
+			previewed := out.Response.Type == exchange.Skipped && out.Request != nil && out.Request.Type == exchange.NeedsExecution
+			// A failed query has no request but was still attempted.
+			attempted := out.Request != nil || out.Response.Type == exchange.Failed
+			if t.Retries > 0 && attempted && !previewed {
 				out.Response.Attempts = attempt
 			}
 			out.Result, out.Err = exchange.BuildResult(out.Request, out.Response)

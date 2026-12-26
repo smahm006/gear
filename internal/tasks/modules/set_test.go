@@ -34,7 +34,7 @@ func TestSetExecute(t *testing.T) {
 		m := mustDecodeSet(t, "set:\n  vars:\n    cpu_count: '{{ int .cpu.out }}'\n")
 		vars := map[string]interface{}{"cpu": map[string]interface{}{"out": "4"}}
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
@@ -53,7 +53,7 @@ func TestSetExecute(t *testing.T) {
 `)
 		vars := map[string]interface{}{"hostname": "web-01", "env": "prod"}
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, vars)
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
 
 		if err != nil {
 			t.Fatalf("Execute: %v", err)
@@ -78,7 +78,7 @@ func TestSetExecute(t *testing.T) {
     bad: '{{ .missing }}'
 `)
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.Execute}, map[string]interface{}{})
+		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, map[string]interface{}{})
 
 		if err == nil {
 			t.Fatal("Execute: want an error for an undefined reference")

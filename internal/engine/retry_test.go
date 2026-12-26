@@ -35,6 +35,48 @@ func TestRetry(t *testing.T) {
 		}
 	})
 
+	t.Run("recovers from query failures", func(t *testing.T) {
+		m := &failNTimesModuleSpy{queryFails: 2}
+		task := Task{Name: "t", Module: m, Retries: 3}
+		var outcome TaskOutcome
+
+		failed := Run(t.Context(), newHosts("solo"), []Task{task}, Options{Forks: 1, Strategy: TaskOrder}, func(o TaskOutcome) { outcome = o })
+
+		if len(failed) != 0 {
+			t.Fatalf("failed = %v, want none", failed)
+		}
+		if queries, dispatches := m.Counts(); queries != 3 || dispatches != 1 {
+			t.Errorf("queries = %d, dispatches = %d, want 3 and 1", queries, dispatches)
+		}
+		if got := outcome.Result["attempts"]; got != 3 {
+			t.Errorf("result[attempts] = %v, want 3", got)
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		policy exchange.Disposition
+	}{
+		{name: "exhausted query drops", policy: exchange.Drop},
+		{name: "exhausted query ignored", policy: exchange.Ignore},
+		{name: "exhausted query aborts", policy: exchange.Abort},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &failNTimesModuleSpy{queryFails: math.MaxInt}
+			task := Task{Name: "t", Module: m, Retries: 2, OnFailure: tc.policy}
+			var outcome TaskOutcome
+
+			Run(t.Context(), newHosts("solo"), []Task{task}, Options{Forks: 1, Strategy: TaskOrder, CheckMode: true}, func(o TaskOutcome) { outcome = o })
+
+			if queries, dispatches := m.Counts(); queries != 3 || dispatches != 0 {
+				t.Errorf("queries = %d, dispatches = %d, want 3 and 0", queries, dispatches)
+			}
+			if outcome.Response.Disposition != tc.policy || outcome.Result["attempts"] != 3 {
+				t.Errorf("disposition = %v, attempts = %v, want %v and 3", outcome.Response.Disposition, outcome.Result["attempts"], tc.policy)
+			}
+		})
+	}
+
 	t.Run("observes a partial change", func(t *testing.T) {
 		m := &partialChangeModuleSpy{}
 		task := Task{Name: "t", Module: m, Retries: 1}
@@ -54,7 +96,7 @@ func TestRetry(t *testing.T) {
 	})
 
 	t.Run("preview reports no attempts", func(t *testing.T) {
-		m := &verdictModuleSpy{verdict: exchange.Execute}
+		m := &verdictModuleSpy{verdict: exchange.NeedsExecution}
 		task := Task{Name: "t", Module: m, Retries: 5}
 		var outcome TaskOutcome
 
