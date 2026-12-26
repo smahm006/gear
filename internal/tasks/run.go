@@ -211,6 +211,13 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 				if sensitive {
 					registerStrings(rs.Secrets, out.Response.Assignments)
 				}
+				if t.Block != nil && t.Report != nil {
+					// Children can save or assign variables after block entry.
+					// Read their effective values so extra vars still win.
+					for name := range rs.Runtime[out.Host] {
+						vars[name] = variables.Copy(rs.Status.HostVariables[out.Host][name])
+					}
+				}
 				return t.Report.apply(out, vars, notifies)
 			},
 		}

@@ -1,0 +1,6 @@
+- !set {vars: {invalid: false}}
+- !block
+  report: {failed: .invalid}
+  tasks:
+    - !set {vars: {invalid: true}}
+    - !echo {msg: check, report: {failed: .invalid}}

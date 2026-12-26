@@ -172,6 +172,7 @@ func TestBlockOutcomes(t *testing.T) {
 		{name: "only direct children contribute", file: "direct_children_only", counts: events.HostCounts{OK: 3}},
 		{name: "false child condition skips", file: "child_condition_skips", counts: events.HostCounts{Skipped: 1}},
 		{name: "report drops host", file: "report_drops_host", dropped: true, reported: true, counts: events.HostCounts{OK: 1}},
+		{name: "report reads child assignment", file: "report_reads_assignment", dropped: true, counts: events.HostCounts{OK: 2, Failed: 1}},
 		{name: "ignored report resumes", file: "ignored_report_resumes", reported: true, counts: events.HostCounts{OK: 2}},
 		{name: "report clears propagated failure", file: "report_clears_failure", counts: events.HostCounts{Failed: 1, OK: 1}},
 		{name: "handler reads trigger save", file: "handler_reads_save", counts: events.HostCounts{Changed: 1, OK: 1}},
