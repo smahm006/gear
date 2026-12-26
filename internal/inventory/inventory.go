@@ -49,6 +49,16 @@ func (i *Inventory) Load(path string) error {
 	}
 	var m map[string]interface{}
 	if err := yamlx.Unmarshal(path, yaml_data, &m); err != nil {
+		// Before the inventory loads, both excerpts and decoder messages
+		// can quote passwords that Gear cannot yet identify.
+		switch e := err.(type) {
+		case *yamlx.Error:
+			e.Source, e.Msg = "", "invalid inventory YAML"
+		case yamlx.Errors:
+			for _, problem := range e {
+				problem.Source, problem.Msg = "", "invalid inventory YAML"
+			}
+		}
 		return err
 	}
 	// Membership is recorded children first and resolved in reverse.

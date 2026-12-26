@@ -35,11 +35,13 @@ func TestSyntaxCheckOffline(t *testing.T) {
 	files := map[string]string{
 		"bin/sh":   sentinel,
 		"bin/sudo": sentinel,
-		"inventory.yml": "web:\n  hosts:\n    remote:\n      vars: {gear_ssh_hostname: 127.0.0.1, gear_ssh_port: " +
+		"inventory.yml": "web:\n  hosts:\n    remote:\n      vars: {gear_ssh_password: audit-token, gear_ssh_hostname: 127.0.0.1, gear_ssh_port: " +
 			strconv.Itoa(ssh.(*net.TCPAddr).Port) + "}\n    localhost:\n      vars: {gear_connection: local}\n",
 		"site.yml": "- groups: [web]\n  pre:\n    - !facts {}\n    - !shell {cmd: 'echo {{ .only_known_at_run_time }}', output: {capture: 1MiB}}\n" +
 			"    - !echo {msg: '{{ .later }}', with: {delegate_to: '{{ .later }}'}}\n",
-		"broken.yml": "- groups: [web]\n  pre: [!shell {cmd: '{{'}]\n",
+		"duplicate.yml": "web: {hosts: {remote: {vars: {gear_connection: local, gear_ssh_password: audit-token, gear_connection: ssh}}}}\n",
+		"capture.yml":   "- groups: [web]\n  pre: [!shell {cmd: audit-token, output: {capture: 1MB}}]\n",
+		"broken.yml":    "- groups: [web]\n  pre: [!shell {cmd: '{{'}]\n",
 	}
 	for name, body := range files {
 		path := filepath.Join(dir, name)
@@ -108,6 +110,27 @@ func TestSyntaxCheckOffline(t *testing.T) {
 
 		if code != 1 || stdout != "" || !strings.Contains(stderr, "broken.yml:2:") {
 			t.Errorf("broken book: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+		assertOffline(t)
+	})
+
+	t.Run("inventory error before registration", func(t *testing.T) {
+		inventory := filepath.Join(dir, "duplicate.yml")
+
+		stdout, stderr, code := gear(t, "site.yml", "--syntax-check", "-i", inventory)
+
+		if code != 1 || stdout != "" || !strings.Contains(stderr, "duplicate.yml:1:") || strings.Contains(stderr, "audit-token") {
+			t.Errorf("inventory diagnostic: exit %d, want a positioned error without credentials", code)
+		}
+		assertOffline(t)
+	})
+
+	t.Run("invalid capture after registration", func(t *testing.T) {
+		stdout, stderr, code := gear(t, "capture.yml", "--syntax-check")
+
+		if code != 1 || stdout != "" || !strings.Contains(stderr, "capture.yml:2:") ||
+			!strings.Contains(stderr, "output.capture") || !strings.Contains(stderr, "cmd: ********") || strings.Contains(stderr, "audit-token") {
+			t.Errorf("capture diagnostic: exit %d, want a positioned output.capture error with masked command", code)
 		}
 		assertOffline(t)
 	})
