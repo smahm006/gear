@@ -50,7 +50,7 @@ const (
 	CheckNeedsModification
 	CheckNeedsRemoval
 	// CheckWouldExecute reports a module with no state to query - shell,
-	// for instance - whose Query always answers Execute: check mode skips
+	// for instance - whose Query always asks for execution: check mode skips
 	// the call, but there is no "matched" or "differs" to report, only
 	// that it would have run.
 	CheckWouldExecute

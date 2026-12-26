@@ -252,7 +252,7 @@ func (t *Task) baseVars(rs *state.RunState, h *engine.Host) map[string]any {
 }
 
 // prepareVars gives blocks and individual tasks the same private scope.
-// A nil scope tells prepare that the condition skipped the task.
+// A false condition leaves h.Vars nil, which tells prepare to skip the task.
 func (t *Task) prepareVars(rs *state.RunState, h *engine.Host, item any) (bool, error) {
 	vars := t.baseVars(rs, h)
 	if t.loop() {
@@ -336,7 +336,7 @@ func prepare(targets map[string]*connection.Target) func(context.Context, *engin
 }
 
 // connect dials the admitted target. A task without one gets a connection that
-// rejects every command.
+// reaches no machine.
 func connect(ctx context.Context, h *engine.Host) error {
 	if h.Target == nil {
 		h.Conn = connection.NewAbsent()
