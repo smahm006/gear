@@ -1,0 +1,31 @@
+# The delegated command records its visit and then kills the SSH session
+# serving it, which drops only this connection to the shared target.
+- name: lose the delegate
+  groups: [targets]
+  pre:
+    - !shell
+      name: sever
+      cmd: echo {{ .me }} >> {{ .shared }}/visits; kill -9 $PPID; sleep 5
+      with:
+        condition: eq .me "web01"
+        delegate_to: controller
+      and:
+        retry: 2
+        delay: 0
+
+- name: need the delegate again
+  groups: [targets]
+  pre:
+    - !shell
+      name: reuse
+      cmd: echo {{ .me }} >> {{ .shared }}/visits
+      with:
+        condition: eq .me "web02"
+        delegate_to: controller
+
+- name: carry on without it
+  groups: [targets, control]
+  pre:
+    - !shell
+      name: unrelated
+      cmd: echo {{ .me }} >> {{ .dir }}/after

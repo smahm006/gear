@@ -1,0 +1,23 @@
+- name: generate and use a secret
+  groups: [targets]
+  pre:
+    - !shell
+      name: generate
+      cmd: echo run >> {{ .dir }}/ran; printf synthetic-token; head -c 70000 /dev/zero | tr '\0' e >&2
+      output:
+        sensitive: true
+      save: secret
+    - !shell
+      name: consume
+      cmd: printf %s '{{ .secret.out }}' | tee {{ .dir }}/used
+      with:
+        condition: not .secret.skipped
+
+- name: recall it later
+  groups: [targets]
+  pre:
+    - !echo
+      name: recall
+      msg: "{{ .secret.out }}"
+      with:
+        condition: not .secret.skipped

@@ -108,6 +108,8 @@ func origin(e events.Event) (host, task string) {
 		return e.Host, e.Task
 	case events.TaskDebug:
 		return e.Host, e.Task
+	case events.HostConnectFailed:
+		return e.Host, e.Task
 	}
 	return "", ""
 }

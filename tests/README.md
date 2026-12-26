@@ -91,7 +91,9 @@ target locks, which provides the control case for the exclusion test.
 
 The SSH tests verify marker creation, an unchanged repeat, drift and repair,
 distinct host keys, host key and credential rejection, and connection reuse
-and reconnect. The startup test checks rollback after a partial failure.
+and reconnect. A delegated command that kills its own session checks that
+the lost target is not dialled again while healthy hosts carry on. Sensitive
+shell output is checked at the event subscriber in apply and preview. The startup test checks rollback after a partial failure.
 The sudo test runs one source under the CLI user and the other under its
 inventory override. The image test checks
 each saved layer for conventional SSH private key filenames, including

@@ -10,6 +10,7 @@
     - !shell
       name: bounded
       cmd: head -c 100000 /dev/zero | tr '\0' o; head -c 70000 /dev/zero | tr '\0' e >&2
+      save: bounded
     - !shell
       name: retried
       cmd: echo attempt >> {{ .dir }}/attempts; test "$(wc -l < {{ .dir }}/attempts)" -ge 3
@@ -32,7 +33,7 @@
       save: escalated
     - !debug
       name: results
-      vars: [streams, retried, overridden, escalated]
+      vars: [streams, retried, overridden, escalated, bounded]
     - !shell
       name: exhausted
       cmd: echo attempt >> {{ .dir }}/exhausted; echo broken >&2; exit 7

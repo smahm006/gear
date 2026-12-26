@@ -3,6 +3,8 @@
 package integration_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -34,6 +36,11 @@ func TestShellContract(t *testing.T) {
 			}
 			if want := (events.Truncation{StdoutDiscarded: 34464, StderrDiscarded: 4464}); bounded.Truncation != want {
 				t.Errorf("%s bounded truncation = %+v, want %+v", host, bounded.Truncation, want)
+			}
+
+			kept := saved(t, got, host, "results", "bounded")
+			if kept["out"] != strings.Repeat("o", 64*1024) || kept["err"] != strings.Repeat("e", 64*1024) {
+				t.Errorf("%s saved bounded streams hold %d and %d bytes, want 65536 captured bytes each", host, len(fmt.Sprint(kept["out"])), len(fmt.Sprint(kept["err"])))
 			}
 
 			retried := saved(t, got, host, "results", "retried")
@@ -91,6 +98,68 @@ func TestShellPreview(t *testing.T) {
 					}
 				}
 			}
+		})
+	})
+}
+
+func TestSensitiveShell(t *testing.T) {
+	const book = "testdata/shell/test_sensitive_shell.yaml"
+	const token = "synthetic-token"
+	published := func(t *testing.T, got transcript) string {
+		t.Helper()
+		data, err := json.Marshal(got.all)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+
+	t.Run("apply", func(t *testing.T) {
+		forBothOrders(t, func(t *testing.T, f fixture) {
+			got := f.run(t, book)
+
+			if strings.Contains(published(t, got), token) {
+				t.Error("a subscriber received the sensitive value")
+			}
+			for _, host := range sources {
+				secret := one[events.TaskStatus](t, got, host, "generate")
+				if secret.Stdout != "" || secret.Stderr != strings.Repeat("e", 64*1024) {
+					t.Errorf("%s generate shows %d stdout and %d stderr bytes, want only bounded stderr", host, len(secret.Stdout), len(secret.Stderr))
+				}
+				if want := (events.Truncation{StderrDiscarded: 4464}); secret.Truncation != want {
+					t.Errorf("%s generate truncation = %+v, want %+v", host, secret.Truncation, want)
+				}
+				if e := one[events.TaskStatus](t, got, host, "consume"); e.Stdout != "********" {
+					t.Errorf("%s consume stdout = %q, want it masked", host, e.Stdout)
+				}
+				if e := one[events.TaskEcho](t, got, host, "recall"); e.Message != "********" {
+					t.Errorf("%s recall = %q, want it masked in a later play", host, e.Message)
+				}
+				if used := f.exec(t, host, "cat", f.dirs[host]+"/used"); used != token {
+					t.Errorf("%s used = %q, want the saved value unchanged", host, used)
+				}
+				if ran := f.exec(t, host, "cat", f.dirs[host]+"/ran"); ran != "run" {
+					t.Errorf("%s generate ran as %q, want once", host, ran)
+				}
+			}
+		})
+	})
+
+	t.Run("preview", func(t *testing.T) {
+		forBothOrders(t, func(t *testing.T, f fixture) {
+			f.untouched(t, func() {
+				got := f.run(t, book, "--check")
+
+				if strings.Contains(published(t, got), token) {
+					t.Error("a subscriber received the previewed command")
+				}
+				for _, host := range sources {
+					e := one[events.TaskCheckStatus](t, got, host, "generate")
+					if e.Verdict != events.CheckWouldExecute || len(e.Changes) != 0 {
+						t.Errorf("%s preview = %+v, want would_execute without changes", host, e)
+					}
+				}
+			})
 		})
 	})
 }
