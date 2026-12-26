@@ -2,9 +2,12 @@
 // Transport validation waits until inheritance has resolved gear_connection
 // for each host.
 //
-// Passwords cannot be masked until the inventory has loaded, so these errors
-// name the host and setting but never repeat a value or an unrecognised key.
-// A missing space after a colon makes the password part of the key.
+// Gear learns which passwords to mask from the loaded inventory. An error
+// raised during loading is therefore printed unmasked, so these errors name
+// the host and setting but leave out the rejected value.
+//
+// They leave out unknown keys too. YAML reads {gear_ssh_password:hunter2},
+// with no space after the colon, as a single key containing the password.
 
 package inventory
 
