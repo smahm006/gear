@@ -32,14 +32,19 @@ type Connection interface {
 	Execute(ctx context.Context, command string, capture Capture) *exchange.TaskResponse
 }
 
+// executor is the part of a Transport that runs commands.
+type executor interface {
+	Execute(ctx context.Context, command, sudo string, capture Capture) *exchange.TaskResponse
+}
+
 // TaskConnection binds the user once for all queries, actions and retries.
 type TaskConnection struct {
-	transport Transport
+	transport executor
 	sudo      string
 }
 
 // NewTaskConnection leaves the cached transport available to other tasks.
-func NewTaskConnection(transport Transport, sudo string) *TaskConnection {
+func NewTaskConnection(transport executor, sudo string) *TaskConnection {
 	return &TaskConnection{transport: transport, sudo: sudo}
 }
 

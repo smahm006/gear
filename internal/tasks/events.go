@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/exchange"
@@ -161,8 +162,9 @@ func safeError(err error) bool {
 	var (
 		unresolved *templatex.ResolveError
 		unreached  *connectError
+		lost       *connection.LostError
 	)
-	return errors.As(err, &unresolved) || errors.As(err, &unreached) ||
+	return errors.As(err, &unresolved) || errors.As(err, &unreached) || errors.As(err, &lost) ||
 		err == context.Canceled || err == context.DeadlineExceeded
 }
 

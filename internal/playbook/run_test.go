@@ -9,6 +9,9 @@ import (
 
 	"github.com/smahm006/gear/internal/cli"
 	"github.com/smahm006/gear/internal/inventory"
+	"github.com/smahm006/gear/internal/playbook/state"
+	"github.com/smahm006/gear/internal/secrets"
+	"github.com/smahm006/gear/internal/tasks"
 )
 
 func TestPlaybookRoles(t *testing.T) {
@@ -66,6 +69,53 @@ func TestPlaybookFailures(t *testing.T) {
 		}
 		if _, err := os.Stat(marker); !os.IsNotExist(err) {
 			t.Fatalf("second play ran (marker exists, stat error = %v) - abort must prevent later plays", err)
+		}
+	})
+
+	t.Run("withdrawn host skips later plays", func(t *testing.T) {
+		dir := t.TempDir()
+		marker := filepath.Join(dir, "marker")
+		inventory_path := writePlaybookFile(t, dir, "inventory.yml", "web:\n  hosts:\n"+
+			"    healthy:\n      vars: {gear_connection: local, label: healthy}\n"+
+			"    broken:\n      vars: {gear_ssh_private_key: "+filepath.Join(dir, "missing")+"}\n")
+		inv := inventory.NewInventory()
+		if err := inv.Load(inventory_path); err != nil {
+			t.Fatalf("Inventory.Load: %v", err)
+		}
+		path := writePlaybookFile(t, dir, "site.yml", "- groups: [web]\n  pre:\n    - !shell {cmd: 'true'}\n"+
+			"- groups: [web]\n  pre:\n    - !shell {cmd: 'echo {{ .label }} >> "+marker+"'}\n")
+		flags := &cli.Flags{PlaybookPath: path, Forks: 2}
+		var p Playbook
+		if err := p.Load(flags, &cli.Config{}, inv); err != nil {
+			t.Fatalf("Playbook.Load: %v", err)
+		}
+		rs := state.NewRunState(flags, &cli.Config{}, inv, secrets.NewRegistry())
+		t.Cleanup(rs.Stop)
+
+		err := p.Run(t.Context(), rs)
+
+		var failed *FailedHostsError
+		if !errors.As(err, &failed) || !slices.Equal(failed.Hosts, []string{"broken"}) {
+			t.Fatalf("Playbook.Run = %v, want broken failed", err)
+		}
+		if data, err := os.ReadFile(marker); err != nil || string(data) != "healthy\n" {
+			t.Errorf("second play ran on %q, %v, want healthy only", data, err)
+		}
+		if _, ok := rs.Status.FailedHosts["broken"]; ok {
+			t.Error("second play counted the withdrawn host again")
+		}
+
+		// With every host withdrawn the later play has nothing to run on.
+		rs.ParsedFlags.Limit = "broken"
+		var only_broken Playbook
+		if err := only_broken.Load(rs.ParsedFlags, &cli.Config{}, inv); err != nil {
+			t.Fatalf("Playbook.Load: %v", err)
+		}
+		later_play := only_broken[1:]
+		err = later_play.Run(t.Context(), rs)
+		var no_hosts *tasks.NoLiveHostsError
+		if !errors.As(err, &no_hosts) {
+			t.Errorf("Playbook.Run = %v, want *NoLiveHostsError", err)
 		}
 	})
 

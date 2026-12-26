@@ -52,7 +52,12 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 			continue
 		}
 		host := status.Hosts[name]
-		targets[name] = rs.ConnectionCache.For(host)
+		target := rs.ConnectionCache.For(host)
+		// A connection lost in an earlier play keeps its host out of this one.
+		if target.Err() != nil {
+			continue
+		}
+		targets[name] = target
 		hosts = append(hosts, &engine.Host{Name: name})
 	}
 	if len(hosts) == 0 {
@@ -207,7 +212,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 				return t.blockEnter(rs, h, item)
 			}
 		} else {
-			step.Prepare = prepare
+			step.Prepare = prepare(targets)
 			step.Connect = connect
 			step.Admit = func(ctx context.Context, h *engine.Host, item any) (func(), error) {
 				banner()
@@ -315,9 +320,16 @@ func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, ow
 	return target.Admit(ctx)
 }
 
-// prepare reports whether admit found the task's condition true.
-func prepare(_ context.Context, h *engine.Host) (bool, error) {
-	return h.Vars != nil, nil
+// prepare reports whether admit found the task's condition true. It rejects a
+// host whose own connection failed while the task was queued, which delegation
+// by another host can cause.
+func prepare(targets map[string]*connection.Target) func(context.Context, *engine.Host) (bool, error) {
+	return func(_ context.Context, h *engine.Host) (bool, error) {
+		if err := targets[h.Name].Err(); err != nil {
+			return false, &connectError{err}
+		}
+		return h.Vars != nil, nil
+	}
 }
 
 // connect dials the admitted target. A task without one gets a connection that

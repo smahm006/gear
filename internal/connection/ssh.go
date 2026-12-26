@@ -5,6 +5,7 @@ package connection
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -14,6 +15,19 @@ import (
 	"github.com/smahm006/gear/internal/inventory"
 	"golang.org/x/crypto/ssh"
 )
+
+// LostError reports that the established connection to a host stopped working.
+// A command already submitted may or may not have run.
+type LostError struct {
+	Host  string
+	Cause error
+}
+
+func (e *LostError) Error() string {
+	return fmt.Sprintf("connection to host %s lost: %v", e.Host, e.Cause)
+}
+
+func (e *LostError) Unwrap() error { return e.Cause }
 
 // SSH reuses one client across commands. Each command needs a fresh session.
 type SSH struct {
@@ -95,6 +109,11 @@ func (s *SSH) Execute(ctx context.Context, command, sudo string, capture Capture
 
 	session, err := s.Client.NewSession()
 	if err != nil {
+		// A server that refuses a channel is still answering.
+		var refused *ssh.OpenChannelError
+		if !errors.As(err, &refused) {
+			err = s.classify(ctx, err)
+		}
 		return notStarted(command, err)
 	}
 	defer session.Close()
@@ -119,6 +138,33 @@ func (s *SSH) Execute(ctx context.Context, command, sudo string, capture Capture
 		}
 		return failedResponse(commandResult(command, capture, stdout, stderr), ctx.Err())
 	case runErr := <-done:
+		// An exit status proves the connection carried the command through.
+		var exit *ssh.ExitError
+		if runErr != nil && !errors.As(runErr, &exit) {
+			runErr = s.classify(ctx, runErr)
+		}
 		return commandResponse(commandResult(command, capture, stdout, stderr), runErr)
+	}
+}
+
+// classify tells a dead connection from a failure confined to one session,
+// which the SSH library can report identically. It asks the server for any
+// reply and never repeats the command. It returns a *LostError when none can
+// arrive, and otherwise the original error.
+func (s *SSH) classify(ctx context.Context, cause error) error {
+	probe := make(chan error, 1)
+	go func() {
+		// A server declining the request still counts as a reply.
+		_, _, err := s.Client.SendRequest("keepalive@openssh.com", true, nil)
+		probe <- err
+	}()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-probe:
+		if err != nil {
+			return &LostError{Host: s.Host.Name, Cause: cause}
+		}
+		return cause
 	}
 }
