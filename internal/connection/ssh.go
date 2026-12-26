@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/smahm006/gear/internal/cli"
@@ -34,10 +35,19 @@ type SSH struct {
 	Host   *inventory.Host
 	Config *cli.Config
 	Client *ssh.Client
+
+	keepaliveInterval time.Duration
+	// onLost is told when a keepalive finds the connection dead, which may
+	// happen while no command is running.
+	onLost func(*LostError)
+	lost   atomic.Pointer[LostError]
+	// stopWatch ends the keepalive worker and watched closes once it has.
+	stopWatch context.CancelFunc
+	watched   chan struct{}
 }
 
 func NewSSH(host *inventory.Host, cfg *cli.Config) *SSH {
-	return &SSH{Host: host, Config: cfg}
+	return &SSH{Host: host, Config: cfg, keepaliveInterval: keepaliveInterval}
 }
 
 // Connect establishes the client within one time budget for the host, covering
@@ -109,14 +119,30 @@ func (s *SSH) establish(ctx context.Context) error {
 		return err
 	}
 	s.Client = ssh.NewClient(sshConn, chans, reqs)
+	s.startWatch()
 	return nil
+}
+
+// startWatch runs the keepalive worker, which outlives setup and ends only on
+// Close or a failure.
+func (s *SSH) startWatch() {
+	ctx, cancel := context.WithCancel(context.Background())
+	s.stopWatch, s.watched = cancel, make(chan struct{})
+	go func() {
+		defer close(s.watched)
+		s.watch(ctx, s.Client, s.keepaliveInterval)
+	}()
 }
 
 func (s *SSH) Close(ctx context.Context) error {
 	if s.Client == nil {
 		return nil
 	}
-	return s.Client.Close()
+	s.stopWatch()
+	// Closing first releases a probe the worker is still waiting on.
+	err := s.Client.Close()
+	<-s.watched
+	return err
 }
 
 func (s *SSH) WhoAmI(ctx context.Context) (string, error) {
@@ -181,7 +207,7 @@ func (s *SSH) classify(ctx context.Context, cause error) error {
 	probe := make(chan error, 1)
 	go func() {
 		// A server declining the request still counts as a reply.
-		_, _, err := s.Client.SendRequest("keepalive@openssh.com", true, nil)
+		_, _, err := s.Client.SendRequest(keepaliveRequest, true, nil)
 		probe <- err
 	}()
 	select {
@@ -189,7 +215,7 @@ func (s *SSH) classify(ctx context.Context, cause error) error {
 		return ctx.Err()
 	case err := <-probe:
 		if err != nil {
-			return &LostError{Host: s.Host.Name, Cause: cause}
+			return s.lose(cause)
 		}
 		return cause
 	}

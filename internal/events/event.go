@@ -223,8 +223,9 @@ type TaskDebug struct {
 
 func (TaskDebug) event() {}
 
-// HostConnectFailed reports a host dropped before any task ran because the
-// connection itself failed.
+// HostConnectFailed reports a host dropped because the connection itself
+// failed, before a task could run on it or while none was. Task is empty in
+// the second case.
 type HostConnectFailed struct {
 	Role string
 	Task string

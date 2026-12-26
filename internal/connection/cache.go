@@ -50,6 +50,8 @@ type Target struct {
 	connected bool
 	initGate  sync.Once
 	admit     chan struct{}
+	// reported records that some caller has been told of the withdrawal.
+	reported atomic.Bool
 }
 
 // For selects a transport without dialing, creating it on first use.
@@ -64,7 +66,10 @@ func (c *Cache) For(host *inventory.Host) *Target {
 	if host.IsLocal() {
 		t.conn = NewLocal(host)
 	} else {
-		t.conn = NewSSH(host, c.config)
+		transport := NewSSH(host, c.config)
+		// The transport has already closed itself, so only record the loss.
+		transport.onLost = func(lost *LostError) { t.record(lost) }
+		t.conn = transport
 	}
 	c.targets[host.Name] = t
 	return t
@@ -78,12 +83,44 @@ func (t *Target) Err() error {
 	return nil
 }
 
-// withdraw records the first failure and closes the transport.
-func (t *Target) withdraw(ctx context.Context, cause error) {
-	if t.withdrawn.CompareAndSwap(nil, &WithdrawnError{Host: t.name, Cause: cause}) {
-		// The connection has already failed, so a close error adds nothing.
-		_ = t.conn.Close(ctx)
+// Report is Err for a caller that will tell the user, which keeps the failure
+// out of Cache.Unreported.
+func (t *Target) Report() error {
+	err := t.Err()
+	if err != nil {
+		t.reported.Store(true)
 	}
+	return err
+}
+
+// record keeps the first failure.
+func (t *Target) record(cause error) {
+	t.withdrawn.CompareAndSwap(nil, &WithdrawnError{Host: t.name, Cause: cause})
+}
+
+// withdraw records a failure that the caller is about to return, and closes
+// the transport.
+func (t *Target) withdraw(ctx context.Context, cause error) {
+	t.record(cause)
+	t.reported.Store(true)
+	// The connection has already failed, so a close error adds nothing.
+	_ = t.conn.Close(ctx)
+}
+
+// Unreported returns, in host order, the withdrawals that no caller has been
+// told of: connections lost while nothing was using them. Each is returned
+// once.
+func (c *Cache) Unreported() []*WithdrawnError {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var lost []*WithdrawnError
+	for _, name := range slices.Sorted(maps.Keys(c.targets)) {
+		t := c.targets[name]
+		if err := t.withdrawn.Load(); err != nil && t.reported.CompareAndSwap(false, true) {
+			lost = append(lost, err)
+		}
+	}
+	return lost
 }
 
 // Connect dials on first use. A failed dial withdraws the target unless the
@@ -91,7 +128,7 @@ func (t *Target) withdraw(ctx context.Context, cause error) {
 func (t *Target) Connect(ctx context.Context, sudo string) (*TaskConnection, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if err := t.Err(); err != nil {
+	if err := t.Report(); err != nil {
 		return nil, err
 	}
 	if !t.connected {
@@ -109,7 +146,7 @@ func (t *Target) Connect(ctx context.Context, sudo string) (*TaskConnection, err
 // Execute runs a command on the transport unless the target is withdrawn, and
 // withdraws it when the command finds the connection lost.
 func (t *Target) Execute(ctx context.Context, command, sudo string, capture Capture) *exchange.TaskResponse {
-	if err := t.Err(); err != nil {
+	if err := t.Report(); err != nil {
 		return notStarted(command, err)
 	}
 	response := t.conn.Execute(ctx, command, sudo, capture)
@@ -136,15 +173,15 @@ func (t *Target) Admit(ctx context.Context) (func(), error) {
 	}
 }
 
-// Close releases connected transports after the last play finishes. Withdrawn
-// targets are already closed.
+// Close releases connected transports after the last play finishes. A
+// withdrawn transport is closed again so that its workers have stopped.
 func (c *Cache) Close(ctx context.Context) {
 	// Closing can block on the network, so it happens outside the lock.
 	c.mu.Lock()
 	targets := slices.Collect(maps.Values(c.targets))
 	c.mu.Unlock()
 	for _, t := range targets {
-		if t.connected && t.Err() == nil {
+		if t.connected {
 			t.conn.Close(ctx)
 		}
 	}

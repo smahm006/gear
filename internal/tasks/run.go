@@ -99,10 +99,26 @@ func (ts Tasks) Run(ctx context.Context, rs *state.RunState) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	reportLostConnections(rs)
 	if len(failed) == len(hosts) {
 		return &NoLiveHostsError{Task: lastFailure}
 	}
 	return nil
+}
+
+// reportLostConnections fails the hosts whose connections died while no task
+// was using them. No task outcome carries those losses, and later plays would
+// otherwise leave the hosts out in silence.
+func reportLostConnections(rs *state.RunState) {
+	for _, lost := range rs.ConnectionCache.Unreported() {
+		rs.Bus.Publish(events.HostConnectFailed{Host: lost.Host, Err: lost.Cause})
+		// A delegation target need not belong to the play or the inventory.
+		host, ok := rs.Inventory.LookupHost(lost.Host)
+		if !ok {
+			host = inventory.NewHost(lost.Host)
+		}
+		rs.Status.FailedHosts[lost.Host] = host
+	}
 }
 
 // commitUpdates saves the variables a successful set or facts task produced.
@@ -325,7 +341,7 @@ func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, ow
 // by another host can cause.
 func prepare(targets map[string]*connection.Target) func(context.Context, *engine.Host) (bool, error) {
 	return func(_ context.Context, h *engine.Host) (bool, error) {
-		if err := targets[h.Name].Err(); err != nil {
+		if err := targets[h.Name].Report(); err != nil {
 			return false, &connectError{err}
 		}
 		return h.Vars != nil, nil
