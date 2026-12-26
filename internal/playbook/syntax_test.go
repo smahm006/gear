@@ -56,6 +56,20 @@ func TestLoadRejectsStaticErrors(t *testing.T) {
 		{name: "condition", book: play + "  pre: [!shell {cmd: ok, with: {condition: printf}}]\n", want: []string{"site.yml:3:", "printf"}},
 		{name: "module field", book: play + "  pre: [!shell {cmd: ok, creates: /a}]\n", want: []string{"site.yml:3:", "creates"}},
 		{name: "modifier", book: play + "  pre: [!shell {cmd: ok, and: {ignore_errors: true}}]\n", want: []string{"site.yml:3:", "ignore_errors"}},
+		{name: "capture size in excluded task", book: play + "  pre: [!shell {cmd: ok, with: {tags: [skip]}, output: {capture: 1KB}}, !shell {cmd: ok, with: {tags: [keep]}}]\n", flags: cli.Flags{Tags: "keep"}, want: []string{"site.yml:3:", "output.capture"}},
+		{
+			name:  "capture on a control in excluded role",
+			book:  excluded,
+			files: map[string]string{"roles/db/tasks/main.yml": "- !echo {msg: hi, output: {capture: none}}"},
+			flags: cli.Flags{Tags: "keep"},
+			want:  []string{`role "db"`, "roles/db/tasks/main.yml:1:", "output.capture"},
+		},
+		{
+			name:  "capture in handler",
+			book:  play + "  handlers_files: [handlers.yml]\n",
+			files: map[string]string{"handlers.yml": "- !shell {cmd: ok, with: {subscribe: a}, output: {capture: 0}}"},
+			want:  []string{"handlers.yml:1:", "output.capture"},
+		},
 		{name: "block modifier", book: play + "  pre: [!block {tasks: [!shell {cmd: ok}], and: {retry: 1}}]\n", want: []string{"retry"}},
 		{name: "empty block", book: play + "  pre: [!block {tasks: []}]\n", want: []string{"block has no tasks"}},
 		{

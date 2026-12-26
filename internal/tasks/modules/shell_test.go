@@ -72,6 +72,23 @@ func TestShellExecute(t *testing.T) {
 		}
 	})
 
+	t.Run("configured capture leaves the shared module bounded", func(t *testing.T) {
+		spy := &transportSpy{}
+		conn := connection.NewTaskConnection(spy, "")
+		shared := mustShell(t, "true")
+		discard := connection.Capture{Mode: connection.CaptureDiscard}
+
+		_, _, configuredErr := runModule(t, shared.WithCapture(discard), conn, nil)
+		_, _, sharedErr := runModule(t, shared, conn, nil)
+
+		if configuredErr != nil || sharedErr != nil {
+			t.Fatalf("runModule: %v, %v", configuredErr, sharedErr)
+		}
+		if want := []connection.Capture{discard, {Mode: connection.CaptureBounded}}; !slices.Equal(spy.captures, want) {
+			t.Errorf("captures passed to conn.Execute = %v, want %v", spy.captures, want)
+		}
+	})
+
 	t.Run("sudo is forwarded", func(t *testing.T) {
 		spy := &transportSpy{}
 		conn := connection.NewTaskConnection(spy, "alice")

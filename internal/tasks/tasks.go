@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templatex"
@@ -58,6 +59,8 @@ type Task struct {
 	Block *Block
 	With  *modules.With `yaml:"with"`
 	And   *modules.And  `yaml:"and"`
+	// Output configures what is retained of a command's output.
+	Output *modules.Output `yaml:"output"`
 	// Save names the host variable that receives the final result.
 	Save string `yaml:"save"`
 	// Report overrides the module's default outcome.
@@ -75,7 +78,7 @@ func splitTaskNode(value *yamlx.Node) (task, module *yamlx.Node) {
 	for i := 0; i+1 < len(value.Content); i += 2 {
 		key, val := value.Content[i], value.Content[i+1]
 		switch key.Value {
-		case "name", "with", "and", "save", "report":
+		case "name", "with", "and", "output", "save", "report":
 			task.Content = append(task.Content, key, val)
 		default:
 			module.Content = append(module.Content, key, val)
@@ -96,11 +99,12 @@ func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
 	taskNode, moduleNode := splitTaskNode(normalized)
 
 	var fields struct {
-		Name   string        `yaml:"name"`
-		With   *modules.With `yaml:"with"`
-		And    *modules.And  `yaml:"and"`
-		Save   string        `yaml:"save"`
-		Report *Report       `yaml:"report"`
+		Name   string          `yaml:"name"`
+		With   *modules.With   `yaml:"with"`
+		And    *modules.And    `yaml:"and"`
+		Output *modules.Output `yaml:"output"`
+		Save   string          `yaml:"save"`
+		Report *Report         `yaml:"report"`
 	}
 	if err := yamlx.Decode(taskNode, &fields); err != nil {
 		return err
@@ -109,6 +113,7 @@ func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
 	t.Name = fields.Name
 	t.With = fields.With
 	t.And = fields.And
+	t.Output = fields.Output
 	if variables.IsReserved(fields.Save) {
 		return &ValidationError{Name: fields.Name, Err: fmt.Errorf("save name %q is reserved", fields.Save)}
 	}
@@ -175,6 +180,28 @@ func (t *Tasks) Load(path string, handlers bool, roleHandlers, playHandlers Task
 	return nil
 }
 
+// ownCapture returns the task's explicit stdout policy, ignoring its blocks.
+func (t *Task) ownCapture() (capture connection.Capture, set bool) {
+	if t.Output == nil {
+		return connection.Capture{}, false
+	}
+	return t.Output.Capture.Resolved()
+}
+
+// effectiveCapture returns the nearest explicit stdout policy, from the task or
+// its enclosing blocks, and otherwise the bounded default.
+func (t *Task) effectiveCapture() connection.Capture {
+	if capture, set := t.ownCapture(); set {
+		return capture
+	}
+	for s := t.scope; s != nil; s = s.parent {
+		if capture, set := s.capture.Resolved(); set {
+			return capture
+		}
+	}
+	return connection.Capture{}
+}
+
 // A scope holds the settings inherited by a role invocation, play section or nested
 // block.
 type scope struct {
@@ -185,6 +212,8 @@ type scope struct {
 	// Blocks can override inherited escalation and delegation.
 	sudo       modules.SudoSetting
 	delegateTo string
+	// capture is a block's default stdout policy.
+	capture modules.CaptureSetting
 
 	// Only tasks in a role invocation see its private handlers.
 	roleHandlers Tasks
@@ -280,6 +309,9 @@ func (ts Tasks) scopedTo(section *scope) Tasks {
 // leaves its own unset.
 func (t *Task) blockScope(parent *scope) *scope {
 	child := &scope{parent: parent}
+	if t.Output != nil {
+		child.capture = t.Output.Capture
+	}
 	if t.With == nil {
 		return child
 	}

@@ -43,6 +43,22 @@ func TestValidateTasks(t *testing.T) {
 		})
 	}
 
+	t.Run("capture on a control", func(t *testing.T) {
+		// The block accepts its own default, the control inside it may not.
+		ts := mustDecodeTasks(t, `
+- !block
+  output: {capture: none}
+  tasks:
+    - !echo {msg: hi, output: {capture: none}}
+`)
+
+		err := Validate(ts, false, nil, nil)
+
+		if !errors.Is(err, ErrCaptureNotAllowed) {
+			t.Fatalf("Validate = %v, want %v", err, ErrCaptureNotAllowed)
+		}
+	})
+
 	t.Run("unmatched notify", func(t *testing.T) {
 		ts := Tasks{{Name: "write config", And: &modules.And{Notify: "restart nginx"}}}
 

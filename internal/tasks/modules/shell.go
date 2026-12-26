@@ -15,6 +15,8 @@ import (
 // Shell renders a command for preview and runs it only on dispatch.
 type Shell struct {
 	Cmd string `yaml:"cmd"`
+	// capture is the task's stdout policy. The zero value is bounded.
+	capture connection.Capture
 }
 
 // NewShell rejects empty commands.
@@ -42,12 +44,20 @@ func (s *Shell) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
+// WithCapture returns a copy that retains stdout as capture says. The receiver
+// is shared between hosts and notifiers, so it is left unchanged.
+func (s *Shell) WithCapture(capture connection.Capture) *Shell {
+	configured := *s
+	configured.capture = capture
+	return &configured
+}
+
 // NeedsConnection reports that commands run on the target.
 func (s *Shell) NeedsConnection() bool { return true }
 
 // Evaluate renders the command once, for both the preview and the execution.
 func (s *Shell) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
-	action := &shellAction{cmd: r.String("cmd", s.Cmd)}
+	action := &shellAction{cmd: r.String("cmd", s.Cmd), capture: s.capture}
 	if err := r.Err(); err != nil {
 		return nil, err
 	}
@@ -56,7 +66,8 @@ func (s *Shell) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Act
 
 type shellAction struct {
 	engine.BaseAction
-	cmd string
+	cmd     string
+	capture connection.Capture
 }
 
 func (a *shellAction) Query(context.Context, connection.Connection) (exchange.QueryResult, error) {
@@ -65,7 +76,7 @@ func (a *shellAction) Query(context.Context, connection.Connection) (exchange.Qu
 
 // Execute reports nonzero exits as failures and successful commands as changes.
 func (a *shellAction) Execute(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error) {
-	resp := conn.Execute(ctx, a.cmd, connection.Capture{Mode: connection.CaptureBounded})
+	resp := conn.Execute(ctx, a.cmd, a.capture)
 	if resp.Error != nil {
 		return resp, resp.Error
 	}

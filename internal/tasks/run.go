@@ -142,8 +142,12 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 		})
 
 		notifies := parentNotifies || t.notify() != ""
+		module := t.Module
+		if shell, ok := module.(*modules.Shell); ok {
+			module = shell.WithCapture(t.effectiveCapture())
+		}
 		step := engine.Task{
-			Name: t.Name, Role: role, Module: t.Module, Save: t.Save,
+			Name: t.Name, Role: role, Module: module, Save: t.Save,
 			Handlers: t.handlerDispatcher(rs, targets),
 			Kind:     t.kind, Secrets: rs.Secrets,
 			Report: func(out *engine.TaskOutcome, vars map[string]any) error {

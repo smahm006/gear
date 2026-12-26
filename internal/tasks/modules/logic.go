@@ -6,8 +6,12 @@ package modules
 import (
 	"fmt"
 	"math"
+	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/yamlx"
 )
 
@@ -148,6 +152,99 @@ func (a *And) EffectiveDelay() time.Duration {
 		return 0
 	}
 	return time.Duration(a.Delay) * time.Second
+}
+
+// Output holds a task's output modifiers.
+type Output struct {
+	Capture CaptureSetting `yaml:"capture"`
+}
+
+// InvalidOutputError reports output given as something other than a mapping.
+type InvalidOutputError struct{}
+
+func (e *InvalidOutputError) Error() string {
+	return "output must be a mapping"
+}
+
+// UnmarshalYAML rejects unknown modifiers and an empty capture.
+func (o *Output) UnmarshalYAML(value *yamlx.Node) error {
+	if value.Kind != yamlx.MappingNode {
+		return &InvalidOutputError{}
+	}
+	type rawOutput Output
+	var decoded rawOutput
+	if err := yamlx.Decode(value, &decoded); err != nil {
+		return err
+	}
+	// A null value never reaches CaptureSetting's own decoding.
+	if _, set := decoded.Capture.Resolved(); !set && findMappingValue(value, "capture") != nil {
+		return &InvalidCaptureError{}
+	}
+	*o = Output(decoded)
+	return nil
+}
+
+// CaptureSetting is how much of a command's stdout a task keeps. Its zero value
+// inherits the enclosing setting.
+type CaptureSetting struct {
+	set     bool
+	capture connection.Capture
+}
+
+// InvalidCaptureError reports a capture setting outside the accepted grammar. It
+// omits the value, which may be a template naming private data.
+type InvalidCaptureError struct{}
+
+func (e *InvalidCaptureError) Error() string {
+	return "output.capture must be full, none or a positive byte count with an optional K, KiB, M, MiB, G or GiB suffix"
+}
+
+// UnmarshalYAML accepts a scalar in the capture grammar.
+func (s *CaptureSetting) UnmarshalYAML(value *yamlx.Node) error {
+	if value.Kind != yamlx.ScalarNode {
+		return &InvalidCaptureError{}
+	}
+	capture, err := parseCapture(value.Value)
+	if err != nil {
+		return err
+	}
+	*s = CaptureSetting{set: true, capture: capture}
+	return nil
+}
+
+// Resolved returns the capture policy and whether the setting was explicit.
+func (s CaptureSetting) Resolved() (capture connection.Capture, set bool) {
+	return s.capture, s.set
+}
+
+var captureSize = regexp.MustCompile(`^([1-9][0-9]*)([A-Za-z]*)$`)
+
+// captureUnits maps a lowercase suffix to its binary multiplier.
+var captureUnits = map[string]int{
+	"":  1,
+	"k": 1 << 10, "kib": 1 << 10,
+	"m": 1 << 20, "mib": 1 << 20,
+	"g": 1 << 30, "gib": 1 << 30,
+}
+
+// parseCapture reads full, none or a byte limit.
+func parseCapture(text string) (connection.Capture, error) {
+	switch text {
+	case "full":
+		return connection.Capture{Mode: connection.CaptureComplete}, nil
+	case "none":
+		return connection.Capture{Mode: connection.CaptureDiscard}, nil
+	}
+	parts := captureSize.FindStringSubmatch(text)
+	if parts == nil {
+		return connection.Capture{}, &InvalidCaptureError{}
+	}
+	count, err := strconv.Atoi(parts[1])
+	unit, known := captureUnits[strings.ToLower(parts[2])]
+	if err != nil || !known || count > math.MaxInt/unit {
+		return connection.Capture{}, &InvalidCaptureError{}
+	}
+	return connection.Capture{Mode: connection.CaptureBounded, Limit: count * unit}, nil
 }
 
 // ItemsSpec holds a literal list, dictionary or variable path.

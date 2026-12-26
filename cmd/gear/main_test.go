@@ -37,7 +37,7 @@ func TestSyntaxCheckOffline(t *testing.T) {
 		"bin/sudo": sentinel,
 		"inventory.yml": "web:\n  hosts:\n    remote:\n      vars: {gear_ssh_hostname: 127.0.0.1, gear_ssh_port: " +
 			strconv.Itoa(ssh.(*net.TCPAddr).Port) + "}\n    localhost:\n      vars: {gear_connection: local}\n",
-		"site.yml": "- groups: [web]\n  pre:\n    - !facts {}\n    - !shell {cmd: 'echo {{ .only_known_at_run_time }}'}\n" +
+		"site.yml": "- groups: [web]\n  pre:\n    - !facts {}\n    - !shell {cmd: 'echo {{ .only_known_at_run_time }}', output: {capture: 1MiB}}\n" +
 			"    - !echo {msg: '{{ .later }}', with: {delegate_to: '{{ .later }}'}}\n",
 		"broken.yml": "- groups: [web]\n  pre: [!shell {cmd: '{{'}]\n",
 	}

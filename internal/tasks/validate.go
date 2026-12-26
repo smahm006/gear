@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templatex"
 )
 
@@ -47,6 +48,9 @@ var (
 	// ErrDynamicSubscribe reports a templated subscription. Subscriber names must
 	// be known at load time.
 	ErrDynamicSubscribe = errors.New("subscribe must be a literal name, not a template")
+	// ErrCaptureNotAllowed reports output.capture on a module that runs no
+	// user command.
+	ErrCaptureNotAllowed = errors.New("output.capture is only valid on a shell task or a block")
 	// ErrNotifyFromHandler reports a notification inside a handler, including
 	// nested tasks.
 	ErrNotifyFromHandler = errors.New("a handler cannot itself notify")
@@ -115,6 +119,11 @@ func validateList(ts Tasks, kind taskContext, roleHandlers, playHandlers Tasks) 
 		if t.With != nil {
 			if err := templatex.ValidateSyntax(t.With.DelegateTo); err != nil {
 				return t.invalid(fmt.Errorf("with.delegate_to: %w", err))
+			}
+		}
+		if _, set := t.ownCapture(); set && t.Block == nil {
+			if _, shell := t.Module.(*modules.Shell); !shell {
+				return t.invalid(ErrCaptureNotAllowed)
 			}
 		}
 		if err := validateItemsLiteral(t.items(), t.key()); err != nil {

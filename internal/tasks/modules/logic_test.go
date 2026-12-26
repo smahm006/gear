@@ -2,9 +2,14 @@ package modules
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/smahm006/gear/internal/connection"
+	"github.com/smahm006/gear/internal/yamlx"
 )
 
 func TestItemsDecoding(t *testing.T) {
@@ -195,4 +200,110 @@ func TestAndEffectiveDelay(t *testing.T) {
 			t.Errorf("EffectiveDelay() = %v, want zero", got)
 		}
 	})
+}
+
+func TestCaptureSize(t *testing.T) {
+	bounded := func(limit int) connection.Capture {
+		return connection.Capture{Mode: connection.CaptureBounded, Limit: limit}
+	}
+	for _, tt := range []struct {
+		name string
+		text string
+		want connection.Capture
+	}{
+		{name: "full", text: "full", want: connection.Capture{Mode: connection.CaptureComplete}},
+		{name: "none", text: "none", want: connection.Capture{Mode: connection.CaptureDiscard}},
+		{name: "bytes", text: "70000", want: bounded(70000)},
+		{name: "kilo", text: "2K", want: bounded(2048)},
+		{name: "kibi in mixed case", text: "2kIb", want: bounded(2048)},
+		{name: "mega", text: "10M", want: bounded(10485760)},
+		{name: "mebi in lower case", text: "10mib", want: bounded(10485760)},
+		{name: "giga in lower case", text: "1g", want: bounded(1073741824)},
+		{name: "gibi", text: "1GiB", want: bounded(1073741824)},
+		{name: "largest count", text: strconv.Itoa(math.MaxInt), want: bounded(math.MaxInt)},
+		{name: "largest scaled count", text: strconv.Itoa(math.MaxInt/1024) + "K", want: bounded(math.MaxInt / 1024 * 1024)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseCapture(tt.text)
+
+			if err != nil || got != tt.want {
+				t.Errorf("parseCapture(%q) = %+v, %v, want %+v", tt.text, got, err, tt.want)
+			}
+		})
+	}
+
+	for _, tt := range []struct{ name, text string }{
+		{name: "empty", text: ""},
+		{name: "zero", text: "0"},
+		{name: "zero with unit", text: "0K"},
+		{name: "negative", text: "-1"},
+		{name: "fraction", text: "1.5M"},
+		{name: "boolean", text: "true"},
+		{name: "spaced unit", text: "1 MiB"},
+		{name: "unit without count", text: "MiB"},
+		{name: "decimal unit", text: "1KB"},
+		{name: "unknown unit", text: "1T"},
+		{name: "trailing text", text: "1M2"},
+		{name: "conversion overflow", text: strconv.FormatUint(math.MaxInt+1, 10)},
+		{name: "multiplication overflow", text: strconv.Itoa(math.MaxInt/1024+1) + "K"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseCapture(tt.text)
+
+			if err == nil {
+				t.Errorf("parseCapture(%q) = %+v, want an error", tt.text, got)
+			}
+		})
+	}
+}
+
+func TestOutputDecoding(t *testing.T) {
+	decode := func(doc string) (*Output, error) {
+		var holder struct {
+			Output *Output `yaml:"output"`
+		}
+		err := yamlx.Unmarshal("", []byte(doc), &holder)
+		return holder.Output, err
+	}
+	for _, tt := range []struct {
+		name string
+		doc  string
+		// want is meaningful when set is true.
+		want connection.Capture
+		set  bool
+	}{
+		{name: "omitted capture", doc: "output: {}"},
+		{name: "explicit full", doc: "output: {capture: full}", want: connection.Capture{Mode: connection.CaptureComplete}, set: true},
+		{name: "explicit none", doc: "output: {capture: none}", want: connection.Capture{Mode: connection.CaptureDiscard}, set: true},
+		{name: "integer limit", doc: "output: {capture: 8}", want: connection.Capture{Mode: connection.CaptureBounded, Limit: 8}, set: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			output, err := decode(tt.doc)
+
+			if err != nil {
+				t.Fatalf("Unmarshal(%q): %v", tt.doc, err)
+			}
+			if got, set := output.Capture.Resolved(); got != tt.want || set != tt.set {
+				t.Errorf("Resolved() = %+v, %v, want %+v, %v", got, set, tt.want, tt.set)
+			}
+		})
+	}
+
+	for _, tt := range []struct{ name, doc, want string }{
+		{name: "scalar output", doc: "output: full", want: (&InvalidOutputError{}).Error()},
+		{name: "list output", doc: "output: [full]", want: (&InvalidOutputError{}).Error()},
+		{name: "null capture", doc: "output: {capture: null}", want: (&InvalidCaptureError{}).Error()},
+		{name: "mapping capture", doc: "output: {capture: {bytes: 1}}", want: (&InvalidCaptureError{}).Error()},
+		{name: "templated capture", doc: "output: {capture: '{{ .size }}'}", want: (&InvalidCaptureError{}).Error()},
+		{name: "unknown key", doc: "output: {captur: full}", want: "captur"},
+		{name: "reserved sensitivity", doc: "output: {sensitive: true}", want: "sensitive"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := decode(tt.doc)
+
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Unmarshal(%q) = %v, want an error containing %q", tt.doc, err, tt.want)
+			}
+		})
+	}
 }

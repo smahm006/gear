@@ -321,6 +321,38 @@ func TestHandlerDelivery(t *testing.T) {
 			t.Errorf("failures = %+v, want one naming the rendered notification", failed)
 		}
 	})
+
+	t.Run("capture follows the handler's own blocks", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "solo")
+		handlers := mustDecodeTasks(t, `
+- !block
+  with: {subscribe: update}
+  output: {capture: 2}
+  tasks:
+    - !shell {cmd: printf 12345, save: handled}
+`).Scoped("", nil, nil, nil, nil)
+		// The last notifier's own setting differs from the handler's.
+		ts := mustDecodeTasks(t, `
+- !block
+  output: {capture: 3}
+  tasks:
+    - !shell {cmd: printf 12345, save: notifier, and: {notify: update}}
+`).Scoped("", nil, nil, nil, handlers)
+
+		err := ts.Run(t.Context(), rs)
+		rs.Stop()
+
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		vars := rs.TaskVariables("solo", nil)
+		for name, want := range map[string]string{"notifier": "123", "handled": "12"} {
+			result, _ := vars[name].(map[string]any)
+			if result["out"] != want {
+				t.Errorf("%s = %#v, want out %q", name, vars[name], want)
+			}
+		}
+	})
 }
 
 func TestRoleAnnouncement(t *testing.T) {

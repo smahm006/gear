@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/engine"
 	"github.com/smahm006/gear/internal/events"
 	"github.com/smahm006/gear/internal/tasks/modules"
@@ -276,6 +277,23 @@ func TestBlockDecoding(t *testing.T) {
 		}
 	})
 
+	t.Run("capture default over mixed modules", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
+- !block
+  output: {capture: none}
+  tasks:
+    - !shell {cmd: echo hi}
+    - !facts {}
+    - !echo {msg: hi}
+`)
+
+		err := Validate(ts, false, nil, nil)
+
+		if err != nil {
+			t.Errorf("Validate() = %v, want inherited capture ignored by non-shell modules", err)
+		}
+	})
+
 	t.Run("no tasks", func(t *testing.T) {
 		_, err := decodeTasks(t, "- !block {name: outer, tasks: []}\n")
 
@@ -409,6 +427,41 @@ func TestBlockScope(t *testing.T) {
 			leaf := blocks[i].Block.Tasks[0]
 			if got := resolveSudo("cli-user", modules.SudoSetting{}, leaf.With, leaf.scope, nil); got != want {
 				t.Errorf("sudo user in %s = %q, want %q", blocks[i].Name, got, want)
+			}
+		}
+	})
+
+	t.Run("capture", func(t *testing.T) {
+		ts := mustDecodeTasks(t, `
+- !block
+  output: {capture: 1K}
+  tasks:
+    - !shell {cmd: inherited}
+    - !shell {cmd: own, output: {capture: none}}
+    - !block
+      output: {capture: full}
+      tasks:
+        - !block
+          output: {}
+          tasks:
+            - !shell {cmd: nearest block}
+- !shell {cmd: sibling}
+`)
+
+		scoped := ts.Scoped("", nil, nil, nil, nil)
+
+		outer := scoped[0].Block.Tasks
+		for _, tc := range []struct {
+			task *Task
+			want connection.Capture
+		}{
+			{task: outer[0], want: connection.Capture{Mode: connection.CaptureBounded, Limit: 1024}},
+			{task: outer[1], want: connection.Capture{Mode: connection.CaptureDiscard}},
+			{task: outer[2].Block.Tasks[0].Block.Tasks[0], want: connection.Capture{Mode: connection.CaptureComplete}},
+			{task: scoped[1], want: connection.Capture{}},
+		} {
+			if got := tc.task.effectiveCapture(); got != tc.want {
+				t.Errorf("capture of %q = %+v, want %+v", tc.task.Module.(*modules.Shell).Cmd, got, tc.want)
 			}
 		}
 	})
