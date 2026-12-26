@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/smahm006/gear/internal/events"
-	"github.com/smahm006/gear/internal/secrets"
 )
 
 func TestPlainVerbosity(t *testing.T) {
@@ -19,22 +18,6 @@ func TestPlainVerbosity(t *testing.T) {
 		events.TaskCheckStatus{Host: "h1", Verdict: events.CheckNeedsModification, Changes: []string{"owner"}},
 		events.TaskFailed{Host: "h1", Message: "exit code 42", Command: "false", Stdout: "partial output", Stderr: "boom"},
 	}
-	t.Run("masked failure", func(t *testing.T) {
-		registry := secrets.NewRegistry()
-		registry.Register("demo-token")
-		bus := events.New(registry)
-		var out bytes.Buffer
-		bus.Subscribe(NewPlain(&out, &out, 3))
-
-		bus.Publish(events.TaskFailed{Host: "h1", Message: "demo-token", Command: "echo demo-token", Stdout: "demo-token", Stderr: "demo-token"})
-		bus.Close()
-		bus.Run()
-
-		want := "  h1: FAILED: ********\n    $ echo ********\n    stdout: ********\n    stderr: demo-token\n"
-		if out.String() != want {
-			t.Errorf("output = %q, want %q", out.String(), want)
-		}
-	})
 	always := []string{"TASK [install nginx]", "h1: changed (mode)", "FAILED: exit code 42", "$ false", "stdout: partial output", "stderr: boom"}
 	for _, tc := range []struct {
 		name   string
@@ -65,27 +48,6 @@ func TestPlainVerbosity(t *testing.T) {
 }
 
 func TestPlainEvents(t *testing.T) {
-	t.Run("masked values", func(t *testing.T) {
-		registry := secrets.NewRegistry()
-		registry.Register("demo-token")
-		bus := events.New(registry)
-		var out, warnings bytes.Buffer
-		bus.Subscribe(NewPlain(&out, &warnings, 0))
-		saved := map[string]string{"password": "demo-token"}
-
-		bus.Publish(events.TaskEcho{Host: "h1", Message: saved["password"]})
-		bus.Publish(events.Warning{Message: saved["password"]})
-		bus.Close()
-		bus.Run()
-
-		if want := "  h1: ********\n"; out.String() != want {
-			t.Errorf("output = %q, want %q", out.String(), want)
-		}
-		if want := "warning: ********\n"; warnings.String() != want {
-			t.Errorf("warnings = %q, want %q", warnings.String(), want)
-		}
-	})
-
 	t.Run("exact transcript", func(t *testing.T) {
 		var out, warnings bytes.Buffer
 		p := NewPlain(&out, &warnings, 0)

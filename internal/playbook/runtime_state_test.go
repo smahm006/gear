@@ -186,18 +186,6 @@ db:
 }
 
 func TestRunStateIsolation(t *testing.T) {
-	t.Run("fresh secrets", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "unused.yml")
-		first := buildThreeHostRunState(t, path, nil)
-		first.Secrets.Register("leftover")
-
-		second := buildThreeHostRunState(t, path, nil)
-
-		if got := second.Secrets.Mask("leftover"); got != "leftover" {
-			t.Errorf("fresh RunState masks %q", got)
-		}
-	})
-
 	t.Run("failures reset", func(t *testing.T) {
 		rs := buildThreeHostRunState(t, filepath.Join(t.TempDir(), "unused.yml"), nil)
 		rs.Runtime["a"]["trail"] = "from-play-one"

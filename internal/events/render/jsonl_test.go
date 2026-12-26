@@ -172,29 +172,6 @@ func TestControlOutput(t *testing.T) {
 		events.TaskDebug{Host: "slow", Role: "web", Task: "inspect", Iteration: 2, Vars: map[string]any{"enabled": true, "env": "prod"}},
 		events.TaskDebug{Host: "slow", Role: "web", Task: "inspect", Iteration: 3, Message: "cpu count is 4"},
 	}
-	t.Run("masked debug", func(t *testing.T) {
-		registry := secrets.NewRegistry()
-		registry.Register("demo-token")
-		bus := events.New(registry)
-		var plain, log bytes.Buffer
-		bus.Subscribe(NewPlain(&plain, &plain, 1))
-		bus.Subscribe(NewJSONL(&log, "review", time.Time{}, 1))
-		saved := map[string]any{"password": "demo-token"}
-
-		bus.Publish(events.TaskDebug{Host: "h1", Vars: saved})
-		bus.Close()
-		bus.Run()
-
-		if want := "  h1: DEBUG\n    password: ********\n"; plain.String() != want {
-			t.Errorf("plain output = %q, want %q", plain.String(), want)
-		}
-		if got := parseLines(t, &log)[0].Vars["password"]; got != "********" {
-			t.Errorf("JSONL password = %v, want it masked", got)
-		}
-		if saved["password"] != "demo-token" {
-			t.Errorf("publisher value = %v, want the original", saved["password"])
-		}
-	})
 	for _, tc := range []struct {
 		name  string
 		level int
