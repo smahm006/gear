@@ -1,9 +1,11 @@
 package modules
 
 import (
+	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/secrets"
+	"github.com/smahm006/gear/internal/templatex"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -11,34 +13,35 @@ import (
 )
 
 func TestShellExecute(t *testing.T) {
-	t.Run("query renders the command", func(t *testing.T) {
+	t.Run("one render serves preview and execution", func(t *testing.T) {
 		m := mustShell(t, "echo {{ .greeting }}")
-		vars := map[string]interface{}{"greeting": "hi"}
+		vars := map[string]any{"greeting": "hi"}
+		action, err := m.Evaluate(templatex.NewResolver("shell", vars, secrets.NewRegistry()), nil)
+		if err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		vars["greeting"] = "changed after evaluation"
 
-		result, err := m.Query(t.Context(), localTestConnection(), vars)
+		req, resp, err := engine.RunTask(t.Context(), localTestConnection(), action, false)
 
 		if err != nil {
-			t.Fatalf("Query: %v", err)
+			t.Fatalf("RunTask: %v", err)
 		}
-		req, _, err := result.Resolve()
-		if err != nil {
-			t.Fatalf("Resolve: %v", err)
+		if req.Type != exchange.NeedsExecution || !slices.Equal(req.Changes, []string{"echo hi"}) {
+			t.Errorf("request = %+v, want the rendered command to execute", req)
 		}
-		if req.Type != exchange.NeedsExecution {
-			t.Errorf("Type = %v, want Execute", req.Type)
-		}
-		if len(req.Changes) != 1 || req.Changes[0] != "echo hi" {
-			t.Errorf("Changes = %v, want the templated command alone", req.Changes)
+		if resp.CommandResult.Out != "hi\n" {
+			t.Errorf("Out = %q, want the command shown in the preview", resp.CommandResult.Out)
 		}
 	})
 
 	t.Run("failed command keeps output", func(t *testing.T) {
 		m := mustShell(t, "echo kept-on-failure; echo err-marker 1>&2; exit 42")
 
-		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, nil)
+		_, resp, err := runModule(t, m, localTestConnection(), nil)
 
 		if err != nil {
-			t.Fatalf("Execute: %v", err)
+			t.Fatalf("runModule: %v", err)
 		}
 		if resp.Type != exchange.Failed {
 			t.Errorf("Type = %v, want Failed", resp.Type)
@@ -56,10 +59,10 @@ func TestShellExecute(t *testing.T) {
 	t.Run("success is a change", func(t *testing.T) {
 		m := mustShell(t, "true")
 
-		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, nil)
+		_, resp, err := runModule(t, m, localTestConnection(), nil)
 
 		if err != nil {
-			t.Fatalf("Execute: %v", err)
+			t.Fatalf("runModule: %v", err)
 		}
 		if resp.Type != exchange.Executed {
 			t.Errorf("Type = %v, want Executed - a successful command counts as changed by default", resp.Type)
@@ -69,30 +72,16 @@ func TestShellExecute(t *testing.T) {
 		}
 	})
 
-	t.Run("command is rendered", func(t *testing.T) {
-		m := mustShell(t, "echo {{ .name }}")
-		vars := map[string]interface{}{"name": "templated-value"}
-
-		resp, err := m.Execute(t.Context(), localTestConnection(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
-
-		if err != nil {
-			t.Fatalf("Execute: %v", err)
-		}
-		if strings.TrimSpace(resp.CommandResult.Out) != "templated-value" {
-			t.Errorf("Out = %q, want cmd rendered against vars", resp.CommandResult.Out)
-		}
-	})
-
 	t.Run("sudo is forwarded", func(t *testing.T) {
 		spy := &transportSpy{}
 		conn := connection.NewTaskConnection(spy, "alice")
 		m := mustShell(t, "true")
 		vars := map[string]any{"gear_sudo": "ignored"}
 
-		_, err := m.Execute(t.Context(), conn, &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
+		_, _, err := runModule(t, m, conn, vars)
 
 		if err != nil {
-			t.Fatalf("Execute: %v", err)
+			t.Fatalf("runModule: %v", err)
 		}
 		if !slices.Equal(spy.sudos, []string{"alice"}) {
 			t.Errorf("sudo passed to conn.Execute = %v, want [alice]", spy.sudos)

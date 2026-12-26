@@ -1,12 +1,12 @@
 package modules
 
 import (
-	"context"
 	"fmt"
+	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/secrets"
 	"maps"
 	"slices"
 
-	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/variables"
@@ -52,48 +52,23 @@ func (s *Set) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// Passive allows runtime assignments during check mode.
-func (s *Set) Passive() bool { return true }
+// NeedsConnection reports that assignments are local.
+func (s *Set) NeedsConnection() bool { return false }
 
-// Query requests evaluation on every run.
-func (s *Set) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
-}
-
-func (s *Set) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "set", Method: "Create"}
-}
-
-func (s *Set) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "set", Method: "Modify"}
-}
-
-func (s *Set) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "set", Method: "Remove"}
-}
-
-// Execute evaluates all assignments against the same snapshot and publishes them
-// only if all succeed.
-func (s *Set) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	fields := make(map[string]interface{}, len(s.Vars))
-	for name, input := range s.Vars {
-		value, err := resolveSetValue(input, vars)
-		if err != nil {
-			err = fmt.Errorf("set: vars.%s: %w", name, err)
-			resp := exchange.NewTaskResponse()
-			resp.Type = exchange.Failed
-			resp.Error = err
-			return resp, err
-		}
-		fields[name] = value
+// Evaluate resolves every assignment against the same snapshot, so one failure
+// publishes none of them.
+func (s *Set) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	fields := make(map[string]any, len(s.Vars))
+	for _, name := range slices.Sorted(maps.Keys(s.Vars)) {
+		fields[name] = r.Value("vars."+name, s.Vars[name])
 	}
-	resp := exchange.NewTaskResponse()
-	resp.Type = exchange.Validated
-	resp.Assignments = fields
-	return resp, nil
+	if err := r.Err(); err != nil {
+		return nil, err
+	}
+	return &passiveAction{resp: &exchange.TaskResponse{Type: exchange.Validated, Assignments: fields}}, nil
 }
 
-// validateSetValue parses every string resolveSetValue will later resolve.
+// validateSetValue parses every string Evaluate will later resolve.
 func validateSetValue(input any) error {
 	switch value := input.(type) {
 	case string:
@@ -116,34 +91,4 @@ func validateSetValue(input any) error {
 		}
 	}
 	return nil
-}
-
-// Resolve only source strings. A template result is already a final value.
-func resolveSetValue(input any, vars map[string]any) (any, error) {
-	switch value := input.(type) {
-	case string:
-		return templatex.Resolve(value, vars)
-	case []any:
-		out := make([]any, len(value))
-		for i, item := range value {
-			resolved, err := resolveSetValue(item, vars)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = resolved
-		}
-		return out, nil
-	case map[string]any:
-		out := make(map[string]any, len(value))
-		for key, item := range value {
-			resolved, err := resolveSetValue(item, vars)
-			if err != nil {
-				return nil, err
-			}
-			out[key] = resolved
-		}
-		return out, nil
-	default:
-		return value, nil
-	}
 }

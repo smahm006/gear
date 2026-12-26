@@ -25,10 +25,10 @@ func TestEchoExecute(t *testing.T) {
 		m := mustDecodeEcho(t, "echo:\n  msg: 'hello {{ .name }}'\n")
 		vars := map[string]interface{}{"name": "world"}
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
+		_, resp, err := runModule(t, m, connection.NewAbsent(), vars)
 
 		if err != nil {
-			t.Fatalf("Execute: %v", err)
+			t.Fatalf("runModule: %v", err)
 		}
 		if resp.Type != exchange.Validated {
 			t.Errorf("Type = %v, want Validated", resp.Type)
@@ -41,10 +41,10 @@ func TestEchoExecute(t *testing.T) {
 	t.Run("undefined variable", func(t *testing.T) {
 		m := mustDecodeEcho(t, "echo:\n  msg: '{{ .missing }}'\n")
 
-		_, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, nil)
+		_, _, err := runModule(t, m, connection.NewAbsent(), nil)
 
 		if err == nil {
-			t.Fatal("Execute: want an error for an undefined reference")
+			t.Fatal("runModule: want an error for an undefined reference")
 		}
 	})
 }

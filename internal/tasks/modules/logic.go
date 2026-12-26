@@ -1,6 +1,6 @@
 // Package modules implements Gear's built-in modules - shell and the
 // control modules - and defines their shared execution modifiers. The engine
-// calls Query before choosing which action, if any, to run.
+// evaluates a module into an Action whose query decides what, if anything, runs.
 package modules
 
 import (

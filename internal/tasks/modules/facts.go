@@ -2,7 +2,12 @@ package modules
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/secrets"
+	"github.com/smahm006/gear/internal/templatex"
+	"github.com/smahm006/gear/internal/variables"
 	"maps"
 	"slices"
 	"strings"
@@ -104,9 +109,8 @@ func (e *FactsReadError) Error() string {
 	return fmt.Sprintf("facts: %s failed: %s", e.Command, strings.TrimSpace(e.Output))
 }
 
-// FactsParseError reports a discovery command whose output did not parse
-// as expected - a bug in the command built, or an unsupported remote
-// environment, never a user-correctable error.
+// FactsParseError reports discovery output from the target that did not parse
+// as expected.
 type FactsParseError struct {
 	Command string
 	Output  string
@@ -116,23 +120,52 @@ func (e *FactsParseError) Error() string {
 	return fmt.Sprintf("facts: unparsable %s output %q", e.Command, e.Output)
 }
 
-// Query reads only the required sources. Discovery never requires a write.
-func (f *Facts) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	requested := make(map[string]bool, len(f.Gather))
-	for _, name := range f.Gather {
+// NeedsConnection reports that facts are read from the target.
+func (f *Facts) NeedsConnection() bool { return true }
+
+// Evaluate takes a private copy of the facts the host already has.
+func (f *Facts) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	// "{{.}}" reads the whole scope, where a missing gear_facts is not an error.
+	vars, _ := r.Value("gather", "{{.}}").(map[string]any)
+	if err := r.Err(); err != nil {
+		return nil, err
+	}
+	existing, _ := variables.Copy(vars["gear_facts"]).(map[string]any)
+	return &factsAction{gather: f.Gather, existing: existing}, nil
+}
+
+type factsAction struct {
+	engine.BaseAction
+	gather   []string
+	existing map[string]any
+}
+
+func (a *factsAction) Query(context.Context, connection.Connection) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsPassive}), nil
+}
+
+// Passive reads only the required sources. A source that cannot be read fails
+// the task and publishes nothing, so earlier facts stay complete.
+func (a *factsAction) Passive(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error) {
+	requested := make(map[string]bool, len(a.gather))
+	for _, name := range a.gather {
 		requested[name] = true
 	}
 
-	existing, _ := vars["gear_facts"].(map[string]any)
-	merged := make(map[string]any, len(existing)+len(f.Gather))
-	maps.Copy(merged, existing)
+	merged := make(map[string]any, len(a.existing)+len(a.gather))
+	maps.Copy(merged, a.existing)
 	for _, group := range factsGroups {
 		if !anyRequested(group.fields, requested) {
 			continue
 		}
 		values, err := group.read(ctx, conn)
+		var unread *FactsReadError
+		var unparsed *FactsParseError
+		if errors.As(err, &unread) || errors.As(err, &unparsed) {
+			return &exchange.TaskResponse{Type: exchange.Failed, Message: err.Error()}, nil
+		}
 		if err != nil {
-			return exchange.QueryResult{}, err
+			return nil, err
 		}
 		for name, value := range values {
 			if requested[name] {
@@ -141,7 +174,7 @@ func (f *Facts) Query(ctx context.Context, conn connection.Connection, vars map[
 		}
 	}
 
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing, Observed: merged}), nil
+	return &exchange.TaskResponse{Type: exchange.Validated, Fields: merged}, nil
 }
 
 func anyRequested(fields []string, requested map[string]bool) bool {
@@ -277,26 +310,10 @@ func runDiscovery(ctx context.Context, conn connection.Connection, command strin
 		return "", resp.Error
 	}
 	if resp.CommandResult == nil {
-		return "", &FactsParseError{Command: command, Output: ""}
+		return "", fmt.Errorf("facts: %s: missing command result", command)
 	}
 	if resp.CommandResult.RC != 0 {
 		return "", &FactsReadError{Command: command, Output: resp.CommandResult.Err}
 	}
 	return resp.CommandResult.Out, nil
-}
-
-func (f *Facts) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "facts", Method: "Create"}
-}
-
-func (f *Facts) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "facts", Method: "Modify"}
-}
-
-func (f *Facts) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "facts", Method: "Remove"}
-}
-
-func (f *Facts) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "facts", Method: "Execute"}
 }

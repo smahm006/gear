@@ -134,3 +134,15 @@ func TestRetry(t *testing.T) {
 		}
 	})
 }
+
+func TestActionIsolation(t *testing.T) {
+	m := &isolationModuleSpy{}
+	task := Task{Name: "t", Module: m, Retries: 1, OnFailure: exchange.Ignore}
+
+	Run(t.Context(), newHosts("solo"), []Task{task}, Options{Forks: 1}, func(TaskOutcome) {})
+
+	want := []string{"1:Query:1", "1:Execute:1", "2:Query:1", "2:Execute:1"}
+	if !slices.Equal(m.seen, want) {
+		t.Errorf("operations = %v, want %v - one fresh Action per attempt, shared by Query and Execute", m.seen, want)
+	}
+}

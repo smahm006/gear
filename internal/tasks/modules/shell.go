@@ -3,6 +3,8 @@ package modules
 import (
 	"context"
 	"errors"
+	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/secrets"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
@@ -40,37 +42,30 @@ func (s *Shell) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-func (s *Shell) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	cmd, err := templatex.Render(s.Cmd, vars)
-	if err != nil {
-		return exchange.QueryResult{}, err
+// NeedsConnection reports that commands run on the target.
+func (s *Shell) NeedsConnection() bool { return true }
+
+// Evaluate renders the command once, for both the preview and the execution.
+func (s *Shell) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	action := &shellAction{cmd: r.String("cmd", s.Cmd)}
+	if err := r.Err(); err != nil {
+		return nil, err
 	}
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution, Changes: []string{cmd}}), nil
+	return action, nil
 }
 
-func (s *Shell) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "shell", Method: "Create"}
+type shellAction struct {
+	engine.BaseAction
+	cmd string
 }
 
-func (s *Shell) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "shell", Method: "Modify"}
-}
-
-func (s *Shell) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "shell", Method: "Remove"}
+func (a *shellAction) Query(context.Context, connection.Connection) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution, Changes: []string{a.cmd}}), nil
 }
 
 // Execute reports nonzero exits as failures and successful commands as changes.
-func (s *Shell) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	cmd, err := templatex.Render(s.Cmd, vars)
-	if err != nil {
-		resp := exchange.NewTaskResponse()
-		resp.Type = exchange.Failed
-		resp.Error = err
-		return resp, err
-	}
-
-	resp := conn.Execute(ctx, cmd)
+func (a *shellAction) Execute(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error) {
+	resp := conn.Execute(ctx, a.cmd)
 	if resp.Error != nil {
 		return resp, resp.Error
 	}

@@ -23,12 +23,13 @@ func TestRunTaskDispatch(t *testing.T) {
 		{name: "needs modification dispatches modify", verdict: exchange.NeedsModification, wantCalls: []string{"Query", "Modify"}, wantType: exchange.Executed},
 		{name: "needs removal dispatches remove", verdict: exchange.NeedsRemoval, wantCalls: []string{"Query", "Remove"}, wantType: exchange.Executed},
 		{name: "execute dispatches execute", verdict: exchange.NeedsExecution, wantCalls: []string{"Query", "Execute"}, wantType: exchange.Executed},
+		{name: "passive dispatches passive", verdict: exchange.NeedsPassive, wantCalls: []string{"Query", "Passive"}, wantType: exchange.Executed},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &verdictModuleSpy{verdict: tc.verdict, respType: exchange.Executed}
 
-			_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, false)
+			_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m.action(nil), false)
 
 			if err != nil {
 				t.Fatalf("RunTask: %v", err)
@@ -45,7 +46,7 @@ func TestRunTaskDispatch(t *testing.T) {
 	t.Run("unknown verdict writes nothing", func(t *testing.T) {
 		m := &verdictModuleSpy{verdict: exchange.Request(99)}
 
-		_, _, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, false)
+		_, _, err := RunTask(t.Context(), connection.NewAbsent(), m.action(nil), false)
 
 		var unknown *exchange.UnknownVerdictError
 		if !errors.As(err, &unknown) {
@@ -59,26 +60,10 @@ func TestRunTaskDispatch(t *testing.T) {
 	t.Run("missing response is terminal", func(t *testing.T) {
 		m := &perHostModuleSpy{verdict: exchange.NeedsCreation}
 
-		_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, false)
+		_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m.action(nil), false)
 
 		if err == nil || resp != nil {
 			t.Errorf("RunTask = %+v, %v, want no response and an error", resp, err)
-		}
-	})
-
-	t.Run("passive verdict has no operation", func(t *testing.T) {
-		for _, check := range []bool{false, true} {
-			m := &verdictModuleSpy{verdict: exchange.NeedsPassive}
-
-			_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, check)
-
-			var unavailable *UnavailableVerdictError
-			if !errors.As(err, &unavailable) || resp != nil {
-				t.Errorf("check=%t: RunTask = %+v, %v, want *UnavailableVerdictError", check, resp, err)
-			}
-			if got := m.Calls(); !slices.Equal(got, []string{"Query"}) {
-				t.Errorf("check=%t: calls = %v, want only Query", check, got)
-			}
 		}
 	})
 
@@ -89,7 +74,7 @@ func TestRunTaskDispatch(t *testing.T) {
 			onQuery: func(context.Context) error { return boom },
 		}
 
-		_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, false)
+		_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m.action(nil), false)
 
 		if !errors.Is(err, boom) || resp != nil {
 			t.Errorf("RunTask = %+v, %v, want no response and %v", resp, err, boom)
@@ -118,7 +103,7 @@ func TestRunTaskCheckMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := &verdictModuleSpy{verdict: tc.verdict, changes: []string{"mode"}, observed: tc.observed}
 
-			req, resp, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, true)
+			req, resp, err := RunTask(t.Context(), connection.NewAbsent(), m.action(nil), true)
 
 			if err != nil {
 				t.Fatalf("RunTask: %v", err)
@@ -144,15 +129,15 @@ func TestRunTaskCheckMode(t *testing.T) {
 
 func TestRunTaskPassive(t *testing.T) {
 	t.Run("executes under check", func(t *testing.T) {
-		m := &passiveModuleSpy{verdictModuleSpy{verdict: exchange.NeedsExecution, respType: exchange.Modified}}
+		m := &verdictModuleSpy{verdict: exchange.NeedsPassive, respType: exchange.Modified}
 
-		_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, true)
+		_, resp, err := RunTask(t.Context(), connection.NewAbsent(), m.action(nil), true)
 
 		if err != nil {
 			t.Fatalf("RunTask: %v", err)
 		}
-		if got := m.Calls(); !slices.Equal(got, []string{"Query", "Execute"}) {
-			t.Errorf("calls = %v, want [Query Execute]", got)
+		if got := m.Calls(); !slices.Equal(got, []string{"Query", "Passive"}) {
+			t.Errorf("calls = %v, want [Query Passive]", got)
 		}
 		if resp.Type != exchange.Modified || resp.CheckMode {
 			t.Errorf("response type = %v, check mode = %v, want the module's own Modified response", resp.Type, resp.CheckMode)
@@ -178,7 +163,7 @@ func TestQueryFailure(t *testing.T) {
 			result := exchange.NewQueryFailure(failure)
 			m := &verdictModuleSpy{result: &result}
 
-			req, resp, err := RunTask(t.Context(), connection.NewAbsent(), m, nil, tc.check)
+			req, resp, err := RunTask(t.Context(), connection.NewAbsent(), m.action(nil), tc.check)
 
 			if err != nil || req != nil || resp == nil {
 				t.Fatalf("RunTask = %+v, %+v, %v, want only a response", req, resp, err)

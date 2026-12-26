@@ -4,26 +4,16 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
 )
 
-// UnavailableVerdictError reports a verdict that no module operation serves.
-type UnavailableVerdictError struct {
-	Verdict exchange.Request
-}
-
-func (e *UnavailableVerdictError) Error() string {
-	return fmt.Sprintf("engine: no operation for query verdict %v", e.Verdict)
-}
-
 // RunTask returns the query verdict and the outcome. In check mode it previews
-// the action unless the module is passive. A failed query has no verdict and
+// the action unless the verdict is passive. A failed query has no verdict and
 // reaches no action in either mode.
-func RunTask(ctx context.Context, conn connection.Connection, m Module, vars map[string]interface{}, checkMode bool) (*exchange.TaskRequest, *exchange.TaskResponse, error) {
-	result, err := m.Query(ctx, conn, vars)
+func RunTask(ctx context.Context, conn connection.Connection, action Action, checkMode bool) (*exchange.TaskRequest, *exchange.TaskResponse, error) {
+	result, err := action.Query(ctx, conn)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -41,13 +31,10 @@ func RunTask(ctx context.Context, conn connection.Connection, m Module, vars map
 		resp.Assignments = nil
 		return nil, &resp, nil
 	}
-	if req.Type == exchange.NeedsPassive {
-		return req, nil, &UnavailableVerdictError{Verdict: req.Type}
-	}
-	if checkMode && !Passive(m) {
+	if checkMode && req.Type != exchange.NeedsPassive {
 		return req, checkResponse(req, true), nil
 	}
-	resp, err := dispatch(ctx, conn, m, req, vars)
+	resp, err := dispatch(ctx, conn, action, req)
 	if err == nil {
 		if resp == nil {
 			return req, nil, errors.New("module returned no response")
@@ -75,21 +62,23 @@ func checkResponse(req *exchange.TaskRequest, checkMode bool) *exchange.TaskResp
 	return resp
 }
 
-// dispatch calls the one module method named by req.Type. NeedsNothing needs
-// no call at all - there is nothing to create, modify or remove.
-func dispatch(ctx context.Context, conn connection.Connection, m Module, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
+// dispatch calls the one operation named by req.Type. NeedsNothing needs no
+// call at all - there is nothing left to do.
+func dispatch(ctx context.Context, conn connection.Connection, action Action, req *exchange.TaskRequest) (*exchange.TaskResponse, error) {
 	switch req.Type {
 	case exchange.NeedsNothing:
 		return checkResponse(req, false), nil
 	case exchange.NeedsCreation:
-		return m.Create(ctx, conn, req, vars)
+		return action.Create(ctx, conn)
 	case exchange.NeedsModification:
-		return m.Modify(ctx, conn, req, vars)
+		return action.Modify(ctx, conn)
 	case exchange.NeedsRemoval:
-		return m.Remove(ctx, conn, req, vars)
+		return action.Remove(ctx, conn)
 	case exchange.NeedsExecution:
-		return m.Execute(ctx, conn, req, vars)
+		return action.Execute(ctx, conn)
+	case exchange.NeedsPassive:
+		return action.Passive(ctx, conn)
 	default:
-		return nil, &UnavailableVerdictError{Verdict: req.Type}
+		return nil, &exchange.UnknownVerdictError{Verdict: req.Type}
 	}
 }

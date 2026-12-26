@@ -145,6 +145,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 		step := engine.Task{
 			Name: t.Name, Role: role, Module: t.Module, Save: t.Save,
 			Handlers: t.handlerDispatcher(rs, targets),
+			Kind:     t.kind, Secrets: rs.Secrets,
 			Report: func(out *engine.TaskOutcome, vars map[string]any) error {
 				return t.Report.apply(out, vars, notifies)
 			},
@@ -164,6 +165,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 			}
 		} else {
 			step.Prepare = prepare
+			step.Connect = connect
 			step.Admit = func(ctx context.Context, h *engine.Host, item any) (func(), error) {
 				banner()
 				return t.admit(ctx, rs, h, targets[h.Name], item)
@@ -246,7 +248,7 @@ func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars ma
 	return rs.ConnectionCache.For(host), name, nil
 }
 
-// admit locks exactly the target that prepare will dial under the fork cap.
+// admit locks exactly the target that connect will dial under the fork cap.
 func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any) (func(), error) {
 	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, t.scope, rs.Status.Hosts[h.Name])
 	vars, ready, err := t.resolveVars(rs, h, item, sudo)
@@ -258,33 +260,37 @@ func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, ow
 		return func() {}, nil
 	}
 	h.Vars = vars
-	// Passive tasks still validate delegation and expose the target name.
+	// Connection-free tasks still validate delegation and expose the target name.
 	target, _, err := t.resolveTarget(rs, own, vars)
 	if err != nil {
 		return nil, err
 	}
-	if engine.Passive(t.Module) {
+	if !t.Module.NeedsConnection() {
 		return func() {}, nil
 	}
 	h.Target = target
 	return target.Admit(ctx)
 }
 
-func prepare(ctx context.Context, h *engine.Host) (bool, error) {
-	if h.Vars == nil {
-		return false, nil
-	}
+// prepare reports whether admit found the task's condition true.
+func prepare(_ context.Context, h *engine.Host) (bool, error) {
+	return h.Vars != nil, nil
+}
+
+// connect dials the admitted target. A task without one gets a connection that
+// rejects every command.
+func connect(ctx context.Context, h *engine.Host) error {
 	if h.Target == nil {
 		h.Conn = connection.NewAbsent()
-		return true, nil
+		return nil
 	}
 	sudo := h.Vars["gear_sudo"].(string)
 	conn, err := h.Target.Connect(ctx, sudo)
 	if err != nil {
-		return false, &connectError{err}
+		return &connectError{err}
 	}
 	h.Conn = conn
-	return true, nil
+	return nil
 }
 
 // UnknownDelegateError reports an undeclared delegation target.

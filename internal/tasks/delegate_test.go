@@ -12,6 +12,7 @@ func TestDelegation(t *testing.T) {
 	t.Run("scoped to one task", func(t *testing.T) {
 		rs := newTestRunState(t, &eventSinkSpy{}, "origin")
 		addDelegateHost(rs, "worker")
+		rs.Inventory.Hosts["worker"].Variables["gear_sudo"] = "deployer"
 		module := &recordingModuleSpy{}
 		ts := Tasks{{Module: module, With: &modules.With{DelegateTo: "worker"}}, {Module: module}}
 
@@ -24,6 +25,9 @@ func TestDelegation(t *testing.T) {
 		}
 		if got := module.queried[0]["gear_delegate_host"]; got != "worker" {
 			t.Errorf("first task's delegate = %v, want worker", got)
+		}
+		if got := module.queried[0]["gear_sudo"]; got != "deployer" {
+			t.Errorf("first task's sudo = %v, want the delegate's", got)
 		}
 		if got, ok := module.queried[1]["gear_delegate_host"]; ok {
 			t.Errorf("second task's delegate = %v, want none", got)

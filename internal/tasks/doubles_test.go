@@ -2,6 +2,8 @@ package tasks
 
 import (
 	"context"
+	"github.com/smahm006/gear/internal/secrets"
+	"github.com/smahm006/gear/internal/templatex"
 	"os"
 	"path/filepath"
 	"sync"
@@ -42,20 +44,19 @@ type failingModuleStub struct {
 	failErr error
 }
 
-func (m *failingModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
+func (m *failingModuleStub) NeedsConnection() bool { return true }
+
+func (m *failingModuleStub) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	return m.action(nil), nil
 }
-func (m *failingModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, m.failErr
-}
-func (m *failingModuleStub) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, m.failErr
-}
-func (m *failingModuleStub) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, m.failErr
-}
-func (m *failingModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, m.failErr
+
+func (m *failingModuleStub) action(_ map[string]any) engine.Action {
+	return actionStub{
+		query: verdictQuery(exchange.NeedsExecution),
+		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
+			return nil, m.failErr
+		},
+	}
 }
 
 // flakyModuleStub fails its first fails Execute calls, then succeeds. A real
@@ -65,33 +66,44 @@ type flakyModuleStub struct {
 	calls int
 }
 
-func (m *flakyModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
+func (m *flakyModuleStub) NeedsConnection() bool { return true }
+
+func (m *flakyModuleStub) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	return m.action(nil), nil
 }
-func (m *flakyModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.Execute(ctx, conn, req, vars)
-}
-func (m *flakyModuleStub) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.Execute(ctx, conn, req, vars)
-}
-func (m *flakyModuleStub) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.Execute(ctx, conn, req, vars)
-}
-func (m *flakyModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	m.calls++
-	resp := exchange.NewTaskResponse()
-	if m.calls <= m.fails {
-		resp.Type = exchange.Failed
-		resp.Message = "not yet"
-		return resp, nil
+
+func (m *flakyModuleStub) action(_ map[string]any) engine.Action {
+	return actionStub{
+		query: verdictQuery(exchange.NeedsExecution),
+		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
+			m.calls++
+			resp := exchange.NewTaskResponse()
+			if m.calls <= m.fails {
+				resp.Type = exchange.Failed
+				resp.Message = "not yet"
+				return resp, nil
+			}
+			resp.Type = exchange.Executed
+			return resp, nil
+		},
 	}
-	resp.Type = exchange.Executed
-	return resp, nil
 }
 
 // matchedModuleStub always reports IsMatched - a no-op task, used where the
 // test only cares about the banner or the host fan-out, not the verdict.
 type matchedModuleStub struct{}
+
+func (m matchedModuleStub) NeedsConnection() bool { return true }
+
+func (m matchedModuleStub) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	return m.action(nil), nil
+}
+
+func (m matchedModuleStub) action(_ map[string]any) engine.Action {
+	return actionStub{
+		query: verdictQuery(exchange.NeedsNothing),
+	}
+}
 
 func (matchedModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
 	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), nil
@@ -117,23 +129,22 @@ type recordingModuleSpy struct {
 	queried []map[string]interface{}
 }
 
-func (m *recordingModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	m.mu.Lock()
-	m.queried = append(m.queried, vars)
-	m.mu.Unlock()
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), nil
+func (m *recordingModuleSpy) NeedsConnection() bool { return true }
+
+func (m *recordingModuleSpy) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	vars, _ := r.Value("vars", "{{.}}").(map[string]any)
+	return m.action(vars), nil
 }
-func (m *recordingModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *recordingModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *recordingModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *recordingModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
+
+func (m *recordingModuleSpy) action(vars map[string]any) engine.Action {
+	return actionStub{
+		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
+			m.mu.Lock()
+			m.queried = append(m.queried, vars)
+			m.mu.Unlock()
+			return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), nil
+		},
+	}
 }
 
 // previewModuleStub predicts changes without touching the filesystem.
@@ -141,20 +152,21 @@ type previewModuleStub struct {
 	verdict exchange.Request
 }
 
-func (m *previewModuleStub) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict, Changes: []string{"mode"}}), nil
+func (m *previewModuleStub) NeedsConnection() bool { return true }
+
+func (m *previewModuleStub) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	return m.action(nil), nil
 }
-func (m *previewModuleStub) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("mutating dispatch under --check")
-}
-func (m *previewModuleStub) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("mutating dispatch under --check")
-}
-func (m *previewModuleStub) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("mutating dispatch under --check")
-}
-func (m *previewModuleStub) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("mutating dispatch under --check")
+
+func (m *previewModuleStub) action(_ map[string]any) engine.Action {
+	return actionStub{
+		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
+			return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict, Changes: []string{"mode"}}), nil
+		},
+		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
+			panic("mutating dispatch under --check")
+		},
+	}
 }
 
 // concurrencyModuleSpy measures peak concurrent executions. Run it inside
@@ -166,21 +178,29 @@ type concurrencyModuleSpy struct {
 	maxInside int
 }
 
-func (m *concurrencyModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
+func (m *concurrencyModuleSpy) NeedsConnection() bool { return true }
+
+func (m *concurrencyModuleSpy) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	return m.action(nil), nil
 }
-func (m *concurrencyModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	m.mu.Lock()
-	m.inside++
-	m.maxInside = max(m.maxInside, m.inside)
-	m.mu.Unlock()
-	time.Sleep(time.Second)
-	m.mu.Lock()
-	m.inside--
-	m.mu.Unlock()
-	resp := exchange.NewTaskResponse()
-	resp.Type = exchange.Executed
-	return resp, nil
+
+func (m *concurrencyModuleSpy) action(_ map[string]any) engine.Action {
+	return actionStub{
+		query: verdictQuery(exchange.NeedsExecution),
+		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
+			m.mu.Lock()
+			m.inside++
+			m.maxInside = max(m.maxInside, m.inside)
+			m.mu.Unlock()
+			time.Sleep(time.Second)
+			m.mu.Lock()
+			m.inside--
+			m.mu.Unlock()
+			resp := exchange.NewTaskResponse()
+			resp.Type = exchange.Executed
+			return resp, nil
+		},
+	}
 }
 
 // installSudoSpy puts a sudo on PATH that prints its arguments, one per line,
@@ -203,46 +223,49 @@ type passiveModule struct {
 	conns   []connection.Connection
 }
 
-func (m *passiveModule) Passive() bool { return true }
+func (m *passiveModule) NeedsConnection() bool { return false }
 
-func (m *passiveModule) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	m.conns = append(m.conns, conn)
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict}), nil
-}
-
-func (m *passiveModule) act(conn connection.Connection) (*exchange.TaskResponse, error) {
-	m.conns = append(m.conns, conn)
-	resp := exchange.NewTaskResponse()
-	resp.Type = m.resp
-	return resp, nil
+func (m *passiveModule) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	return m.action(nil), nil
 }
 
-func (m *passiveModule) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.act(conn)
-}
-func (m *passiveModule) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.act(conn)
-}
-func (m *passiveModule) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.act(conn)
-}
-func (m *passiveModule) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return m.act(conn)
+func (m *passiveModule) action(_ map[string]any) engine.Action {
+	return actionStub{
+		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
+			m.conns = append(m.conns, conn)
+			return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict}), nil
+		},
+		act: func(ctx context.Context, conn connection.Connection, _ string) (*exchange.TaskResponse, error) {
+			m.conns = append(m.conns, conn)
+			resp := exchange.NewTaskResponse()
+			resp.Type = m.resp
+			return resp, nil
+		},
+	}
 }
 
 // queryStub returns a fixed verdict with an observed original state, or the
 // failure when one is set.
 type queryStub struct {
-	engine.Module
 	verdict exchange.Request
 	failure *exchange.TaskResponse
 }
 
-func (m queryStub) Query(context.Context, connection.Connection, map[string]any) (exchange.QueryResult, error) {
-	if m.failure != nil {
-		return exchange.NewQueryFailure(m.failure), nil
+func (m queryStub) NeedsConnection() bool { return true }
+
+func (m queryStub) Evaluate(_ *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	return m.action(nil), nil
+}
+
+func (m queryStub) action(_ map[string]any) engine.Action {
+	return actionStub{
+		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
+			if m.failure != nil {
+				return exchange.NewQueryFailure(m.failure), nil
+			}
+			return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict, Observed: map[string]any{"state": "original"}}), nil
+		},
 	}
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: m.verdict, Observed: map[string]any{"state": "original"}}), nil
 }
 
 // A slow host waits for a different host to enter the following task.
@@ -251,6 +274,55 @@ type barrierModule struct {
 	query func(context.Context, map[string]any) error
 }
 
-func (m barrierModule) Query(ctx context.Context, _ connection.Connection, vars map[string]any) (exchange.QueryResult, error) {
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), m.query(ctx, vars)
+func (m barrierModule) NeedsConnection() bool { return true }
+
+func (m barrierModule) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	vars, _ := r.Value("vars", "{{.}}").(map[string]any)
+	return m.action(vars), nil
+}
+
+func (m barrierModule) action(vars map[string]any) engine.Action {
+	return actionStub{
+		query: func(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
+			return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsNothing}), m.query(ctx, vars)
+		},
+	}
+}
+
+// actionStub adapts a module double to one attempt. Every mutating and passive
+// operation calls act with its own name.
+type actionStub struct {
+	query func(context.Context, connection.Connection) (exchange.QueryResult, error)
+	act   func(context.Context, connection.Connection, string) (*exchange.TaskResponse, error)
+}
+
+func (a actionStub) Query(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error) {
+	return a.query(ctx, conn)
+}
+
+func (a actionStub) Create(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error) {
+	return a.act(ctx, conn, "Create")
+}
+
+func (a actionStub) Modify(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error) {
+	return a.act(ctx, conn, "Modify")
+}
+
+func (a actionStub) Remove(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error) {
+	return a.act(ctx, conn, "Remove")
+}
+
+func (a actionStub) Execute(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error) {
+	return a.act(ctx, conn, "Execute")
+}
+
+func (a actionStub) Passive(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error) {
+	return a.act(ctx, conn, "Passive")
+}
+
+// verdictQuery answers every query with the same verdict.
+func verdictQuery(verdict exchange.Request) func(context.Context, connection.Connection) (exchange.QueryResult, error) {
+	return func(context.Context, connection.Connection) (exchange.QueryResult, error) {
+		return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: verdict}), nil
+	}
 }

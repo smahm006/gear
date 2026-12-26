@@ -2,6 +2,7 @@ package tasks
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -82,6 +83,40 @@ func TestPassiveTasks(t *testing.T) {
 			}
 			if echoes != tc.echoes || debugs != tc.debugs {
 				t.Errorf("echoes=%d debugs=%d, want %d and %d", echoes, debugs, tc.echoes, tc.debugs)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name, doc string
+		failures  []string
+	}{
+		{
+			name:     "invalid parameter never dials",
+			doc:      "- !shell {cmd: 'echo hunter2 {{ .missing }}'}",
+			failures: []string{`shell: failed to resolve parameter "cmd": undefined variable "missing"`},
+		},
+		{name: "false condition never evaluates", doc: "- !shell {cmd: '{{ .missing }}', with: {condition: 'false'}}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &eventSinkSpy{}
+			rs := unreachableRunState(t, sink)
+			ts := mustDecodeTasks(t, tc.doc)
+
+			_ = ts.Run(t.Context(), rs)
+			rs.Stop()
+
+			var failures []string
+			for _, event := range sink.events() {
+				switch e := event.(type) {
+				case events.HostConnectFailed:
+					t.Errorf("dialled the target: %v", e.Err)
+				case events.TaskFailed:
+					failures = append(failures, e.Message)
+				}
+			}
+			if !slices.Equal(failures, tc.failures) {
+				t.Errorf("failures = %q, want %q", failures, tc.failures)
 			}
 		})
 	}

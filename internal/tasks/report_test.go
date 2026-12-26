@@ -253,17 +253,41 @@ func TestReportOutcome(t *testing.T) {
 		})
 	}
 
-	t.Run("cleared failure keeps facts", func(t *testing.T) {
-		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
-		resp := &exchange.TaskResponse{Type: exchange.Validated, Fields: map[string]any{"arch": "partial"}}
+	for _, tc := range []struct {
+		name  string
+		check bool
+	}{
+		{name: "cleared failure keeps facts"},
+		{name: "cleared preview keeps facts", check: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// The kernel read succeeds before the hostname read fails.
+			dir := t.TempDir()
+			for name, script := range map[string]string{"uname": "echo 'Linux 6.1 x86_64'", "hostname": "exit 1"} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", dir+":/usr/bin:/bin")
+			rs := newTestRunState(t, &eventSinkSpy{}, "localhost")
+			rs.ParsedFlags.CheckMode = tc.check
+			rs.Runtime["localhost"]["gear_facts"] = map[string]any{"hostname": "earlier"}
+			ts := mustDecodeTasks(t, "- !facts {gather: [hostname, arch], report: {failed: false}, save: result}")
 
-		commitUpdates(rs, engine.TaskOutcome{Host: "localhost", Module: &modules.Facts{}, Response: resp})
-		rs.Stop()
+			err := ts.Run(t.Context(), rs)
 
-		if got, ok := rs.Runtime["localhost"]["gear_facts"]; ok {
-			t.Errorf("gear_facts = %v, want untouched without a successful query", got)
-		}
-	})
+			if err != nil {
+				t.Fatal(err)
+			}
+			facts := rs.Runtime["localhost"]["gear_facts"].(map[string]any)
+			if len(facts) != 1 || facts["hostname"] != "earlier" {
+				t.Errorf("gear_facts = %v, want the last complete map", facts)
+			}
+			if got := rs.Runtime["localhost"]["result"].(map[string]any); got["failed"] != false || got["arch"] != nil {
+				t.Errorf("result = %v, want the failure cleared and no partial facts", got)
+			}
+		})
+	}
 
 	t.Run("missing changed field", func(t *testing.T) {
 		rs := newTestRunState(t, &eventSinkSpy{}, "localhost")

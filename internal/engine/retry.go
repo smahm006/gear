@@ -2,12 +2,14 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
-// runAttempts repeats preparation, query and action after a failed response.
+// runAttempts repeats preparation, evaluation, query and action after a failed response.
 // Release capacity before sleeping. Go errors are terminal.
 func (t Task) runAttempts(ctx context.Context, h Host, check bool, sem capacity, item any) TaskOutcome {
 	out := TaskOutcome{Host: h.Name, Task: t.Name, Role: t.Role, Save: t.Save, Module: t.Module}
@@ -74,7 +76,8 @@ func (t Task) admit(ctx context.Context, h *Host, item any) (func(), error) {
 	return t.Admit(ctx, h, item)
 }
 
-// attempt executes one admitted operation. A false condition never queries.
+// attempt executes one admitted operation with a fresh Action. A false
+// condition never evaluates one.
 func (t Task) attempt(ctx context.Context, h *Host, check bool, out *TaskOutcome) error {
 	if t.Prepare != nil {
 		ready, err := t.Prepare(ctx, h)
@@ -86,8 +89,20 @@ func (t Task) attempt(ctx context.Context, h *Host, check bool, out *TaskOutcome
 			return nil
 		}
 	}
-	var err error
-	out.Request, out.Response, err = RunTask(ctx, h.Conn, t.Module, h.Vars, check)
+	resolver := templatex.NewResolver(t.Kind, h.Vars, t.Secrets)
+	action, err := t.Module.Evaluate(resolver, t.Secrets)
+	if err != nil {
+		return err
+	}
+	if action == nil {
+		return errors.New("module returned no action")
+	}
+	if t.Connect != nil {
+		if err := t.Connect(ctx, h); err != nil {
+			return err
+		}
+	}
+	out.Request, out.Response, err = RunTask(ctx, h.Conn, action, check)
 	return err
 }
 

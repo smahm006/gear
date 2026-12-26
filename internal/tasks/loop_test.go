@@ -1,11 +1,13 @@
 package tasks
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
 
 	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/tasks/modules"
 	"github.com/smahm006/gear/internal/templatex"
 )
 
@@ -128,6 +130,33 @@ func TestLoopScope(t *testing.T) {
 
 		if want := `task "after": no live hosts remain`; err == nil || err.Error() != want {
 			t.Errorf("Run = %v, want %q from the undefined item", err, want)
+		}
+	})
+
+	t.Run("each attempt starts from fresh nested data", func(t *testing.T) {
+		rs := newTestRunState(t, &eventSinkSpy{}, "solo")
+		rs.Status.HostVariables["solo"]["config"] = map[string]any{"state": "original"}
+		var seen []any
+		module := barrierModule{query: func(_ context.Context, vars map[string]any) error {
+			config := vars["config"].(map[string]any)
+			seen = append(seen, config["state"])
+			config["state"] = "changed by " + vars["item"].(string)
+			return nil
+		}}
+		task := &Task{
+			Module: module,
+			With:   &modules.With{Items: &modules.ItemsSpec{Literal: []any{"a", "b"}}},
+			And:    &modules.And{Retry: 1, Errors: modules.ErrorsIgnore},
+			Report: &Report{Failed: mustCondition(t, "true")},
+		}
+
+		err := task.Run(t.Context(), rs)
+
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if want := []any{"original", "original", "original", "original"}; !slices.Equal(seen, want) {
+			t.Errorf("state seen by each attempt = %v, want %v", seen, want)
 		}
 	})
 

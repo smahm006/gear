@@ -107,23 +107,17 @@ func TestAssertExecute(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := mustDecodeAssert(t, tt.doc)
-			passive := m.Passive()
 
-			result, err := m.Query(t.Context(), connection.NewAbsent(), nil)
-			if err != nil {
-				t.Fatalf("Query: %v", err)
-			}
-			req, _, err := result.Resolve()
-			if err != nil {
-				t.Fatalf("Resolve: %v", err)
-			}
-			resp := execAssert(t, m, tt.vars)
+			req, resp, err := runModule(t, m, connection.NewAbsent(), tt.vars)
 
-			if !passive {
-				t.Error("Passive() = false, want true")
+			if err != nil {
+				t.Fatalf("runModule: %v", err)
 			}
-			if req.Type != exchange.NeedsExecution {
-				t.Errorf("request type = %v, want Execute", req.Type)
+			if m.NeedsConnection() {
+				t.Error("NeedsConnection() = true, want false")
+			}
+			if req.Type != exchange.NeedsPassive {
+				t.Errorf("request type = %v, want passive", req.Type)
 			}
 			if m.Selector != tt.selector || len(m.Conditions) != tt.conditions {
 				t.Errorf("decoded %q with %d conditions, want %q with %d", m.Selector, len(m.Conditions), tt.selector, tt.conditions)

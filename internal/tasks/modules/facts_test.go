@@ -39,26 +39,22 @@ func TestFactsQuery(t *testing.T) {
 			"fqdn":             "web01.example.com",
 		}
 
-		result, err := m.Query(t.Context(), conn, nil)
+		req, resp, err := runModule(t, m, conn, nil)
 
 		if err != nil {
-			t.Fatalf("Query: %v", err)
-		}
-		req, _, err := result.Resolve()
-		if err != nil {
-			t.Fatalf("Resolve: %v", err)
+			t.Fatalf("runModule: %v", err)
 		}
 		if len(m.Gather) != 10 {
 			t.Errorf("Gather = %v, want every field", m.Gather)
 		}
-		if req.Type != exchange.NeedsNothing {
-			t.Errorf("Type = %v, want NeedsNothing", req.Type)
+		if req.Type != exchange.NeedsPassive {
+			t.Errorf("Type = %v, want NeedsPassive", req.Type)
 		}
 		if !slices.Equal(conn.commands, []string{"uname -srm", "cat /etc/os-release", "hostname", "hostname -f"}) {
 			t.Errorf("commands = %v, want one read per source", conn.commands)
 		}
-		if !maps.Equal(req.Observed, want) {
-			t.Errorf("Observed = %#v, want %#v", req.Observed, want)
+		if !maps.Equal(resp.Fields, want) {
+			t.Errorf("Fields = %#v, want %#v", resp.Fields, want)
 		}
 	})
 
@@ -66,14 +62,10 @@ func TestFactsQuery(t *testing.T) {
 		conn := newDebianConn()
 		m := mustDecodeFacts(t, "facts:\n  gather: [arch, hostname]\n")
 
-		result, err := m.Query(t.Context(), conn, nil)
+		_, resp, err := runModule(t, m, conn, nil)
 
 		if err != nil {
-			t.Fatalf("Query: %v", err)
-		}
-		req, _, err := result.Resolve()
-		if err != nil {
-			t.Fatalf("Resolve: %v", err)
+			t.Fatalf("runModule: %v", err)
 		}
 		if !slices.Equal(m.Gather, []string{"arch", "hostname"}) {
 			t.Errorf("Gather = %v, want [arch hostname]", m.Gather)
@@ -81,8 +73,8 @@ func TestFactsQuery(t *testing.T) {
 		if !slices.Equal(conn.commands, []string{"uname -srm", "hostname"}) {
 			t.Errorf("commands = %v, want exactly uname and hostname", conn.commands)
 		}
-		if want := map[string]interface{}{"arch": "x86_64", "hostname": "web01"}; !maps.Equal(req.Observed, want) {
-			t.Errorf("Observed = %#v, want %#v", req.Observed, want)
+		if want := map[string]interface{}{"arch": "x86_64", "hostname": "web01"}; !maps.Equal(resp.Fields, want) {
+			t.Errorf("Fields = %#v, want %#v", resp.Fields, want)
 		}
 	})
 
@@ -93,33 +85,50 @@ func TestFactsQuery(t *testing.T) {
 			"gear_facts": map[string]interface{}{"arch": "x86_64", "hostname": "stale"},
 		}
 
-		result, err := m.Query(t.Context(), conn, vars)
+		_, resp, err := runModule(t, m, conn, vars)
 
 		if err != nil {
-			t.Fatalf("Query: %v", err)
+			t.Fatalf("runModule: %v", err)
 		}
-		req, _, err := result.Resolve()
-		if err != nil {
-			t.Fatalf("Resolve: %v", err)
+		if resp.Fields["arch"] != "x86_64" {
+			t.Errorf("Fields[arch] = %v, want the previously gathered value retained", resp.Fields["arch"])
 		}
-		if req.Observed["arch"] != "x86_64" {
-			t.Errorf("Observed[arch] = %v, want the previously gathered value retained", req.Observed["arch"])
+		if resp.Fields["hostname"] != "web01" {
+			t.Errorf("Fields[hostname] = %v, want the refreshed value", resp.Fields["hostname"])
 		}
-		if req.Observed["hostname"] != "web01" {
-			t.Errorf("Observed[hostname] = %v, want the refreshed value", req.Observed["hostname"])
+		if got := vars["gear_facts"].(map[string]any)["hostname"]; got != "stale" {
+			t.Errorf("gear_facts.hostname = %v, want the attempt's variables untouched", got)
 		}
 	})
 
-	t.Run("failed read", func(t *testing.T) {
-		conn := newDebianConn()
-		command, _ := commands.Uname()
-		conn.fail = map[string]string{command: "uname: command not found"}
-		m := mustDecodeFacts(t, "facts:\n  gather: [arch]\n")
+	uname, _ := commands.Uname()
+	hostname, _ := commands.Hostname()
+	for _, tc := range []struct {
+		name     string
+		conn     *debianConnFake
+		terminal bool
+	}{
+		{name: "later read exits nonzero", conn: &debianConnFake{fail: map[string]string{hostname: "denied"}}},
+		{name: "unparsable output", conn: &debianConnFake{out: map[string]string{uname: "Linux\n"}}},
+		{name: "missing command result", conn: &debianConnFake{missing: uname}, terminal: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := mustDecodeFacts(t, "facts:\n  gather: [arch, hostname]\n")
 
-		_, err := m.Query(t.Context(), conn, nil)
+			_, resp, err := runModule(t, m, tc.conn, nil)
 
-		if err == nil {
-			t.Fatal("Query: want an error from the failed read")
-		}
-	})
+			if tc.terminal {
+				if err == nil {
+					t.Fatal("runModule: want a terminal error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("runModule: %v", err)
+			}
+			if resp.Type != exchange.Failed || resp.Message == "" || resp.Fields != nil {
+				t.Errorf("response = %+v, want a described failure without partial facts", resp)
+			}
+		})
+	}
 }

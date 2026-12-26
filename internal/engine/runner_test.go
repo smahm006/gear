@@ -185,6 +185,23 @@ func TestAdmission(t *testing.T) {
 		})
 	})
 
+	t.Run("releases after failed evaluation", func(t *testing.T) {
+		released := 0
+		task := Task{Name: "t", Module: &hostRoutedModuleStub{byHost: map[string]Module{}}, Admit: func(context.Context, *Host, any) (func(), error) {
+			return func() { released++ }, nil
+		}}
+		sem := newCapacity(1)
+
+		out := task.run(t.Context(), Host{Name: "h"}, false, sem, nil)
+
+		if out.Err == nil || released != 1 {
+			t.Errorf("err = %v, releases = %d, want an evaluation error and the target released", out.Err, released)
+		}
+		if len(sem) != 0 {
+			t.Errorf("forks held = %d, want none", len(sem))
+		}
+	})
+
 	t.Run("error stops without retry", func(t *testing.T) {
 		boom := errors.New("admit boom")
 		module := &countingModuleSpy{}

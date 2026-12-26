@@ -3,6 +3,8 @@ package engine_test
 import (
 	"context"
 	"fmt"
+	"github.com/smahm006/gear/internal/secrets"
+	"github.com/smahm006/gear/internal/templatex"
 	"maps"
 	"runtime"
 	"slices"
@@ -89,12 +91,28 @@ type persistentFailureModuleSpy struct {
 	active, peak int
 }
 
-func (m *persistentFailureModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+func (m *persistentFailureModuleSpy) NeedsConnection() bool { return true }
+
+func (m *persistentFailureModuleSpy) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	host, _ := r.Lookup("vars", "host").(string)
+	if err := r.Err(); err != nil {
+		return nil, err
+	}
+	return &persistentFailureActionSpy{module: m, host: host}, nil
+}
+
+type persistentFailureActionSpy struct {
+	engine.BaseAction
+	module *persistentFailureModuleSpy
+	host   string
+}
+
+func (a *persistentFailureActionSpy) Query(context.Context, connection.Connection) (exchange.QueryResult, error) {
 	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
-func (m *persistentFailureModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	host, _ := vars["host"].(string)
+func (a *persistentFailureActionSpy) Execute(context.Context, connection.Connection) (*exchange.TaskResponse, error) {
+	m, host := a.module, a.host
 	m.mu.Lock()
 	m.active++
 	m.peak = max(m.peak, m.active)
@@ -118,16 +136,6 @@ func (m *persistentFailureModuleSpy) Execute(ctx context.Context, conn connectio
 	}
 	resp.Type = exchange.Executed
 	return resp, nil
-}
-
-func (m *persistentFailureModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *persistentFailureModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *persistentFailureModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
 }
 
 func TestFiftyHostsWithRetries(t *testing.T) {
@@ -229,22 +237,28 @@ type scaleCountingModuleSpy struct {
 	calls map[string]int
 }
 
-func (m *scaleCountingModuleSpy) Count() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	total := 0
-	for _, n := range m.calls {
-		total += n
+func (m *scaleCountingModuleSpy) NeedsConnection() bool { return true }
+
+func (m *scaleCountingModuleSpy) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	host, _ := r.Lookup("vars", "host").(string)
+	if err := r.Err(); err != nil {
+		return nil, err
 	}
-	return total
+	return &scaleCountingActionSpy{module: m, host: host}, nil
 }
 
-func (m *scaleCountingModuleSpy) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
+type scaleCountingActionSpy struct {
+	engine.BaseAction
+	module *scaleCountingModuleSpy
+	host   string
+}
+
+func (a *scaleCountingActionSpy) Query(context.Context, connection.Connection) (exchange.QueryResult, error) {
 	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
 }
 
-func (m *scaleCountingModuleSpy) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	host, _ := vars["host"].(string)
+func (a *scaleCountingActionSpy) Execute(context.Context, connection.Connection) (*exchange.TaskResponse, error) {
+	m, host := a.module, a.host
 	m.mu.Lock()
 	if m.calls == nil {
 		m.calls = make(map[string]int)
@@ -256,12 +270,12 @@ func (m *scaleCountingModuleSpy) Execute(ctx context.Context, conn connection.Co
 	return resp, nil
 }
 
-func (m *scaleCountingModuleSpy) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *scaleCountingModuleSpy) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
-}
-func (m *scaleCountingModuleSpy) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	panic("not used")
+func (m *scaleCountingModuleSpy) Count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	total := 0
+	for _, n := range m.calls {
+		total += n
+	}
+	return total
 }

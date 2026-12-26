@@ -1,9 +1,9 @@
 package modules
 
 import (
-	"context"
+	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/secrets"
 
-	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/yamlx"
@@ -36,34 +36,14 @@ func (e *Echo) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// Passive allows local messages during check mode.
-func (e *Echo) Passive() bool { return true }
+// NeedsConnection reports that messages are local.
+func (e *Echo) NeedsConnection() bool { return false }
 
-// Query requests presentation on every run.
-func (e *Echo) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
-}
-
-func (e *Echo) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "echo", Method: "Create"}
-}
-
-func (e *Echo) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "echo", Method: "Modify"}
-}
-
-func (e *Echo) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "echo", Method: "Remove"}
-}
-
-// Execute renders the message without changing host state.
-func (e *Echo) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	message, err := templatex.Render(e.Msg, vars)
-	if err != nil {
+// Evaluate renders the message.
+func (e *Echo) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	message := r.String("msg", e.Msg)
+	if err := r.Err(); err != nil {
 		return nil, err
 	}
-	resp := exchange.NewTaskResponse()
-	resp.Type = exchange.Validated
-	resp.Message = message
-	return resp, nil
+	return &passiveAction{resp: &exchange.TaskResponse{Type: exchange.Validated, Message: message}}, nil
 }

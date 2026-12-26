@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
-	"github.com/smahm006/gear/internal/exchange"
 )
 
 func TestSetDecoding(t *testing.T) {
@@ -34,10 +33,10 @@ func TestSetExecute(t *testing.T) {
 		m := mustDecodeSet(t, "set:\n  vars:\n    cpu_count: '{{ int .cpu.out }}'\n")
 		vars := map[string]interface{}{"cpu": map[string]interface{}{"out": "4"}}
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
+		_, resp, err := runModule(t, m, connection.NewAbsent(), vars)
 
 		if err != nil {
-			t.Fatalf("Execute: %v", err)
+			t.Fatalf("runModule: %v", err)
 		}
 		if got, ok := resp.Assignments["cpu_count"].(int64); !ok || got != 4 {
 			t.Errorf("cpu_count = %#v (%T), want int64(4)", resp.Assignments["cpu_count"], resp.Assignments["cpu_count"])
@@ -53,10 +52,10 @@ func TestSetExecute(t *testing.T) {
 `)
 		vars := map[string]interface{}{"hostname": "web-01", "env": "prod"}
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
+		_, resp, err := runModule(t, m, connection.NewAbsent(), vars)
 
 		if err != nil {
-			t.Fatalf("Execute: %v", err)
+			t.Fatalf("runModule: %v", err)
 		}
 		info, ok := resp.Assignments["info"].(map[string]interface{})
 		if !ok {
@@ -78,16 +77,13 @@ func TestSetExecute(t *testing.T) {
     bad: '{{ .missing }}'
 `)
 
-		resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, map[string]interface{}{})
+		_, resp, err := runModule(t, m, connection.NewAbsent(), map[string]interface{}{})
 
 		if err == nil {
-			t.Fatal("Execute: want an error for an undefined reference")
+			t.Fatal("runModule: want an error for an undefined reference")
 		}
-		if resp.Type != exchange.Failed {
-			t.Errorf("Type = %v, want Failed", resp.Type)
-		}
-		if resp.Assignments != nil {
-			t.Errorf("Assignments = %#v, want nil - no partial commit on failure", resp.Assignments)
+		if resp != nil {
+			t.Errorf("response = %+v, want none - no partial commit on failure", resp)
 		}
 	})
 }

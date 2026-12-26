@@ -15,6 +15,8 @@ type debianConnFake struct {
 	commands  []string
 	osRelease string
 	fail      map[string]string // command -> stderr, forces a nonzero exit
+	out       map[string]string // command -> stdout, replaces the fixture's
+	missing   string            // command answered without a command result
 }
 
 func (d *debianConnFake) Execute(ctx context.Context, command string) *exchange.TaskResponse {
@@ -22,6 +24,10 @@ func (d *debianConnFake) Execute(ctx context.Context, command string) *exchange.
 	resp := exchange.NewTaskResponse()
 	if stderr, ok := d.fail[command]; ok {
 		resp.CommandResult = &exchange.CommandResult{RC: 1, Err: stderr}
+		return resp
+	}
+
+	if command == d.missing {
 		return resp
 	}
 
@@ -40,6 +46,9 @@ func (d *debianConnFake) Execute(ctx context.Context, command string) *exchange.
 		out = "web01.example.com\n"
 	case osRelease:
 		out = d.osRelease
+	}
+	if override, ok := d.out[command]; ok {
+		out = override
 	}
 	resp.CommandResult = &exchange.CommandResult{RC: 0, Out: out}
 	return resp

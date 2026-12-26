@@ -47,13 +47,17 @@ func render(text string, trees map[string]*parse.Tree, vars map[string]any) (str
 	if err := tmpl.Execute(&buf, vars); err != nil {
 		// text/template exposes the failing action only in its execution
 		// diagnostic. Inspect that path alone, preserving lazy branches and
-		// the original error for anything other than a skipped output.
+		// the original error for anything other than a missing field.
 		if _, tail, ok := strings.Cut(err.Error(), " at <."); ok {
 			if path, _, ok := strings.Cut(tail, ">: map has no entry for key "); ok {
 				_, lookup_err := lookupField(vars, strings.Split(path, "."))
 				var unavailable *UnavailableSkippedFieldError
-				if errors.As(lookup_err, &unavailable) {
+				var undefined *UndefinedPathError
+				switch {
+				case errors.As(lookup_err, &unavailable):
 					err = unavailable
+				case errors.As(lookup_err, &undefined):
+					err = undefined
 				}
 			}
 		}

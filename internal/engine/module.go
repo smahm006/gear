@@ -2,33 +2,67 @@ package engine
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/secrets"
+	"github.com/smahm006/gear/internal/templatex"
 )
 
-// Module describes a read-only query and the actions the engine can choose from its
-// verdict.
+// Module is a task's validated configuration. Every host shares it, so it holds
+// no execution state.
 type Module interface {
-	Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error)
-	Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error)
-	Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error)
-	Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error)
-	Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error)
+	// NeedsConnection reports whether the module reaches its target.
+	NeedsConnection() bool
+	// Evaluate resolves the module's parameters into an Action for one attempt
+	// on one host.
+	Evaluate(r *templatex.Resolver, registry *secrets.Registry) (Action, error)
 }
 
-// PassiveModule can run in check mode because it needs no target connection and
-// cannot change managed state.
-type PassiveModule interface {
-	Module
-	Passive() bool
+// Action is one attempt's private state. Query is read-only and its verdict
+// selects at most one of the other operations.
+type Action interface {
+	Query(ctx context.Context, conn connection.Connection) (exchange.QueryResult, error)
+	Create(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error)
+	Modify(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error)
+	Remove(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error)
+	Execute(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error)
+	// Passive does work that cannot change managed state, so it also runs in
+	// check mode.
+	Passive(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error)
 }
 
-// Passive reports whether m is a PassiveModule that opts in. False for any
-// module that does not implement the interface at all - the safe default,
-// since an ordinary Module must never be dispatched as if it were
-// connection-free.
-func Passive(m Module) bool {
-	pm, ok := m.(PassiveModule)
-	return ok && pm.Passive()
+// UnsupportedOperationError reports a verdict naming an operation the Action
+// does not implement, which is a defect in the module.
+type UnsupportedOperationError struct {
+	Operation string
+}
+
+func (e *UnsupportedOperationError) Error() string {
+	return fmt.Sprintf("engine: module does not support %s", e.Operation)
+}
+
+// BaseAction is embedded by Actions to reject the operations they do not
+// support. It leaves Query to the embedding type.
+type BaseAction struct{}
+
+func (BaseAction) Create(context.Context, connection.Connection) (*exchange.TaskResponse, error) {
+	return nil, &UnsupportedOperationError{Operation: "Create"}
+}
+
+func (BaseAction) Modify(context.Context, connection.Connection) (*exchange.TaskResponse, error) {
+	return nil, &UnsupportedOperationError{Operation: "Modify"}
+}
+
+func (BaseAction) Remove(context.Context, connection.Connection) (*exchange.TaskResponse, error) {
+	return nil, &UnsupportedOperationError{Operation: "Remove"}
+}
+
+func (BaseAction) Execute(context.Context, connection.Connection) (*exchange.TaskResponse, error) {
+	return nil, &UnsupportedOperationError{Operation: "Execute"}
+}
+
+func (BaseAction) Passive(context.Context, connection.Connection) (*exchange.TaskResponse, error) {
+	return nil, &UnsupportedOperationError{Operation: "Passive"}
 }

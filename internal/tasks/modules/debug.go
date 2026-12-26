@@ -1,10 +1,10 @@
 package modules
 
 import (
-	"context"
+	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/secrets"
 	"regexp"
 
-	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
 	"github.com/smahm006/gear/internal/templatex"
 	"github.com/smahm006/gear/internal/variables"
@@ -81,49 +81,26 @@ func (d *Debug) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// Passive allows local inspection during check mode.
-func (d *Debug) Passive() bool { return true }
+// NeedsConnection reports that inspection is local.
+func (d *Debug) NeedsConnection() bool { return false }
 
-// Query requests inspection on every run.
-func (d *Debug) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
-}
-
-func (d *Debug) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "debug", Method: "Create"}
-}
-
-func (d *Debug) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "debug", Method: "Modify"}
-}
-
-func (d *Debug) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "debug", Method: "Remove"}
-}
-
-// Execute snapshots the requested data for the debug event.
-func (d *Debug) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	resp := exchange.NewTaskResponse()
-	resp.Type = exchange.Validated
+// Evaluate snapshots the requested data for the debug event.
+func (d *Debug) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	resp := &exchange.TaskResponse{Type: exchange.Validated}
 	switch {
 	case d.hasMessage || d.Msg != "":
-		message, err := templatex.Render(d.Msg, vars)
-		if err != nil {
-			return nil, err
-		}
-		resp.Message = message
+		resp.Message = r.String("msg", d.Msg)
 	case len(d.Vars) > 0:
-		selected := make(map[string]interface{}, len(d.Vars))
+		selected := make(map[string]any, len(d.Vars))
 		for _, path := range d.Vars {
-			value, err := templatex.Lookup(vars, path)
-			if err != nil {
-				return nil, err
-			}
-			selected[path] = variables.Copy(value)
+			selected[path] = variables.Copy(r.Lookup("vars", path))
 		}
 		resp.Presented = selected
 	default:
-		resp.Presented, _ = variables.Copy(vars).(map[string]interface{})
+		resp.Presented, _ = variables.Copy(r.Value("vars", "{{.}}")).(map[string]any)
 	}
-	return resp, nil
+	if err := r.Err(); err != nil {
+		return nil, err
+	}
+	return &passiveAction{resp: resp}, nil
 }

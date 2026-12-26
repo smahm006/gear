@@ -3,6 +3,8 @@ package modules
 import (
 	"context"
 	"fmt"
+	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/secrets"
 	"strings"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -144,45 +146,49 @@ func (a *Assert) UnmarshalYAML(value *yamlx.Node) error {
 	return nil
 }
 
-// Passive allows local assertions during check mode.
-func (a *Assert) Passive() bool { return true }
+// NeedsConnection reports that assertions are local.
+func (a *Assert) NeedsConnection() bool { return false }
 
-// Query requests evaluation on every run.
-func (a *Assert) Query(ctx context.Context, conn connection.Connection, vars map[string]interface{}) (exchange.QueryResult, error) {
-	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsExecution}), nil
+// Evaluate resolves nothing up front. Conditions and the message are resolved
+// only as the assertion needs them.
+func (a *Assert) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (engine.Action, error) {
+	return &assertAction{assert: a, resolver: r}, nil
 }
 
-func (a *Assert) Create(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "assert", Method: "Create"}
+type assertAction struct {
+	engine.BaseAction
+	assert   *Assert
+	resolver *templatex.Resolver
 }
 
-func (a *Assert) Modify(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "assert", Method: "Modify"}
+func (a *assertAction) Query(context.Context, connection.Connection) (exchange.QueryResult, error) {
+	return exchange.NewQueryVerdict(&exchange.TaskRequest{Type: exchange.NeedsPassive}), nil
 }
 
-func (a *Assert) Remove(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	return nil, &UnsupportedVerdictError{Module: "assert", Method: "Remove"}
-}
-
-// Execute stops once the selector has a definitive answer.
-func (a *Assert) Execute(ctx context.Context, conn connection.Connection, req *exchange.TaskRequest, vars map[string]interface{}) (*exchange.TaskResponse, error) {
-	for i, condition := range a.Conditions {
-		ok, err := condition.Eval(vars)
-		if err != nil {
+// Passive stops once the selector has a definitive answer.
+func (a *assertAction) Passive(context.Context, connection.Connection) (*exchange.TaskResponse, error) {
+	selector, exprs := a.assert.Selector, a.assert.Exprs
+	for i, condition := range a.assert.Conditions {
+		param := string(selector)
+		if selector != selectorThat {
+			param = fmt.Sprintf("%s[%d]", selector, i)
+		}
+		ok := a.resolver.Condition(param, condition)
+		if err := a.resolver.Err(); err != nil {
 			return nil, err
 		}
-		switch a.Selector {
+		switch selector {
 		case selectorThat:
 			if !ok {
-				return a.fail(vars, "assert: condition failed: "+a.Exprs[i])
+				return a.fail("assert: condition failed: " + exprs[i])
 			}
 		case selectorAll:
 			if !ok {
-				return a.fail(vars, fmt.Sprintf("assert: all[%d] failed: %s", i, a.Exprs[i]))
+				return a.fail(fmt.Sprintf("assert: all[%d] failed: %s", i, exprs[i]))
 			}
 		case selectorNone:
 			if ok {
-				return a.fail(vars, fmt.Sprintf("assert: none[%d] matched: %s", i, a.Exprs[i]))
+				return a.fail(fmt.Sprintf("assert: none[%d] matched: %s", i, exprs[i]))
 			}
 		case selectorAny:
 			if ok {
@@ -190,17 +196,17 @@ func (a *Assert) Execute(ctx context.Context, conn connection.Connection, req *e
 			}
 		}
 	}
-	if a.Selector == selectorAny {
-		return a.fail(vars, "assert: none of any matched: "+strings.Join(a.Exprs, ", "))
+	if selector == selectorAny {
+		return a.fail("assert: none of any matched: " + strings.Join(exprs, ", "))
 	}
 	return &exchange.TaskResponse{Type: exchange.Validated}, nil
 }
 
-func (a *Assert) fail(vars map[string]interface{}, diagnostic string) (*exchange.TaskResponse, error) {
+func (a *assertAction) fail(diagnostic string) (*exchange.TaskResponse, error) {
 	message := diagnostic
-	if a.Msg != "" {
-		rendered, err := templatex.Render(a.Msg, vars)
-		if err != nil {
+	if a.assert.Msg != "" {
+		rendered := a.resolver.String("msg", a.assert.Msg)
+		if err := a.resolver.Err(); err != nil {
 			return nil, err
 		}
 		message = rendered + ": " + diagnostic

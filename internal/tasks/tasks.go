@@ -52,6 +52,8 @@ type Task struct {
 	line, column int
 	Name         string `yaml:"name"`
 	Module       engine.Module
+	// kind is the module's YAML tag.
+	kind string
 	// Block holds nested tasks for a structural block.
 	Block *Block
 	With  *modules.With `yaml:"with"`
@@ -135,6 +137,7 @@ func (t *Task) UnmarshalYAML(value *yamlx.Node) error {
 		return err
 	}
 	t.Module = m
+	t.kind = yamlx.NodeTag(normalized)
 	return nil
 }
 

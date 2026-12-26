@@ -1,6 +1,9 @@
 package modules
 
 import (
+	"github.com/smahm006/gear/internal/engine"
+	"github.com/smahm006/gear/internal/secrets"
+	"github.com/smahm006/gear/internal/templatex"
 	"testing"
 
 	"github.com/smahm006/gear/internal/connection"
@@ -27,15 +30,6 @@ func mustDecodeAssert(t *testing.T, doc string) *Assert {
 		t.Fatalf("decodeAssert(%q): %v", doc, err)
 	}
 	return m
-}
-
-func execAssert(t *testing.T, m *Assert, vars map[string]interface{}) *exchange.TaskResponse {
-	t.Helper()
-	resp, err := m.Execute(t.Context(), connection.NewAbsent(), &exchange.TaskRequest{Type: exchange.NeedsExecution}, vars)
-	if err != nil {
-		t.Fatalf("Execute: %v", err)
-	}
-	return resp
 }
 
 func decodeDebug(t *testing.T, doc string) (*Debug, error) {
@@ -167,4 +161,15 @@ func mustShell(t *testing.T, cmd string) *Shell {
 		t.Fatalf("NewShell: %v", err)
 	}
 	return m
+}
+
+// runModule evaluates m against vars and runs the resulting action the way the
+// engine does outside check mode.
+func runModule(t *testing.T, m engine.Module, conn connection.Connection, vars map[string]any) (*exchange.TaskRequest, *exchange.TaskResponse, error) {
+	t.Helper()
+	action, err := m.Evaluate(templatex.NewResolver("", vars, secrets.NewRegistry()), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return engine.RunTask(t.Context(), conn, action, false)
 }

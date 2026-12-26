@@ -13,6 +13,7 @@ import (
 
 	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
+	"github.com/smahm006/gear/internal/secrets"
 )
 
 // Task is one item in a play's task list: a name for reporting and the
@@ -25,13 +26,20 @@ type Task struct {
 	Name   string
 	Role   string
 	Module Module
+	// Kind names the module in parameter diagnostics.
+	Kind string
+	// Secrets receives the sensitive values that evaluation resolves.
+	Secrets *secrets.Registry
 	// Report classifies the raw result before retry and failure policy.
 	Report func(*TaskOutcome, map[string]any) error
 	// Save names the host variable the caller binds to the final outcome.
 	Save string
-	// Prepare binds task-local variables and a connection under the forks cap.
-	// It receives a copy of the host. Returning false skips the query.
+	// Prepare binds task-local variables under the forks cap. It receives a copy
+	// of the host. Returning false skips the module without evaluating it.
 	Prepare func(context.Context, *Host) (bool, error)
+	// Connect binds the connection once the module has evaluated, so invalid
+	// parameters never reach a target.
+	Connect func(context.Context, *Host) error
 	// Retries counts extra attempts per host and item. Blocks cannot retry.
 	Retries int
 	// Delay is and.delay: how long a failed attempt waits, cancellably
@@ -58,7 +66,7 @@ type Task struct {
 }
 
 // Host is one target of a play: its connection and the per-host variable
-// map passed to every module call.
+// map each attempt evaluates against.
 type Host struct {
 	// Target is the admitted transport for this attempt, before dialing.
 	Target *connection.Target
@@ -97,7 +105,7 @@ type Options struct {
 	Forks int
 	// Strategy selects the scheduler.
 	Strategy Strategy
-	// CheckMode suppresses actions except for explicit passive modules.
+	// CheckMode suppresses actions except for passive verdicts.
 	CheckMode bool
 }
 
