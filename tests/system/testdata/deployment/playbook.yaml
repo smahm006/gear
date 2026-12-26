@@ -26,6 +26,17 @@
       vars:
         operator_name: "{{ trim .operator.out }}"
     - !shell
+      name: issue token
+      cmd: ": private-command; printf private-value; echo child-diagnostic >&2"
+      output: {sensitive: true}
+      report: {changed: false}
+      save: token
+    - !assert
+      name: verify saved token
+      with:
+        condition: not .token.skipped
+      that: eq .token.out "private-value"
+    - !shell
       name: directory
       cmd: |
         if [ -d {{ .root }} ]; then echo present; else install -d -m 0755 {{ .root }} && echo created; fi
@@ -74,7 +85,7 @@
   pre:
     - !echo
       name: deployed by
-      msg: "{{ .banner }} deployed by {{ .operator_name }}"
+      msg: "{{ .banner }} deployed by {{ .operator_name }} token={{ .token.out }}"
       with:
         condition: not .gear_check_mode
     - !debug

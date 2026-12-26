@@ -44,11 +44,19 @@ systemctl daemon-reload
 
 func (d deployment) run(t *testing.T, args ...string) outcome {
 	t.Helper()
-	return gearRun(t, d.env, d.inventory, playbook, append([]string{
+	got := gearRun(t, d.env, d.inventory, playbook, append([]string{
 		"--extra-vars", "root=" + d.root,
 		"--extra-vars", "unit=" + d.unit,
 		"--extra-vars", "operator_file=" + d.operatorFile,
 	}, args...)...)
+
+	// Check before any failure message can print the captured output.
+	for stream, data := range map[string]string{"stdout": got.stdout, "stderr": got.stderr, "JSONL": string(got.log)} {
+		if strings.Contains(data, "private-command") || strings.Contains(data, "private-value") {
+			t.Fatalf("%s exposed the sensitive command or saved token", stream)
+		}
+	}
+	return got
 }
 
 // sudo runs a script as root on the guest without going through Gear.

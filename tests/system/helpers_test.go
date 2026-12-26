@@ -65,7 +65,7 @@ func gearRun(t *testing.T, e guestEnv, inventory, book string, args ...string) o
 	err := cmd.Run()
 	var exit *exec.ExitError
 	if err != nil && (!errors.As(err, &exit) || ctx.Err() != nil) {
-		t.Fatalf("running gear: %v\n%s", errors.Join(err, ctx.Err()), stderr.String())
+		t.Fatalf("running gear: %v", errors.Join(err, ctx.Err()))
 	}
 	got := outcome{code: cmd.ProcessState.ExitCode(), stdout: stdout.String(), stderr: stderr.String()}
 	got.log, got.records = readLog(t, log_path)
@@ -186,7 +186,7 @@ func assertRestarts(t *testing.T, got outcome, want int) {
 func assertPreview(t *testing.T, got outcome) {
 	t.Helper()
 	assertChanged(t, got, nil)
-	for _, task := range []string{"configuration file", "operator file", "configuration content", "identity", "service state"} {
+	for _, task := range []string{"configuration file", "operator file", "configuration content", "identity", "issue token", "service state"} {
 		if verdicts := got.verdicts(task); !slices.Equal(verdicts, []string{"would_execute"}) {
 			t.Errorf("%s verdicts = %q, want [would_execute]", task, verdicts)
 		}

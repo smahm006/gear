@@ -41,7 +41,7 @@ func TestDeploymentConverges(t *testing.T) {
 				t.Fatalf("syntax check exit = %d, stdout %q, stderr %q, log records %d", checked.code, checked.stdout, checked.stderr, len(checked.records))
 			}
 
-			preview := d.run(t, append(args, "--check")...)
+			preview := d.run(t, append(args, "--check", "-vv")...)
 			assertSucceeded(t, preview)
 			assertPreview(t, preview)
 			if got := d.state(t); got != absent {
@@ -69,7 +69,7 @@ func TestDeploymentConverges(t *testing.T) {
 			want_echo := []string{
 				"gear-system-test-debian12 restarted",
 				"gear-system-test-debian12 restarted",
-				"gear-system-test-debian12 deployed by " + d.env.User,
+				"gear-system-test-debian12 deployed by " + d.env.User + " token=********",
 			}
 			if got := applied.messages("task_echo"); !slices.Equal(got, want_echo) {
 				t.Errorf("echoes = %q, want %q", got, want_echo)
@@ -156,9 +156,21 @@ func TestDeploymentRecovers(t *testing.T) {
 			assertRestarts(t, halted, 2)
 			d.assertConverged(t, "restart", "wrote", "restart")
 
-			recovered := d.run(t, args...)
+			recovered := d.run(t, append(args, "-vvv")...)
+
 			assertSucceeded(t, recovered)
 			assertChanged(t, recovered, nil)
+			if !strings.Contains(recovered.stdout, "stderr: child-diagnostic") || strings.Contains(recovered.stderr, "child-diagnostic") {
+				t.Error("child diagnostic should appear only on the CLI stdout stream")
+			}
+			if !slices.ContainsFunc(recovered.ofKind("task_status"), func(r record) bool {
+				return r.Task == "issue token" && r.Stdout == "" && r.Stderr == "child-diagnostic\n"
+			}) {
+				t.Error("missing sensitive status with only child stderr in JSONL")
+			}
+			if !strings.Contains(recovered.stdout, "token=********") {
+				t.Error("fresh run did not publish the masked saved token")
+			}
 			// The service was already active before recovery. Require the final play to run.
 			if got := recovered.verdicts("service state"); !slices.Equal(got, []string{"ok"}) {
 				t.Errorf("recovered service state verdicts = %q, want [ok]", got)
