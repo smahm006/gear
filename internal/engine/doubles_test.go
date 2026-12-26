@@ -586,3 +586,46 @@ func (m *isolationModuleSpy) Evaluate(*templatex.Resolver, *secrets.Registry) (A
 		},
 	}, nil
 }
+
+// persistentFailureModuleSpy tracks attempts and peak concurrency while one host
+// keeps failing.
+type persistentFailureModuleSpy struct {
+	mu           sync.Mutex
+	failHost     string
+	calls        map[string]int
+	active, peak int
+}
+
+func (m *persistentFailureModuleSpy) NeedsConnection() bool { return true }
+
+func (m *persistentFailureModuleSpy) Evaluate(r *templatex.Resolver, _ *secrets.Registry) (Action, error) {
+	host, _ := r.Lookup("vars", "host").(string)
+	return actionStub{
+		query: verdictQuery(exchange.NeedsExecution),
+		act: func(context.Context, connection.Connection, string) (*exchange.TaskResponse, error) {
+			m.mu.Lock()
+			m.active++
+			m.peak = max(m.peak, m.active)
+			if m.calls == nil {
+				m.calls = make(map[string]int)
+			}
+			m.calls[host]++
+			m.mu.Unlock()
+
+			time.Sleep(10 * time.Millisecond)
+
+			m.mu.Lock()
+			m.active--
+			m.mu.Unlock()
+
+			resp := exchange.NewTaskResponse()
+			if host == m.failHost {
+				resp.Type = exchange.Failed
+				resp.Message = "persistent"
+				return resp, nil
+			}
+			resp.Type = exchange.Executed
+			return resp, nil
+		},
+	}, r.Err()
+}
