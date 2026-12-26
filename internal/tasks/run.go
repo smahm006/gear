@@ -225,7 +225,7 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 			step.Children = t.Block.Tasks.steps(rs, targets, root, notifies)
 			step.Enter = func(ctx context.Context, h *engine.Host, item any) (bool, error) {
 				banner()
-				return t.blockEnter(rs, h, item)
+				return t.prepareVars(rs, h, item)
 			}
 		} else {
 			step.Prepare = prepare(targets)
@@ -240,22 +240,6 @@ func (ts Tasks) steps(rs *state.RunState, targets map[string]*connection.Target,
 	return steps
 }
 
-// blockEnter evaluates the condition once per block entry and prepares the child
-// scope.
-func (t *Task) blockEnter(rs *state.RunState, h *engine.Host, item any) (bool, error) {
-	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, t.scope, rs.Status.Hosts[h.Name])
-	vars, ready, err := t.resolveVars(rs, h, item, sudo)
-	if err != nil {
-		return false, err
-	}
-	if !ready {
-		h.Vars = nil
-		return false, nil
-	}
-	h.Vars = vars
-	return true, nil
-}
-
 // baseVars refreshes runtime assignments while retaining the enclosing
 // block's item. A nested loop shadows it only in its own attempt.
 func (t *Task) baseVars(rs *state.RunState, h *engine.Host) map[string]any {
@@ -267,25 +251,31 @@ func (t *Task) baseVars(rs *state.RunState, h *engine.Host) map[string]any {
 	return vars
 }
 
-// resolveVars builds a private view once per attempt, before target selection.
-func (t *Task) resolveVars(rs *state.RunState, h *engine.Host, item any, sudo string) (map[string]any, bool, error) {
+// prepareVars gives blocks and individual tasks the same private scope.
+// A nil scope tells prepare that the condition skipped the task.
+func (t *Task) prepareVars(rs *state.RunState, h *engine.Host, item any) (bool, error) {
 	vars := t.baseVars(rs, h)
 	if t.loop() {
 		vars["item"] = variables.Copy(item)
 	}
-	vars["gear_sudo"] = sudo
+	vars["gear_sudo"] = resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, t.scope, rs.Status.Hosts[h.Name])
 	if t.condition != nil {
 		ok, err := t.condition.Eval(vars)
-		if !ok || err != nil {
-			return vars, false, err
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			h.Vars = nil
+			return false, nil
 		}
 	}
-	return vars, true, nil
+	h.Vars = vars
+	return true, nil
 }
 
 // resolveTarget chooses the connection for this attempt without replacing the
 // host's ordinary connection.
-func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars map[string]any) (target *connection.Target, delegate string, err error) {
+func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars map[string]any) (*connection.Target, error) {
 	delegateTo := ""
 	if t.With != nil {
 		delegateTo = t.With.DelegateTo
@@ -294,38 +284,35 @@ func (t *Task) resolveTarget(rs *state.RunState, own *connection.Target, vars ma
 		if name, set := t.scope.effectiveDelegate(); set {
 			delegateTo = name
 		} else {
-			return own, "", nil
+			return own, nil
 		}
 	}
 	name, err := templatex.Render(delegateTo, vars)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	host, ok := rs.Inventory.LookupHost(name)
 	if !ok && name == "localhost" {
 		host = inventory.NewHost(name)
 	} else if !ok {
-		return nil, "", &UnknownDelegateError{Name: name}
+		return nil, &UnknownDelegateError{Name: name}
 	}
 	vars["gear_delegate_host"] = name
 	vars["gear_sudo"] = resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, t.scope, host)
-	return rs.ConnectionCache.For(host), name, nil
+	return rs.ConnectionCache.For(host), nil
 }
 
 // admit locks exactly the target that connect will dial under the fork cap.
 func (t *Task) admit(ctx context.Context, rs *state.RunState, h *engine.Host, own *connection.Target, item any) (func(), error) {
-	sudo := resolveSudo(rs.ParsedFlags.Sudo, rs.Status.PlaySudo, t.With, t.scope, rs.Status.Hosts[h.Name])
-	vars, ready, err := t.resolveVars(rs, h, item, sudo)
+	ready, err := t.prepareVars(rs, h, item)
 	if err != nil {
 		return nil, err
 	}
 	if !ready {
-		h.Vars = nil
 		return func() {}, nil
 	}
-	h.Vars = vars
 	// Connection-free tasks still validate delegation and expose the target name.
-	target, _, err := t.resolveTarget(rs, own, vars)
+	target, err := t.resolveTarget(rs, own, h.Vars)
 	if err != nil {
 		return nil, err
 	}
