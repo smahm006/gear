@@ -18,6 +18,6 @@ func (c *connectionSpy) Connect(ctx context.Context) error {
 }
 func (c *connectionSpy) Close(ctx context.Context) error            { return nil }
 func (c *connectionSpy) WhoAmI(ctx context.Context) (string, error) { return "", nil }
-func (c *connectionSpy) Execute(ctx context.Context, command, sudo string) *exchange.TaskResponse {
+func (c *connectionSpy) Execute(ctx context.Context, command, sudo string, capture Capture) *exchange.TaskResponse {
 	return exchange.NewTaskResponse()
 }

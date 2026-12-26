@@ -87,20 +87,19 @@ func (s *SSH) WhoAmI(ctx context.Context) (string, error) {
 	return user, nil
 }
 
-func (s *SSH) Execute(ctx context.Context, command, sudo string) *exchange.TaskResponse {
+func (s *SSH) Execute(ctx context.Context, command, sudo string, capture Capture) *exchange.TaskResponse {
 	full, err := wrapCommand(command, s.Host.Environment, sudo)
 	if err != nil {
-		return failedResponse(command, "", "", err)
+		return notStarted(command, err)
 	}
 
 	session, err := s.Client.NewSession()
 	if err != nil {
-		return failedResponse(command, "", "", err)
+		return notStarted(command, err)
 	}
 	defer session.Close()
 
-	stdout := newBoundedBuffer(captureLimit)
-	stderr := newBoundedBuffer(captureLimit)
+	stdout, stderr := capture.buffers()
 	session.Stdout = stdout
 	session.Stderr = stderr
 
@@ -118,8 +117,8 @@ func (s *SSH) Execute(ctx context.Context, command, sudo string) *exchange.TaskR
 		case <-done:
 		case <-time.After(killGracePeriod):
 		}
-		return failedResponse(command, stdout.String(), stderr.String(), ctx.Err())
+		return failedResponse(commandResult(command, capture, stdout, stderr), ctx.Err())
 	case runErr := <-done:
-		return commandResponse(command, stdout.String(), stderr.String(), runErr)
+		return commandResponse(commandResult(command, capture, stdout, stderr), runErr)
 	}
 }

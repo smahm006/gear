@@ -69,6 +69,17 @@ func TestJSONLRecords(t *testing.T) {
 				},
 			},
 			{
+				name: "truncated status",
+				event: events.TaskStatus{
+					Host: "fast", Task: "post", Stdout: "out", Stderr: "err",
+					Truncation: events.Truncation{StdoutDiscarded: 1, StderrDiscarded: 2},
+				},
+				want: line{
+					Kind: "task_status", Playbook: "site.yml", Play: "web", Host: "fast", Task: "post", Verdict: "ok",
+					Stdout: "out", Stderr: "err",
+				},
+			},
+			{
 				name:  "skipped status outside a role",
 				event: events.TaskStatus{Host: "fast", Task: "post", Verdict: events.VerdictSkipped},
 				want:  line{Kind: "task_status", Playbook: "site.yml", Play: "web", Host: "fast", Task: "post", Verdict: "skipped"},

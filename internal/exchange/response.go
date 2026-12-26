@@ -50,11 +50,19 @@ const (
 	SkipEmptyItems SkipReason = "empty_items"
 )
 
+// CommandResult holds what one command produced. Out and Err contain only
+// bytes the command wrote.
 type CommandResult struct {
 	Cmd string
 	Out string
 	Err string
 	RC  int
+	// OutDiscarded and ErrDiscarded count the bytes read but not retained.
+	OutDiscarded int
+	ErrDiscarded int
+	// OutOmitted reports that the caller asked for no stdout, so its discarded
+	// bytes are not a truncation.
+	OutOmitted bool
 }
 
 type TaskResponse struct {

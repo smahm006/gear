@@ -43,7 +43,12 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 		})
 		return
 	}
-	cmd, stdout, stderr, rc := commandFields(resp)
+	command := commandResult(resp)
+	truncation := events.Truncation{
+		StdoutDiscarded: command.OutDiscarded,
+		StderrDiscarded: command.ErrDiscarded,
+		StdoutOmitted:   command.OutOmitted,
+	}
 	if resp.Type == exchange.Failed {
 		message := failureMessage(resp)
 		// A debug message is a payload, even when report.failed rejects the task.
@@ -55,11 +60,13 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 			Host:    outcome.Host,
 			Task:    outcome.Task,
 			Message: message,
-			Command: cmd,
-			Stdout:  stdout,
-			Stderr:  stderr,
-			RC:      rc,
-			Ignored: resp.Disposition == exchange.Ignore,
+			Command: command.Cmd,
+			Stdout:  command.Out,
+			Stderr:  command.Err,
+			RC:      command.RC,
+
+			Truncation: truncation,
+			Ignored:    resp.Disposition == exchange.Ignore,
 		})
 		return
 	}
@@ -86,10 +93,12 @@ func publishOutcome(bus *events.Bus, outcome engine.TaskOutcome) {
 		Task:    outcome.Task,
 		Verdict: verdict,
 		Changes: resp.Changes,
-		Command: cmd,
-		Stdout:  stdout,
-		Stderr:  stderr,
-		RC:      rc,
+		Command: command.Cmd,
+		Stdout:  command.Out,
+		Stderr:  command.Err,
+		RC:      command.RC,
+
+		Truncation: truncation,
 	})
 }
 
@@ -106,14 +115,13 @@ func publishDiagnostic(bus *events.Bus, outcome engine.TaskOutcome) {
 	bus.Publish(failed)
 }
 
-// commandFields reads resp.CommandResult defensively - nil for a module
-// that never ran a single command end to end (a condition skip),
-// so the event it publishes never claims an invented exit code.
-func commandFields(resp *exchange.TaskResponse) (cmd, stdout, stderr string, rc int) {
+// commandResult returns the zero value for a response that never ran a single
+// command end to end, such as a condition skip, so its event claims no output.
+func commandResult(resp *exchange.TaskResponse) exchange.CommandResult {
 	if resp.CommandResult == nil {
-		return "", "", "", 0
+		return exchange.CommandResult{}
 	}
-	return resp.CommandResult.Cmd, resp.CommandResult.Out, resp.CommandResult.Err, resp.CommandResult.RC
+	return *resp.CommandResult
 }
 
 func failureMessage(resp *exchange.TaskResponse) string {

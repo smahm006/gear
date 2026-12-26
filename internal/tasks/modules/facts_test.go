@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/smahm006/gear/internal/commands"
+	"github.com/smahm006/gear/internal/connection"
 	"github.com/smahm006/gear/internal/exchange"
 )
 
@@ -52,6 +53,9 @@ func TestFactsQuery(t *testing.T) {
 		}
 		if !slices.Equal(conn.commands, []string{"uname -srm", "cat /etc/os-release", "hostname", "hostname -f"}) {
 			t.Errorf("commands = %v, want one read per source", conn.commands)
+		}
+		if slices.ContainsFunc(conn.captures, func(c connection.Capture) bool { return c.Mode != connection.CaptureComplete }) {
+			t.Errorf("captures = %v, want every observation complete", conn.captures)
 		}
 		if !maps.Equal(resp.Fields, want) {
 			t.Errorf("Fields = %#v, want %#v", resp.Fields, want)

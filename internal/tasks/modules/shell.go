@@ -65,7 +65,7 @@ func (a *shellAction) Query(context.Context, connection.Connection) (exchange.Qu
 
 // Execute reports nonzero exits as failures and successful commands as changes.
 func (a *shellAction) Execute(ctx context.Context, conn connection.Connection) (*exchange.TaskResponse, error) {
-	resp := conn.Execute(ctx, a.cmd)
+	resp := conn.Execute(ctx, a.cmd, connection.Capture{Mode: connection.CaptureBounded})
 	if resp.Error != nil {
 		return resp, resp.Error
 	}

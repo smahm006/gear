@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os/exec"
 	"testing"
+
+	"github.com/smahm006/gear/internal/exchange"
 )
 
 func TestWrapCommand(t *testing.T) {
@@ -51,7 +53,7 @@ func TestCommandResponse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			wrapped := fmt.Errorf("run: %w", tc.exit(t))
 
-			resp := commandResponse("exit 42", "", "stderr", wrapped)
+			resp := commandResponse(&exchange.CommandResult{Err: "stderr"}, wrapped)
 
 			if got := resp.CommandResult; got.RC != 42 || got.Err != "stderr" {
 				t.Errorf("response = %+v, want rc 42 and original stderr", got)

@@ -88,7 +88,7 @@ func (p *Plain) handleStatus(e events.TaskStatus) {
 		fmt.Fprintf(p.w, "    $ %s\n", e.Command)
 	}
 	if p.verbosity >= 3 {
-		writeOutput(p.w, e.Stdout, e.Stderr)
+		writeOutput(p.w, e.Stdout, e.Stderr, e.Truncation)
 	}
 }
 
@@ -128,7 +128,7 @@ func (p *Plain) handleFailed(e events.TaskFailed) {
 	if e.Command != "" {
 		fmt.Fprintf(p.w, "    $ %s\n", e.Command)
 	}
-	writeOutput(p.w, e.Stdout, e.Stderr)
+	writeOutput(p.w, e.Stdout, e.Stderr, e.Truncation)
 }
 
 func (p *Plain) handleSummary(e events.Summary) {
@@ -147,12 +147,22 @@ func changesSuffix(changes []string) string {
 	return " (" + strings.Join(changes, ", ") + ")"
 }
 
-func writeOutput(w io.Writer, stdout, stderr string) {
-	if stdout != "" {
-		fmt.Fprintf(w, "    stdout: %s\n", stdout)
+func writeOutput(w io.Writer, stdout, stderr string, truncation events.Truncation) {
+	if truncation.StdoutOmitted {
+		truncation.StdoutDiscarded = 0
 	}
-	if stderr != "" {
-		fmt.Fprintf(w, "    stderr: %s\n", stderr)
+	writeStream(w, "stdout", stdout, truncation.StdoutDiscarded)
+	writeStream(w, "stderr", stderr, truncation.StderrDiscarded)
+}
+
+// writeStream prints the notice on its own line, after the data it describes.
+func writeStream(w io.Writer, name, data string, discarded int) {
+	if data != "" {
+		// A bounded prefix can end inside a character.
+		fmt.Fprintf(w, "    %s: %s\n", name, strings.ToValidUTF8(data, "\uFFFD"))
+	}
+	if discarded > 0 {
+		fmt.Fprintf(w, "    ... [%s truncated %d bytes]\n", name, discarded)
 	}
 }
 

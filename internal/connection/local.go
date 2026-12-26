@@ -44,16 +44,15 @@ func (l *Local) WhoAmI(ctx context.Context) (string, error) {
 	return u.Username, nil
 }
 
-func (l *Local) Execute(ctx context.Context, command, sudo string) *exchange.TaskResponse {
+func (l *Local) Execute(ctx context.Context, command, sudo string, capture Capture) *exchange.TaskResponse {
 	full, err := wrapCommand(command, l.Host.Environment, sudo)
 	if err != nil {
-		return failedResponse(command, "", "", err)
+		return notStarted(command, err)
 	}
 
 	process := exec.CommandContext(ctx, "/usr/bin/env", "sh", "-c", full)
 	process.WaitDelay = killGracePeriod
-	stdout := newBoundedBuffer(captureLimit)
-	stderr := newBoundedBuffer(captureLimit)
+	stdout, stderr := capture.buffers()
 	process.Stdout = stdout
 	process.Stderr = stderr
 
@@ -61,5 +60,11 @@ func (l *Local) Execute(ctx context.Context, command, sudo string) *exchange.Tas
 	if runErr != nil && ctx.Err() != nil {
 		runErr = ctx.Err()
 	}
-	return commandResponse(command, stdout.String(), stderr.String(), runErr)
+	resp := commandResponse(commandResult(command, capture, stdout, stderr), runErr)
+	// Cancellation or a child holding the pipes can fail a command whose shell
+	// had already exited.
+	if state := process.ProcessState; state != nil && state.Exited() {
+		resp.CommandResult.RC = state.ExitCode()
+	}
+	return resp
 }

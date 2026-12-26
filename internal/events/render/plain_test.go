@@ -84,3 +84,48 @@ SUMMARY
 		}
 	})
 }
+
+func TestCapturePresentation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status events.TaskStatus
+		want   string
+	}{
+		{
+			name: "both streams truncated",
+			status: events.TaskStatus{
+				Stdout: "out", Stderr: "err",
+				Truncation: events.Truncation{StdoutDiscarded: 34464, StderrDiscarded: 4464},
+			},
+			want: "    stdout: out\n    ... [stdout truncated 34464 bytes]\n    stderr: err\n    ... [stderr truncated 4464 bytes]\n",
+		},
+		{
+			name:   "notice written by the command",
+			status: events.TaskStatus{Stdout: "... [stdout truncated 9 bytes]"},
+			want:   "    stdout: ... [stdout truncated 9 bytes]\n",
+		},
+		{
+			name:   "split character",
+			status: events.TaskStatus{Stdout: "a\xe2\x82", Truncation: events.Truncation{StdoutDiscarded: 1}},
+			want:   "    stdout: a\uFFFD\n    ... [stdout truncated 1 bytes]\n",
+		},
+		{
+			name: "intentional discard",
+			status: events.TaskStatus{
+				Stderr:     "err",
+				Truncation: events.Truncation{StdoutDiscarded: 9, StdoutOmitted: true},
+			},
+			want: "    stderr: err\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.status.Host = "h1"
+
+			out := renderEvents(t, 3, tc.status)
+
+			if want := "  h1: ok\n" + tc.want; out != want {
+				t.Errorf("output = %q, want %q", out, want)
+			}
+		})
+	}
+}

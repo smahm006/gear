@@ -24,13 +24,16 @@ func TestShellContract(t *testing.T) {
 			}
 
 			bounded := one[events.TaskStatus](t, got, host, "bounded")
-			for name, want := range map[string]struct{ got, fill, note string }{
-				"stdout": {got: bounded.Stdout, fill: "o", note: "\n... [truncated 34464 bytes]"},
-				"stderr": {got: bounded.Stderr, fill: "e", note: "\n... [truncated 4464 bytes]"},
+			for name, got := range map[string]struct{ data, fill string }{
+				"stdout": {data: bounded.Stdout, fill: "o"},
+				"stderr": {data: bounded.Stderr, fill: "e"},
 			} {
-				if want.got != strings.Repeat(want.fill, 64*1024)+want.note {
-					t.Errorf("%s bounded %s: %d bytes ending %q", host, name, len(want.got), want.got[max(0, len(want.got)-40):])
+				if got.data != strings.Repeat(got.fill, 64*1024) {
+					t.Errorf("%s bounded %s: %d bytes ending %q", host, name, len(got.data), got.data[max(0, len(got.data)-40):])
 				}
+			}
+			if want := (events.Truncation{StdoutDiscarded: 34464, StderrDiscarded: 4464}); bounded.Truncation != want {
+				t.Errorf("%s bounded truncation = %+v, want %+v", host, bounded.Truncation, want)
 			}
 
 			retried := saved(t, got, host, "results", "retried")

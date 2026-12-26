@@ -24,8 +24,8 @@ func TestLocalExecute(t *testing.T) {
 		conn := NewLocal(host)
 		ctx := t.Context()
 
-		first := conn.Execute(ctx, "echo out-marker; echo err-marker 1>&2; exit 42", "")
-		second := conn.Execute(ctx, "echo $GREETING", "")
+		first := conn.Execute(ctx, "echo out-marker; echo err-marker 1>&2; exit 42", "", Capture{})
+		second := conn.Execute(ctx, "echo $GREETING", "", Capture{})
 
 		if got := first.CommandResult; got.RC != 42 || got.Out != "out-marker\n" || got.Err != "err-marker\n" {
 			t.Errorf("first command: rc=%d out=%q err=%q, want rc 42 with each stream kept apart", got.RC, got.Out, got.Err)
@@ -41,11 +41,11 @@ func TestLocalExecute(t *testing.T) {
 	t.Run("truncates at the cap", func(t *testing.T) {
 		conn := NewLocal(inventory.NewHost("localhost"))
 
-		resp := conn.Execute(t.Context(), "yes a | head -c "+strconv.Itoa(captureLimit+1), "")
+		resp := conn.Execute(t.Context(), "yes a | head -c "+strconv.Itoa(DefaultCaptureLimit+1), "", Capture{})
 
-		out := resp.CommandResult.Out
-		if !strings.Contains(out, "truncated 1 bytes") {
-			t.Errorf("Out does not report the truncated byte count, last 40 chars: %q", out[len(out)-40:])
+		got := resp.CommandResult
+		if len(got.Out) != DefaultCaptureLimit || got.OutDiscarded != 1 || strings.Trim(got.Out, "a\n") != "" {
+			t.Errorf("Out = %d bytes, %d discarded, want %d clean bytes and 1 discarded", len(got.Out), got.OutDiscarded, DefaultCaptureLimit)
 		}
 	})
 
@@ -55,7 +55,7 @@ func TestLocalExecute(t *testing.T) {
 		defer cancel()
 
 		start := time.Now()
-		resp := conn.Execute(ctx, "sleep 5", "")
+		resp := conn.Execute(ctx, "echo early; echo warn >&2; exec sleep 5", "", Capture{})
 		elapsed := time.Since(start)
 
 		if elapsed > 3*time.Second {
@@ -63,6 +63,12 @@ func TestLocalExecute(t *testing.T) {
 		}
 		if resp.Type != exchange.Failed {
 			t.Errorf("response.Type = %v, want Failed once the context is cancelled", resp.Type)
+		}
+		if got := resp.CommandResult; got.RC != noExitStatus || got.Out != "early\n" || got.Err != "warn\n" {
+			t.Errorf("rc=%d out=%q err=%q, want no status and only what the command wrote", got.RC, got.Out, got.Err)
+		}
+		if !errors.Is(resp.Error, context.DeadlineExceeded) {
+			t.Errorf("Error = %v, want DeadlineExceeded", resp.Error)
 		}
 	})
 }

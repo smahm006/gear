@@ -14,7 +14,7 @@ func NewAbsent() *Absent {
 	return &Absent{}
 }
 
-func (a *Absent) Execute(ctx context.Context, command string) *exchange.TaskResponse {
+func (a *Absent) Execute(ctx context.Context, command string, _ Capture) *exchange.TaskResponse {
 	response := exchange.NewTaskResponse()
 	response.Type = exchange.Executed
 	response.CommandResult = &exchange.CommandResult{Cmd: command, RC: 0}

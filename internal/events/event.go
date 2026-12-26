@@ -150,6 +150,15 @@ func (e TaskCheckStatus) Outcome() Verdict {
 	return VerdictOK
 }
 
+// Truncation counts the bytes each captured stream discarded. It lets a sink
+// describe incomplete output without altering it.
+type Truncation struct {
+	StdoutDiscarded int
+	StderrDiscarded int
+	// StdoutOmitted reports that stdout was deliberately not captured.
+	StdoutOmitted bool
+}
+
 // TaskStatus reports one host's outcome for a task: the verdict, which
 // fields changed, the command that ran (shown at -v and above) and its
 // captured output (shown at -vvv).
@@ -163,6 +172,7 @@ type TaskStatus struct {
 	Stdout  string
 	Stderr  string
 	RC      int
+	Truncation
 }
 
 func (TaskStatus) event() {}
@@ -182,6 +192,7 @@ type TaskFailed struct {
 	Stderr     string
 	RC         int
 	Ignored    bool
+	Truncation
 }
 
 func (TaskFailed) event() {}

@@ -305,7 +305,7 @@ func unquoteOSReleaseValue(value string) string {
 // runDiscovery executes one read-only discovery command and returns its
 // stdout, failing on a transport error or a nonzero exit.
 func runDiscovery(ctx context.Context, conn connection.Connection, command string) (string, error) {
-	resp := conn.Execute(ctx, command)
+	resp := conn.Execute(ctx, command, connection.Capture{Mode: connection.CaptureComplete})
 	if resp.Error != nil {
 		return "", resp.Error
 	}

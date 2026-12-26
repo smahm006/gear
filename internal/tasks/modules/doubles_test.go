@@ -13,14 +13,16 @@ import (
 // so a test can assert exactly which ones a given gather subset triggers.
 type debianConnFake struct {
 	commands  []string
+	captures  []connection.Capture
 	osRelease string
 	fail      map[string]string // command -> stderr, forces a nonzero exit
 	out       map[string]string // command -> stdout, replaces the fixture's
 	missing   string            // command answered without a command result
 }
 
-func (d *debianConnFake) Execute(ctx context.Context, command string) *exchange.TaskResponse {
+func (d *debianConnFake) Execute(ctx context.Context, command string, capture connection.Capture) *exchange.TaskResponse {
 	d.commands = append(d.commands, command)
+	d.captures = append(d.captures, capture)
 	resp := exchange.NewTaskResponse()
 	if stderr, ok := d.fail[command]; ok {
 		resp.CommandResult = &exchange.CommandResult{RC: 1, Err: stderr}
@@ -59,9 +61,11 @@ type transportSpy struct {
 	result   exchange.CommandResult
 	commands []string
 	sudos    []string
+	captures []connection.Capture
 }
 
-func (c *transportSpy) Execute(ctx context.Context, command, sudo string) *exchange.TaskResponse {
+func (c *transportSpy) Execute(ctx context.Context, command, sudo string, capture connection.Capture) *exchange.TaskResponse {
+	c.captures = append(c.captures, capture)
 	c.commands = append(c.commands, command)
 	c.sudos = append(c.sudos, sudo)
 	resp := exchange.NewTaskResponse()
