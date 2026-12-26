@@ -170,6 +170,7 @@ func TestBlockOutcomes(t *testing.T) {
 		{name: "outer item restored", file: "outer_item_restored", looped: true, counts: events.HostCounts{OK: 6}},
 		{name: "looped block counts only leaves", file: "looped_leaf_counts", looped: true, counts: events.HostCounts{OK: 2}},
 		{name: "only direct children contribute", file: "direct_children_only", counts: events.HostCounts{OK: 3}},
+		{name: "false child condition skips", file: "child_condition_skips", counts: events.HostCounts{Skipped: 1}},
 		{name: "report drops host", file: "report_drops_host", dropped: true, reported: true, counts: events.HostCounts{OK: 1}},
 		{name: "ignored report resumes", file: "ignored_report_resumes", reported: true, counts: events.HostCounts{OK: 2}},
 		{name: "report clears propagated failure", file: "report_clears_failure", counts: events.HostCounts{Failed: 1, OK: 1}},

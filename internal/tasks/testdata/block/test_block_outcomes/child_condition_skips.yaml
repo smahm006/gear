@@ -1,0 +1,4 @@
+- !block
+  name: outer
+  tasks:
+    - !echo {msg: hi, with: {condition: "false"}}
