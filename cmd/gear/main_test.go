@@ -39,9 +39,14 @@ func TestSyntaxCheckOffline(t *testing.T) {
 			strconv.Itoa(ssh.(*net.TCPAddr).Port) + "}\n    localhost:\n      vars: {gear_connection: local}\n",
 		"site.yml": "- groups: [web]\n  pre:\n    - !facts {}\n    - !shell {cmd: 'echo {{ .only_known_at_run_time }}', output: {capture: 1MiB}}\n" +
 			"    - !echo {msg: '{{ .later }}', with: {delegate_to: '{{ .later }}'}}\n",
-		"duplicate.yml": "web: {hosts: {remote: {vars: {gear_connection: local, gear_ssh_password: audit-token, gear_connection: ssh}}}}\n",
-		"capture.yml":   "- groups: [web]\n  pre: [!shell {cmd: audit-token, output: {capture: 1MB}}]\n",
-		"broken.yml":    "- groups: [web]\n  pre: [!shell {cmd: '{{'}]\n",
+		"duplicate.yml":  "web: {hosts: {remote: {vars: {gear_connection: local, gear_ssh_password: audit-token, gear_connection: ssh}}}}\n",
+		"host_key.yml":   "web: {hosts: {remote: {gear_ssh_password:audit-token}}}\n",
+		"group_key.yml":  "web: {gear_ssh_password:audit-token, hosts: {remote: }}\n",
+		"connection.yml": "web: {hosts: {remote: {vars: {gear_connection: audit-token}}}}\n",
+		"sudo.yml":       "web: {hosts: {remote: {vars: {gear_sudo: {user: root, password: audit-token}}}}}\n",
+		"timeout.yml":    "web: {hosts: {remote: {vars: {gear_ssh_timeout: audit-token}}}}\n",
+		"capture.yml":    "- groups: [web]\n  pre: [!shell {cmd: audit-token, output: {capture: 1MB}}]\n",
+		"broken.yml":     "- groups: [web]\n  pre: [!shell {cmd: '{{'}]\n",
 	}
 	for name, body := range files {
 		path := filepath.Join(dir, name)
@@ -114,16 +119,26 @@ func TestSyntaxCheckOffline(t *testing.T) {
 		assertOffline(t)
 	})
 
-	t.Run("inventory error before registration", func(t *testing.T) {
-		inventory := filepath.Join(dir, "duplicate.yml")
+	// Nothing is registered for masking until the inventory has loaded.
+	for _, tc := range []struct{ name, file, want string }{
+		{name: "duplicate inventory key", file: "duplicate.yml", want: "duplicate.yml:1:"},
+		{name: "password joined to host key", file: "host_key.yml", want: `host "remote": unknown key`},
+		{name: "password joined to group key", file: "group_key.yml", want: `group "web"`},
+		{name: "password as connection", file: "connection.yml", want: `host "remote": gear_connection`},
+		{name: "password inside sudo", file: "sudo.yml", want: `host "remote": gear_sudo`},
+		{name: "password as timeout", file: "timeout.yml", want: `host "remote": gear_ssh_timeout`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inventory := filepath.Join(dir, tc.file)
 
-		stdout, stderr, code := gear(t, "site.yml", "--syntax-check", "-i", inventory)
+			stdout, stderr, code := gear(t, "site.yml", "--syntax-check", "-i", inventory)
 
-		if code != 1 || stdout != "" || !strings.Contains(stderr, "duplicate.yml:1:") || strings.Contains(stderr, "audit-token") {
-			t.Errorf("inventory diagnostic: exit %d, want a positioned error without credentials", code)
-		}
-		assertOffline(t)
-	})
+			if code != 1 || stdout != "" || !strings.Contains(stderr, tc.want) || strings.Contains(stderr, "audit-token") {
+				t.Errorf("inventory diagnostic: exit %d, want an error containing %q without credentials", code, tc.want)
+			}
+			assertOffline(t)
+		})
+	}
 
 	t.Run("invalid capture after registration", func(t *testing.T) {
 		stdout, stderr, code := gear(t, "capture.yml", "--syntax-check")

@@ -268,8 +268,10 @@ func TestLoadRejectsInvalidSettings(t *testing.T) {
 		{name: "timeout fraction", doc: "servers: {hosts: {10.0.0.1: {vars: {gear_ssh_timeout: 1.5}}}}\n", want: "gear_ssh_timeout"},
 		{name: "timeout string", doc: "servers: {hosts: {10.0.0.1: {vars: {gear_ssh_timeout: '30'}}}}\n", want: "gear_ssh_timeout"},
 		{name: "timeout overflow", doc: "servers: {hosts: {10.0.0.1: {vars: {gear_ssh_timeout: 9223372037}}}}\n", want: "gear_ssh_timeout"},
-		{name: "unknown key in host mapping", doc: "web:\n  hosts:\n    web01:\n      varz: {a: 1}\n", want: `host "web01": unknown key "varz"`},
-		{name: "unknown key in host list", doc: "web:\n  hosts:\n    - web01: {varz: {a: 1}}\n", want: `host "web01": unknown key "varz"`},
+		// Only strings can be masked, so a number would appear in output.
+		{name: "password number", doc: "servers: {hosts: {10.0.0.1: {vars: {gear_ssh_password: 4455667}}}}\n", want: "gear_ssh_password must be a quoted string"},
+		{name: "unknown key in host mapping", doc: "web:\n  hosts:\n    web01:\n      varz: {a: 1}\n", want: `host "web01": unknown key`},
+		{name: "unknown key in host list", doc: "web:\n  hosts:\n    - web01: {varz: {a: 1}}\n", want: `host "web01": unknown key`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeInventory(t, tc.doc)

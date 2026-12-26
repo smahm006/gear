@@ -4,6 +4,7 @@
 package inventory
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -81,13 +82,19 @@ func (i *Inventory) Load(path string) error {
 	if err := validateGearSudo(path, i); err != nil {
 		return err
 	}
-	return validateSSHTimeout(path, i)
+	if err := validateSSHTimeout(path, i); err != nil {
+		return err
+	}
+	return validateSSHPassword(path, i)
 }
 
 func (i *Inventory) parseGroup(path, name string, raw any, parent *Group) (*Group, error) {
-	body, err := mapping(path, name, raw)
-	if err != nil {
-		return nil, err
+	body, ok := raw.(map[string]any)
+	if !ok {
+		if parent == nil {
+			return nil, &ValidationError{Path: path, Err: errors.New("every top-level key must be a group mapping")}
+		}
+		return nil, &ValidationError{Path: path, Err: fmt.Errorf("group %q: every key other than vars, env and hosts must be a group mapping", parent.Name)}
 	}
 	group := NewGroup(name)
 	if parent != nil {
@@ -217,7 +224,7 @@ func parseHostName(raw interface{}) (string, error) {
 	case string, int, int64, float64, bool:
 		return fmt.Sprint(raw), nil
 	default:
-		return "", fmt.Errorf("invalid host name %v", raw)
+		return "", errors.New("invalid host name")
 	}
 }
 
@@ -247,7 +254,7 @@ func parseHostData(path, name string, data interface{}) (hostSpec, error) {
 				spec.env = values
 			}
 		default:
-			return spec, &ValidationError{Path: path, Err: fmt.Errorf("host %q: unknown key %q", name, key)}
+			return spec, &ValidationError{Path: path, Err: fmt.Errorf("host %q: unknown key, want vars or env", name)}
 		}
 	}
 	return spec, nil

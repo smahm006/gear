@@ -1,6 +1,10 @@
 // Inventory validation checks the shape of YAML entries as they are read.
 // Transport validation waits until inheritance has resolved gear_connection
 // for each host.
+//
+// Passwords cannot be masked until the inventory has loaded, so these errors
+// name the host and setting but never repeat a value or an unrecognised key.
+// A missing space after a colon makes the password part of the key.
 
 package inventory
 
@@ -48,7 +52,7 @@ func validateTransport(path string, i *Inventory) error {
 		if !ok || (s != "ssh" && s != "local") {
 			return &ValidationError{
 				Path: path,
-				Err:  fmt.Errorf("host %q: gear_connection must be \"ssh\" or \"local\", got %v", name, value),
+				Err:  fmt.Errorf("host %q: gear_connection must be \"ssh\" or \"local\"", name),
 			}
 		}
 	}
@@ -67,7 +71,7 @@ func validateGearSudo(path string, i *Inventory) error {
 			continue
 		}
 		if value != false {
-			return &ValidationError{Path: path, Err: fmt.Errorf("host %q: gear_sudo must be a username or false, got %v", name, value)}
+			return &ValidationError{Path: path, Err: fmt.Errorf("host %q: gear_sudo must be a username or false", name)}
 		}
 	}
 	return nil
@@ -82,7 +86,22 @@ func validateSSHTimeout(path string, i *Inventory) error {
 		}
 		seconds, ok := value.(int)
 		if !ok || seconds <= 0 || int64(seconds) > int64(math.MaxInt64/time.Second) {
-			return &ValidationError{Path: path, Err: fmt.Errorf("host %q: gear_ssh_timeout must be a positive integer number of seconds, got %v", name, value)}
+			return &ValidationError{Path: path, Err: fmt.Errorf("host %q: gear_ssh_timeout must be a positive integer number of seconds", name)}
+		}
+	}
+	return nil
+}
+
+// validateSSHPassword accepts only strings. Masking skips numbers and booleans,
+// so a password of another type would appear in output.
+func validateSSHPassword(path string, i *Inventory) error {
+	for _, name := range slices.Sorted(maps.Keys(i.Hosts)) {
+		value, ok := i.Hosts[name].Variables["gear_ssh_password"]
+		if !ok {
+			continue
+		}
+		if _, ok := value.(string); !ok {
+			return &ValidationError{Path: path, Err: fmt.Errorf("host %q: gear_ssh_password must be a quoted string", name)}
 		}
 	}
 	return nil

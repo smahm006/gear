@@ -52,7 +52,7 @@ the inventory only. Play variables and `--extra-vars` do not change them.
 | `gear_ssh_port` | Integer | [`--ssh-port`](./cli#options) |
 | `gear_ssh_user` | String | [`--user`](./cli#options) |
 | `gear_ssh_private_key` | Path | [`--ssh-key`](./cli#options) |
-| `gear_ssh_password` | Quoted string for [masking](../guide/template#shell-commands-and-secrets) | None |
+| `gear_ssh_password` | String. Quote it if YAML would read a number or boolean | None |
 | `gear_ssh_timeout` | Positive integer seconds, within the timer range | `15` |
 | `gear_ssh_host_key_checking` | Boolean | `true` unless [`--insecure-host-keys`](./cli#environment-variables-and-precedence) is set |
 | `gear_sudo` | User name or `false` | [`--sudo`](./cli#environment-variables-and-precedence) |

@@ -133,8 +133,8 @@ on failure. Earlier retries and discarded bytes do not supply values.
 - Matching strips outer CR and LF for comparison. Exact substrings count.
   Overlapping or adjacent matches become one `********`. A short password can
   obscure unrelated text. Encoded copies and fragments can still appear.
-- Quote `gear_ssh_password`. Numeric and boolean values can be used for login
-  but escape masking. Map keys, key file paths and names such as `db_password`
+- Quote `gear_ssh_password`. Gear rejects an inventory where it is a number or
+  boolean, since only strings are masked. Map keys, key file paths and names such as `db_password`
   do not by themselves register a secret.
 - **Child stderr bypasses masking**, even for known strings. It can reach
   the terminal and log. Keep credentials out of diagnostics, names and input
